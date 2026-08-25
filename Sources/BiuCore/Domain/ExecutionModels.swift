@@ -1,0 +1,137 @@
+import Foundation
+
+public struct PreparedRequest: Sendable {
+  public var id: UUID
+  public var method: HTTPMethod
+  public var url: URL
+  public var headers: [String: String]
+  public var body: Data?
+  public var contentType: String?
+
+  public init(
+    id: UUID, method: HTTPMethod, url: URL, headers: [String: String], body: Data?,
+    contentType: String? = nil
+  ) {
+    self.id = id
+    self.method = method
+    self.url = url
+    self.headers = headers
+    self.body = body
+    self.contentType = contentType
+  }
+}
+
+public struct ResolvedRequestSnapshot: Codable, Hashable, Sendable {
+  public let method: HTTPMethod
+  public let url: String
+  public let headers: [String: String]
+  public let bodyByteCount: Int
+  public let bodySHA256: String?
+  public let contentType: String?
+
+  public init(
+    method: HTTPMethod, url: String, headers: [String: String], bodyByteCount: Int,
+    bodySHA256: String?, contentType: String?
+  ) {
+    self.method = method
+    self.url = url
+    self.headers = headers
+    self.bodyByteCount = bodyByteCount
+    self.bodySHA256 = bodySHA256
+    self.contentType = contentType
+  }
+}
+
+public struct SnapshotTransportSettings: Codable, Hashable, Sendable {
+  public let timeout: TimeInterval
+  public let proxyHost: String?
+  public let proxyPort: Int?
+  public let redirectPolicy: String
+  public let tlsPolicy: String
+
+  public init(
+    timeout: TimeInterval = 30, proxyHost: String? = nil, proxyPort: Int? = nil,
+    redirectPolicy: String = "follow", tlsPolicy: String = "system"
+  ) {
+    self.timeout = timeout
+    self.proxyHost = proxyHost
+    self.proxyPort = proxyPort
+    self.redirectPolicy = redirectPolicy
+    self.tlsPolicy = tlsPolicy
+  }
+}
+
+public struct ExecutionSnapshot: Codable, Hashable, Sendable {
+  public var runID: UUID
+  public var attemptID: UUID
+  public var requestID: UUID
+  public var requestHash: String
+  public var method: HTTPMethod
+  public var url: String
+  public var environment: String?
+  public var environmentHash: String?
+  public var resolvedRequest: ResolvedRequestSnapshot?
+  public var cookieNames: [String]
+  public var transport: SnapshotTransportSettings
+  public var appVersion: String
+  public var responseIsTruncated: Bool
+  public var startedAt: Date
+
+  public init(
+    runID: UUID = BiuID.uuidv7(), attemptID: UUID = BiuID.uuidv7(), requestID: UUID,
+    requestHash: String, method: HTTPMethod, url: String, environment: String?,
+    environmentHash: String? = nil, resolvedRequest: ResolvedRequestSnapshot? = nil,
+    cookieNames: [String] = [], transport: SnapshotTransportSettings = .init(),
+    appVersion: String = BiuProductInfo.version, responseIsTruncated: Bool = false,
+    startedAt: Date = .now
+  ) {
+    self.runID = runID
+    self.attemptID = attemptID
+    self.requestID = requestID
+    self.requestHash = requestHash
+    self.method = method
+    self.url = url
+    self.environment = environment
+    self.environmentHash = environmentHash
+    self.resolvedRequest = resolvedRequest
+    self.cookieNames = cookieNames
+    self.transport = transport
+    self.appVersion = appVersion
+    self.responseIsTruncated = responseIsTruncated
+    self.startedAt = startedAt
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case runID, attemptID, requestID, requestHash, method, url, environment, environmentHash
+    case resolvedRequest, cookieNames, transport, appVersion, responseIsTruncated, startedAt
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    runID = try container.decode(UUID.self, forKey: .runID)
+    attemptID = try container.decodeIfPresent(UUID.self, forKey: .attemptID) ?? BiuID.uuidv7()
+    requestID = try container.decode(UUID.self, forKey: .requestID)
+    requestHash = try container.decode(String.self, forKey: .requestHash)
+    method = try container.decode(HTTPMethod.self, forKey: .method)
+    url = try container.decode(String.self, forKey: .url)
+    environment = try container.decodeIfPresent(String.self, forKey: .environment)
+    environmentHash = try container.decodeIfPresent(String.self, forKey: .environmentHash)
+    resolvedRequest = try container.decodeIfPresent(
+      ResolvedRequestSnapshot.self, forKey: .resolvedRequest)
+    cookieNames = try container.decodeIfPresent([String].self, forKey: .cookieNames) ?? []
+    transport =
+      try container.decodeIfPresent(
+        SnapshotTransportSettings.self, forKey: .transport) ?? .init()
+    appVersion = try container.decodeIfPresent(String.self, forKey: .appVersion) ?? "unknown"
+    responseIsTruncated =
+      try container.decodeIfPresent(
+        Bool.self, forKey: .responseIsTruncated) ?? false
+    startedAt = try container.decode(Date.self, forKey: .startedAt)
+  }
+
+  public func withResponseTruncated(_ value: Bool) -> ExecutionSnapshot {
+    var copy = self
+    copy.responseIsTruncated = value
+    return copy
+  }
+}

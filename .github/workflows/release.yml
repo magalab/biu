@@ -1,0 +1,169 @@
+name: Release DMG
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build arm64 DMG
+    runs-on: macos-15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Toolchain info
+        run: |
+          swift --version
+
+      - name: Get version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="0.0.0-dev.${GITHUB_SHA::7}"
+          fi
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          echo "Building version ${version}"
+
+      - name: Build Biu DMG
+        run: |
+          VERSION="${{ steps.version.outputs.version }}" \
+            BUILD_NUMBER="${{ github.run_number }}" \
+            bash Scripts/build-dmg.sh
+
+      - name: Verify app and DMG
+        run: |
+          Scripts/verify-macos.sh \
+            dist/Biu.app \
+            "dist/Biu_${{ steps.version.outputs.version }}_arm64.dmg"
+
+      - name: List artifacts
+        run: ls -lh dist/
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: biu-macos-${{ steps.version.outputs.version }}-arm64
+          path: dist/Biu_*.dmg
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Publish GitHub Release
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: biu-macos-${{ needs.build.outputs.version }}-arm64
+          path: artifacts
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v3
+        with:
+          files: artifacts/*.dmg
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  homebrew:
+    name: Update Homebrew Tap
+    if: github.ref_type == 'tag'
+    needs: [build, release]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download release asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          gh release download "${GITHUB_REF_NAME}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --pattern 'Biu_*_*.dmg' \
+            --dir release-assets
+
+          version="${GITHUB_REF_NAME#v}"
+          asset="Biu_${version}_arm64.dmg"
+          if [ ! -f "release-assets/${asset}" ]; then
+            echo "Missing release asset: ${asset}" >&2
+            ls -lh release-assets
+            exit 1
+          fi
+
+      - name: Compute checksum
+        id: checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          asset="release-assets/Biu_${version}_arm64.dmg"
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          echo "sha256=$(sha256sum "${asset}" | awk '{print $1}')" >> "${GITHUB_OUTPUT}"
+
+      - name: Checkout Homebrew tap
+        uses: actions/checkout@v7
+        with:
+          repository: magalab/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: tap
+
+      - name: Update cask
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p tap/Casks
+          cat > tap/Casks/biu.rb <<'RUBY'
+          cask "biu" do
+            version "__VERSION__"
+            sha256 "__SHA256__"
+
+            url "https://github.com/magalab/biu/releases/download/v#{version}/Biu_#{version}_arm64.dmg"
+            name "Biu"
+            desc "Native, local-first REST client for macOS"
+            homepage "https://github.com/magalab/biu"
+
+            depends_on macos: :sequoia
+
+            app "Biu.app"
+          end
+          RUBY
+
+          sed -i \
+            -e "s/__VERSION__/${{ steps.checksum.outputs.version }}/g" \
+            -e "s/__SHA256__/${{ steps.checksum.outputs.sha256 }}/g" \
+            tap/Casks/biu.rb
+
+      - name: Commit cask
+        working-directory: tap
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/biu.rb
+          if git diff --cached --quiet; then
+            echo "Cask already up to date"
+            exit 0
+          fi
+          git commit -m "biu ${GITHUB_REF_NAME}"
+          git push

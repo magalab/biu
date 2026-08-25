@@ -1,0 +1,44 @@
+{
+    "configurations": [
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:biu}",
+            "name": "Debug biu",
+            "target": "biu",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug biu"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:biu}",
+            "name": "Release biu",
+            "target": "biu",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release biu"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:biu}",
+            "name": "Debug biu-cli",
+            "target": "biu-cli",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug biu-cli"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:biu}",
+            "name": "Release biu-cli",
+            "target": "biu-cli",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release biu-cli"
+        }
+    ]
+}

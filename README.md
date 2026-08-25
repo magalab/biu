@@ -1,0 +1,90 @@
+# Biu
+
+Biu is a native, local-first REST client for macOS. Requests, collections, and environments
+are stored as ordinary files so a workspace can be inspected, backed up, and versioned with
+Git.
+
+> Biu is currently an R1 beta. The file format and product surface may still evolve.
+
+## Features
+
+- Workspaces with nested collections and Git-friendly TOML request files
+- Query parameters, headers, authentication, JSON, form, and multipart request bodies
+- Request and environment variables such as `{{base_url}}`
+- JSON, image, audio, and video response previews
+- Response headers, cookies, search, assertions, and execution history
+- cURL export and optional full-response capture
+- English and Simplified Chinese UI
+- Native SwiftUI interface for macOS 15 or later
+
+## Install
+
+After the first tagged release, install the Homebrew cask with:
+
+```bash
+brew install --cask magalab/tap/biu
+```
+
+Prebuilt DMGs are published on the [GitHub Releases page](https://github.com/magalab/biu/releases).
+The beta builds are ad-hoc signed rather than notarized. macOS may require opening the app
+from Finder and confirming **Open** in Privacy & Security.
+
+## Build from source
+
+Requirements:
+
+- macOS 15 or later
+- Swift 6 and macOS Command Line Tools
+
+```bash
+git clone https://github.com/magalab/biu.git
+cd biu
+swift package resolve
+Scripts/swift.sh check
+swift run biu
+```
+
+To create a local DMG:
+
+```bash
+VERSION=0.1.0 BUILD_NUMBER=1 Scripts/build-dmg.sh
+Scripts/verify-macos.sh \
+  dist/Biu.app \
+  dist/Biu_0.1.0_arm64.dmg
+```
+
+The package script also supports `TARGET=x86_64-apple-macosx` for an Intel build.
+
+The DMG build uses the checked-in `AppIcon.icns`, so normal development and packaging do
+not require the full Xcode application. To intentionally regenerate the icon after changing
+`logo.png`, run `Scripts/create-icon.sh` on macOS, review the result, and commit the updated
+`AppIcon.icns`.
+
+## Workspace and data
+
+A workspace is a directory containing `workspace.toml`, request collections, and optional
+environment files. Biu keeps local execution history and response captures under `.biu/`; that
+directory is ignored by Git by default.
+
+Full-response capture stores raw bytes and may include cookies, authorization headers, tokens,
+or other sensitive data. Review captured files before sharing them. See
+[`Docs/file-format.md`](Docs/file-format.md) for the workspace format and
+[`Docs/architecture.md`](Docs/architecture.md) for the application boundaries.
+
+## Development
+
+The repository uses Swift Format in strict mode:
+
+```bash
+Scripts/swift.sh format  # format Sources/ and Tests/
+Scripts/swift.sh lint    # strict formatting check
+Scripts/swift.sh check   # strict lint plus the full test suite
+```
+
+CI also runs the secret scan, debug and release builds, and the macOS packaging verification.
+Tagged releases build an arm64 DMG, publish a GitHub Release, and update the cask in
+`magalab/homebrew-tap`. See [`Docs/release.md`](Docs/release.md) for the release workflow.
+
+## License
+
+Biu is distributed under the [MIT License](LICENSE).

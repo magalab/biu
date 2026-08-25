@@ -1,0 +1,118 @@
+import BiuCore
+import Foundation
+
+struct RequestEditorSnapshot {
+  let id: UUID
+  let name: String
+  let method: HTTPMethod
+  let url: String
+  let queryDocument: URLQueryDocument
+  let queryParameters: [QueryParameter]
+  let auth: AuthDefinition
+  let variables: [String: String]
+  let assertions: [Assertion]
+  let headers: [HeaderField]
+  let bodyMode: BodyMode
+  let bodyText: String
+  let bodyContentType: String
+  let formFields: [FormField]
+  let multipartParts: [MultipartPart]
+  let jsonEditorMode: JSONEditorMode
+  let jsonBuilderItems: [JSONBuilderItem]
+  let jsonBuilderSupported: Bool
+}
+
+enum RequestDocumentMapper {
+  static func editorSnapshot(
+    from request: RequestDocument,
+    defaultUserAgent: String
+  ) -> RequestEditorSnapshot {
+    var queryDocument = URLQueryEditor().parse(request.url)
+    let queryParameters =
+      request.queryParameters.isEmpty
+      ? queryDocument.parameters
+      : request.queryParameters
+    queryDocument.parameters = queryParameters
+
+    var headers = request.headers
+    if !headers.contains(where: {
+      $0.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        .caseInsensitiveCompare("User-Agent") == .orderedSame
+    }) {
+      headers.insert(HeaderField(name: "User-Agent", value: defaultUserAgent), at: 0)
+    }
+
+    let body = bodySnapshot(request.body)
+    return RequestEditorSnapshot(
+      id: request.id, name: request.name, method: request.method, url: request.url,
+      queryDocument: queryDocument, queryParameters: queryParameters,
+      auth: request.auth, variables: request.variables, assertions: request.assertions,
+      headers: headers, bodyMode: body.mode, bodyText: body.text,
+      bodyContentType: body.contentType, formFields: body.formFields,
+      multipartParts: body.multipartParts, jsonEditorMode: body.jsonEditorMode,
+      jsonBuilderItems: body.jsonBuilderItems,
+      jsonBuilderSupported: body.jsonBuilderSupported)
+  }
+
+  static func document(
+    id: UUID,
+    name: String,
+    method: HTTPMethod,
+    url: String,
+    queryParameters: [QueryParameter],
+    headers: [HeaderField],
+    auth: AuthDefinition,
+    bodyMode: BodyMode,
+    bodyText: String,
+    bodyContentType: String,
+    formFields: [FormField],
+    multipartParts: [MultipartPart],
+    jsonEditorMode: JSONEditorMode,
+    jsonBuilderItems: [JSONBuilderItem],
+    jsonBuilderSupported: Bool,
+    variables: [String: String],
+    assertions: [Assertion]
+  ) -> RequestDocument {
+    let body: RequestBody
+    switch bodyMode {
+    case .none: body = .none
+    case .json:
+      if jsonEditorMode == .builder, jsonBuilderSupported,
+        let rendered = JSONBodyBuilder().render(jsonBuilderItems)
+      {
+        body = .json(rendered)
+      } else {
+        body = .json(bodyText)
+      }
+    case .text:
+      body = .text(bodyText, contentType: bodyContentType.isEmpty ? nil : bodyContentType)
+    case .form: body = .form(formFields)
+    case .multipart: body = .multipart(multipartParts)
+    }
+    return RequestDocument(
+      id: id, name: name, method: method, url: url,
+      queryParameters: queryParameters, headers: headers, auth: auth, body: body,
+      variables: variables, assertions: assertions)
+  }
+
+  private static func bodySnapshot(_ body: RequestBody) -> (
+    mode: BodyMode, text: String, contentType: String,
+    formFields: [FormField], multipartParts: [MultipartPart],
+    jsonEditorMode: JSONEditorMode, jsonBuilderItems: [JSONBuilderItem],
+    jsonBuilderSupported: Bool
+  ) {
+    switch body {
+    case .none:
+      return (.none, "", "", [], [], .raw, [], false)
+    case .json(let value):
+      let parsed = JSONBodyBuilder().parse(value)
+      return (.json, value, "", [], [], .raw, parsed ?? [], parsed != nil)
+    case .text(let value, let contentType):
+      return (.text, value, contentType ?? "", [], [], .raw, [], false)
+    case .form(let fields):
+      return (.form, "", "", fields, [], .raw, [], false)
+    case .multipart(let parts):
+      return (.multipart, "", "", [], parts, .raw, [], false)
+    }
+  }
+}

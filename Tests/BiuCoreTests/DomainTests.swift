@@ -1,0 +1,273 @@
+import XCTest
+
+@testable import BiuCore
+
+final class DomainTests: XCTestCase {
+  func testVariableResolutionUsesRequestThenEnvironment() throws {
+    let resolver = VariableResolver()
+    let value = try resolver.resolve(
+      "{{local}}/{{base}}", scopes: [["local": "users"], ["base": "https://example.com"]])
+    XCTAssertEqual(value, "users/https://example.com")
+  }
+
+  func testMissingVariableReportsName() {
+    XCTAssertThrowsError(try VariableResolver().resolve("{{missing}}", scopes: [[:]])) { error in
+      XCTAssertTrue(String(describing: error).contains("missing"))
+    }
+  }
+
+  func testCyclicVariableReportsChainWithoutRecursingForever() {
+    XCTAssertThrowsError(
+      try VariableResolver().resolve(
+        "{{a}}", scopes: [["a": "{{b}}", "b": "{{a}}"]])
+    ) { error in
+      guard case .cyclicVariable(let chain) = error as? BiuError else {
+        XCTFail("Expected a cyclic variable error, got \(error)")
+        return
+      }
+      XCTAssertEqual(chain, ["a", "b", "a"])
+    }
+  }
+
+  func testErrorsExposeSharedCategoriesAndInvalidJSONIsRejected() throws {
+    XCTAssertEqual(BiuError.missingVariable("token", chain: ["token"]).category, .variable)
+    XCTAssertEqual(BiuError.storage("database").category, .storage)
+
+    XCTAssertThrowsError(
+      try RequestPreparer().prepare(
+        RequestDocument(name: "Invalid JSON", url: "https://example.com", body: .json("{bad")))
+    ) { error in
+      XCTAssertEqual((error as? BiuError)?.category, .validation)
+    }
+  }
+
+  func testRequestPreparerValidatesHeaderTokenAndContentTypeCaseInsensitively() throws {
+    let request = RequestDocument(
+      name: "Headers", method: .post, url: "https://example.com",
+      headers: [HeaderField(name: "content-type", value: "application/custom")],
+      body: .json("{}"))
+
+    let prepared = try RequestPreparer().prepare(request)
+
+    XCTAssertEqual(prepared.headers.count, 1)
+    XCTAssertEqual(prepared.headers["content-type"], "application/custom")
+    XCTAssertThrowsError(
+      try RequestPreparer().prepare(
+        RequestDocument(
+          name: "Invalid header", url: "https://example.com",
+          headers: [HeaderField(name: "invalid header", value: "value")])))
+  }
+
+  func testGeneratedIDsUseUUIDv7VersionBits() {
+    let id = BiuID.uuidv7()
+    let text = id.uuidString.split(separator: "-")
+    XCTAssertEqual(text[2].first, "7")
+    XCTAssertTrue(["8", "9", "a", "b"].contains(text[3].first?.lowercased()))
+  }
+
+  func testAssertionsEvaluateStatusHeaderAndJSONPointer() {
+    let assertions = [
+      Assertion(target: "status", operatorName: "equals", value: "200"),
+      Assertion(target: "header", path: "Content-Type", operatorName: "contains", value: "json"),
+      Assertion(target: "json", path: "/id", operatorName: "equals", value: "42"),
+    ]
+    let result = AssertionEvaluator().evaluate(
+      assertions,
+      statusCode: 200,
+      headers: ["content-type": "application/json"],
+      body: Data(#"{"id":42}"#.utf8))
+    XCTAssertEqual(result.count, 3)
+    XCTAssertTrue(result.allSatisfy(\.passed))
+  }
+
+  func testTruncatedJSONBodyCannotSatisfyAssertion() {
+    let result = AssertionEvaluator().evaluate(
+      [Assertion(target: "json", path: "/id", operatorName: "exists", value: "")],
+      statusCode: 200, headers: [:], body: Data(#"{"id":42}"#.utf8), bodyIsTruncated: true)
+
+    XCTAssertFalse(result[0].passed)
+    XCTAssertTrue(result[0].message.contains("truncated"))
+  }
+
+  func testRequestPreparerUsesRuntimeOverrideAndWorkspaceFileBase() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    try Data("payload".utf8).write(to: root.appendingPathComponent("upload.txt"))
+    let request = RequestDocument(
+      name: "Upload", method: .post, url: "{{base}}/upload",
+      body: .multipart([MultipartPart(name: "file", filePath: "upload.txt")]))
+
+    let prepared = try RequestPreparer().prepare(
+      request, environment: Environment(name: "dev", values: ["base": "https://dev.example"]),
+      runtimeOverrides: ["base": "https://override.example"], fileBaseURL: root)
+
+    XCTAssertEqual(prepared.url.absoluteString, "https://override.example/upload")
+    XCTAssertTrue(String(decoding: prepared.body ?? Data(), as: UTF8.self).contains("payload"))
+  }
+
+  func testRequestPreparerResolvesVariablesInsideQueryParameters() throws {
+    let request = RequestDocument(
+      name: "Templated query", url: "https://example.com/search?name={{name}}",
+      queryParameters: [QueryParameter(name: "name", value: "{{name}}")],
+      variables: ["name": "luna"])
+
+    let prepared = try RequestPreparer().prepare(request)
+
+    XCTAssertEqual(prepared.url.query, "name=luna")
+  }
+
+  func testRequestPreparerUsesIndependentQueryParameters() throws {
+    let request = RequestDocument(
+      name: "Independent query", url: "https://example.com/search",
+      queryParameters: [
+        QueryParameter(name: "name", value: "{{name}}"),
+        QueryParameter(name: "disabled", value: "yes", enabled: false),
+      ], variables: ["name": "luna"])
+
+    let prepared = try RequestPreparer().prepare(request)
+
+    XCTAssertEqual(prepared.url.query, "name=luna")
+  }
+
+  func testFormBodyUsesFormEncodingForReservedCharacters() throws {
+    let request = RequestDocument(
+      name: "Form", method: .post, url: "https://example.com",
+      body: .form([
+        FormField(name: "message", value: "hello world"),
+        FormField(name: "tag", value: "a&b=c"),
+        FormField(name: "message", value: "second", enabled: true),
+        FormField(name: "ignored", value: "no", enabled: false),
+      ]))
+
+    let prepared = try RequestPreparer().prepare(request)
+
+    XCTAssertEqual(
+      String(decoding: prepared.body ?? Data(), as: UTF8.self),
+      "message=hello+world&tag=a%26b%3Dc&message=second")
+    XCTAssertEqual(prepared.headers["Content-Type"], "application/x-www-form-urlencoded")
+  }
+
+  func testAPIKeyCanBePlacedInHeaderOrQuery() throws {
+    let headerRequest = RequestDocument(
+      name: "Header key", url: "https://example.com",
+      auth: AuthDefinition(
+        kind: "api-key", key: "X-Api-Key", value: "{{secret:key}}", location: "header"))
+    let headerPrepared = try RequestPreparer().prepare(
+      headerRequest, secretLookup: { _ in "secret-value" })
+    XCTAssertEqual(headerPrepared.headers["X-Api-Key"], "secret-value")
+    XCTAssertFalse(headerPrepared.url.absoluteString.contains("secret-value"))
+
+    let queryRequest = RequestDocument(
+      name: "Query key", url: "https://example.com",
+      auth: AuthDefinition(
+        kind: "api-key", key: "api_key", value: "{{secret:key}}", location: "query"))
+    let queryPrepared = try RequestPreparer().prepare(
+      queryRequest, secretLookup: { _ in "secret-value" })
+    XCTAssertEqual(queryPrepared.url.query, "api_key=secret-value")
+    XCTAssertNil(queryPrepared.headers["api_key"])
+  }
+
+  func testDisabledAuthDoesNotModifyPreparedRequest() throws {
+    let request = RequestDocument(
+      name: "Disabled auth", url: "https://example.com",
+      auth: AuthDefinition(kind: "bearer", token: "secret", enabled: false))
+
+    let prepared = try RequestPreparer().prepare(request)
+
+    XCTAssertNil(prepared.headers["Authorization"])
+    XCTAssertEqual(prepared.url.absoluteString, "https://example.com")
+  }
+
+  func testSecretValuesAreCollectedAndRedacted() {
+    let collector = SecretValueCollector()
+    XCTAssertEqual(collector.lookup("token", using: { _ in "super-secret" }), "super-secret")
+    XCTAssertEqual(collector.lookup("token", using: { _ in "super-secret" }), "super-secret")
+
+    XCTAssertEqual(
+      Redactor().redact("Authorization: super-secret", secrets: collector.values),
+      "Authorization: <redacted>")
+  }
+
+  func testSnapshotContainsSafeResolvedRequestMetadata() throws {
+    let request = RequestDocument(
+      name: "Snapshot", method: .post, url: "https://example.com?token={{secret:token}}",
+      headers: [HeaderField(name: "Authorization", value: "{{secret:token}}")],
+      body: .text("payload", contentType: nil))
+    let prepared = try RequestPreparer().prepare(
+      request, secretLookup: { _ in "super-secret" })
+    let snapshot = try SnapshotFactory().make(
+      for: request,
+      preparedRequest: prepared,
+      environment: Environment(name: "dev", values: ["base": "https://example.com"]),
+      environmentName: "dev",
+      secretValues: ["super-secret"],
+      cookieNames: ["session"],
+      transport: SnapshotTransportSettings(timeout: 12, proxyHost: "127.0.0.1", proxyPort: 8080))
+
+    XCTAssertEqual(snapshot.environment, "dev")
+    XCTAssertEqual(snapshot.cookieNames, ["session"])
+    XCTAssertEqual(snapshot.transport.timeout, 12)
+    XCTAssertEqual(snapshot.resolvedRequest?.bodyByteCount, 7)
+    XCTAssertEqual(snapshot.resolvedRequest?.headers["Authorization"], "<redacted>")
+    XCTAssertFalse(snapshot.resolvedRequest?.url.contains("super-secret") == true)
+    XCTAssertFalse(snapshot.resolvedRequest?.url.contains("{{secret:") == true)
+    XCTAssertFalse(snapshot.url.contains("super-secret"))
+    XCTAssertFalse(snapshot.url.contains("token=plain-secret"))
+  }
+
+  func testJSONBuilderRoundTripsScalarObjectAndNestedValues() {
+    let builder = JSONBodyBuilder()
+    let items = builder.parse(#"{"active":true,"name":"Biu","count":2,"empty":null}"#)
+
+    XCTAssertNotNil(items)
+    XCTAssertEqual(builder.render(items ?? [])?.contains("\"active\" : true"), true)
+    let nested = builder.parse(#"{"nested":{"id":1}}"#)
+    XCTAssertEqual(nested?.first?.type, .object)
+    XCTAssertEqual(nested?.first?.children.first?.key, "id")
+    XCTAssertTrue(builder.render(nested ?? [])?.contains("\"id\" : 1") == true)
+    XCTAssertNil(
+      builder.render([JSONBuilderItem(key: "count", value: "not-a-number", type: .number)]))
+  }
+
+  func testDiagnosticsSanitizeKnownSecrets() {
+    XCTAssertEqual(
+      BiuLogger.sanitize("request token=super-secret", secrets: ["super-secret"]),
+      "request token=<redacted>")
+    XCTAssertEqual(BiuLogCategory.allCases.count, 8)
+  }
+
+  func testQueryParametersPreserveOrderDuplicatesAndTemplates() {
+    let editor = URLQueryEditor()
+    let document = editor.parse(
+      "https://example.com/items?tag=first&tag=hello%20world&token={{secret:token}}#results")
+
+    XCTAssertEqual(document.baseURL, "https://example.com/items")
+    XCTAssertEqual(document.fragment, "#results")
+    XCTAssertEqual(document.parameters.map(\.name), ["tag", "tag", "token"])
+    XCTAssertEqual(document.parameters[1].value, "hello world")
+    XCTAssertEqual(
+      editor.render(document),
+      "https://example.com/items?tag=first&tag=hello%20world&token={{secret:token}}#results")
+  }
+
+  func testQueryParametersCanBeDisabledWithoutChangingBaseURL() {
+    let editor = URLQueryEditor()
+    var document = editor.parse("https://example.com/search?q=swift&page=2")
+    document.parameters[1].enabled = false
+
+    XCTAssertEqual(editor.render(document), "https://example.com/search?q=swift")
+  }
+
+  func testProductionEnvironmentGuardOnlyConfirmsMutatingRequests() {
+    let guardrail = EnvironmentSafety()
+
+    XCTAssertTrue(guardrail.isProduction("Production"))
+    XCTAssertTrue(guardrail.isProduction("prod"))
+    XCTAssertTrue(guardrail.isProduction("production-cn"))
+    XCTAssertTrue(guardrail.isProduction("线上"))
+    XCTAssertTrue(guardrail.requiresConfirmation(environmentName: "production", method: .post))
+    XCTAssertFalse(guardrail.requiresConfirmation(environmentName: "production", method: .get))
+    XCTAssertFalse(guardrail.requiresConfirmation(environmentName: "staging", method: .delete))
+  }
+}

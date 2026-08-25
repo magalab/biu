@@ -1,0 +1,49 @@
+# Biu release workflow
+
+R1 is versioned as `0.x.y`. CI runs `swift build -c release` and `swift test` on macOS 15
+arm64 and x86_64. A tagged release additionally builds the arm64 DMG with
+`Scripts/build-dmg.sh`, verifies it, and publishes it to a GitHub Release. The DMG is named
+`Biu_<version>_<arch>.dmg` and contains only the app and `README.txt`.
+
+There is no in-app updater. The beta is ad-hoc signed but not notarized, so trusted testers
+may need Finder **Open** or **Privacy & Security → Open Anyway**. The package must not
+silently remove quarantine attributes or modify system security settings.
+
+After packaging, verify the app and the DMG contents with:
+
+```bash
+Scripts/verify-macos.sh dist/Biu.app dist/Biu_0.1.0_arm64.dmg
+```
+
+The verifier checks the ad-hoc signature, DMG metadata, and that the mounted volume contains
+only `Biu.app` and `README.txt`.
+
+The packaging script follows the repository's architecture-aware release convention. Set
+`VERSION`, `BUILD_NUMBER`, `TARGET`, `BUNDLE_ID`, or `SIGN_IDENTITY` when a release needs
+different metadata. The default `SIGN_IDENTITY=-` is an ad-hoc signature; it is not a
+Developer ID signature and does not provide notarization.
+
+## GitHub Actions and Homebrew
+
+Pushing a tag such as `v0.1.0` starts `.github/workflows/release.yml`. The workflow builds
+the arm64 DMG, publishes it to a GitHub Release, and updates
+`magalab/homebrew-tap/Casks/biu.rb` with the new URL and SHA-256 checksum.
+
+The Biu repository needs a `HOMEBREW_TAP_TOKEN` Actions secret. It must be a token with
+Contents write access to `magalab/homebrew-tap`; it is used only by the release job to commit
+the cask update to that separate repository. A manual workflow run creates a development DMG
+artifact but does not publish a release or update Homebrew.
+
+After the first tagged release, users can install the cask with:
+
+```bash
+brew install --cask magalab/tap/biu
+```
+
+The project-root `logo.png` is the design source for the welcome screen and app icon.
+`AppIcon.icns` is checked into the repository as the reproducible packaging input and is
+copied directly into `Biu.app/Contents/Resources/`. `Scripts/build-dmg.sh` never regenerates
+the icon and therefore does not require Xcode or `actool`. When the logo changes, a
+maintainer can run `Scripts/create-icon.sh`, which uses macOS `sips` and `iconutil` to
+generate the ICNS file, then review and commit the updated `AppIcon.icns`.
+The welcome screen loads the packaged `AppIcon.icns` resource.

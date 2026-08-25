@@ -1,0 +1,279 @@
+import BiuCore
+import SwiftUI
+
+enum RequestTab: String, CaseIterable {
+  case params = "Params"
+  case body = "Body"
+  case auth = "Auth"
+  case headers = "Headers"
+  case variables = "Variables"
+  case tests = "Tests"
+}
+
+struct RequestToolbarView: View {
+  @Binding var endpointURL: String
+  let method: HTTPMethod
+  let environmentName: String
+  let isSending: Bool
+  let surface: Color
+  let inputSurface: Color
+  let onURLChanged: () -> Void
+  let onSelectMethod: (HTTPMethod) -> Void
+  let onSave: () -> Void
+  let onShowCommands: () -> Void
+  let onSend: () -> Void
+  let onStop: () -> Void
+  let onCopyAsCurl: () -> Void
+
+  @State private var isMethodMenuPresented = false
+  @State private var isSendMenuPresented = false
+  @State private var isMethodHovered = false
+  @State private var isURLHovered = false
+  @State private var isSendHovered = false
+  @State private var isSendMenuHovered = false
+  @State private var hoveredMethod: HTTPMethod?
+  @State private var hoveredSendAction: String?
+
+  var body: some View {
+    HStack(spacing: 10) {
+      methodButton
+
+      TemplateURLField(text: $endpointURL, onTextChanged: onURLChanged)
+        .autocorrectionDisabled(true)
+        .padding(.horizontal, 12)
+        .frame(height: 38)
+        .background(inputSurface)
+        .overlay {
+          RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .stroke(Color.primary.opacity(isURLHovered ? 0.18 : 0), lineWidth: 1)
+        }
+        .clipShape(.rect(cornerRadius: 8))
+        .frame(minWidth: 220, idealWidth: 420, maxWidth: .infinity)
+        .layoutPriority(1)
+        .onHover { isURLHovered = $0 }
+
+      if EnvironmentSafety().isProduction(environmentName) {
+        Label("PRODUCTION", systemImage: "exclamationmark.triangle.fill")
+          .font(.caption.weight(.bold))
+          .foregroundStyle(.orange)
+          .help("Mutating requests require confirmation")
+      }
+
+      keyboardShortcuts
+      sendButton
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 12)
+    .background(surface)
+  }
+
+  private var methodButton: some View {
+    Button {
+      isMethodMenuPresented.toggle()
+    } label: {
+      HStack(spacing: 8) {
+        Text(verbatim: method.rawValue)
+          .font(.system(.headline, design: .monospaced).weight(.semibold))
+          .lineLimit(1)
+        Image(systemName: "chevron.down").font(.caption)
+      }
+      .foregroundStyle(.white)
+      .padding(.horizontal, 12)
+      .frame(width: 112, height: 38)
+      .background(method.presentationColor.opacity(0.72))
+      .overlay {
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+          .fill(Color.white.opacity(isMethodHovered ? 0.10 : 0))
+      }
+      .clipShape(.rect(cornerRadius: 8))
+    }
+    .buttonStyle(.plain)
+    .contentShape(Rectangle())
+    .onHover { isMethodHovered = $0 }
+    .popover(isPresented: $isMethodMenuPresented, arrowEdge: .bottom) {
+      VStack(alignment: .leading, spacing: 2) {
+        ForEach(HTTPMethod.allCases, id: \.self) { item in
+          Button {
+            isMethodMenuPresented = false
+            onSelectMethod(item)
+          } label: {
+            HStack {
+              Text(item.rawValue)
+                .font(.system(.body, design: .monospaced).weight(.semibold))
+                .lineLimit(1)
+                .foregroundStyle(item.presentationColor)
+              Spacer()
+              if method == item {
+                Image(systemName: "checkmark").foregroundStyle(item.presentationColor)
+              }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+              method == item
+                ? item.presentationColor.opacity(0.10)
+                : hoveredMethod == item ? Color.primary.opacity(0.08) : .clear
+            )
+            .clipShape(.rect(cornerRadius: 6))
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .frame(maxWidth: .infinity)
+          .onHover { isHovered in
+            hoveredMethod = isHovered ? item : nil
+          }
+        }
+      }
+      .padding(8)
+      .frame(width: 144)
+    }
+  }
+
+  private var keyboardShortcuts: some View {
+    Group {
+      Button("") { onSave() }
+        .keyboardShortcut("s", modifiers: [.command])
+      Button("") { onShowCommands() }
+        .keyboardShortcut("k", modifiers: [.command])
+      Button("") { onShowCommands() }
+        .keyboardShortcut("p", modifiers: [.command])
+    }
+    .frame(width: 0, height: 0)
+    .opacity(0)
+  }
+
+  private var sendButton: some View {
+    HStack(spacing: 0) {
+      Button(isSending ? "Stop" : "Send") {
+        isSending ? onStop() : onSend()
+      }
+      .keyboardShortcut(.return, modifiers: [.command])
+      .font(.headline)
+      .foregroundStyle(.white)
+      .frame(width: 58, height: 38)
+      .buttonStyle(.plain)
+      .contentShape(Rectangle())
+      .background(Color.white.opacity(isSendHovered ? 0.10 : 0))
+      .onHover { isSendHovered = $0 }
+
+      Button {
+        isSendMenuPresented.toggle()
+      } label: {
+        Image(systemName: "chevron.down")
+          .foregroundStyle(.white)
+          .frame(width: 22, height: 38)
+          .background(Color.white.opacity(isSendMenuHovered ? 0.10 : 0))
+      }
+      .buttonStyle(.plain)
+      .contentShape(Rectangle())
+      .onHover { isSendMenuHovered = $0 }
+      .popover(isPresented: $isSendMenuPresented, arrowEdge: .bottom) {
+        VStack(alignment: .leading, spacing: 2) {
+          actionButton("Send now", id: "send", systemImage: "paperplane.fill", action: onSend)
+          Divider().padding(.vertical, 4)
+          actionButton(
+            "Save request", id: "save", systemImage: "square.and.arrow.down", action: onSave)
+          actionButton(
+            "Copy as cURL", id: "curl", systemImage: "doc.on.doc", action: onCopyAsCurl)
+        }
+        .padding(8)
+        .frame(width: 210)
+      }
+    }
+    .background(Color(red: 0.48, green: 0.40, blue: 0.72))
+    .clipShape(.rect(cornerRadius: 8))
+  }
+
+  private func actionButton(
+    _ title: LocalizedStringKey, id: String, systemImage: String, action: @escaping () -> Void
+  ) -> some View {
+    Button {
+      isSendMenuPresented = false
+      action()
+    } label: {
+      Label(title, systemImage: systemImage)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .contentShape(Rectangle())
+        .background(
+          RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .fill(Color.primary.opacity(hoveredSendAction == id ? 0.08 : 0)))
+    }
+    .buttonStyle(.plain)
+    .frame(maxWidth: .infinity)
+    .contentShape(Rectangle())
+    .onHover { isHovered in
+      hoveredSendAction = isHovered ? id : nil
+    }
+  }
+}
+
+struct RequestTabsView: View {
+  @Binding var selection: RequestTab
+  let hasAuthentication: Bool
+  let headerCount: Int
+  let variableCount: Int
+  let assertionCount: Int
+  let surface: Color
+  let surfaceRaised: Color
+  let accent: Color
+  @State private var hoveredTab: RequestTab?
+
+  var body: some View {
+    HStack(spacing: 0) {
+      ForEach(RequestTab.allCases, id: \.self) { tab in
+        Button {
+          selection = tab
+        } label: {
+          HStack(spacing: 7) {
+            Text(LocalizedStringKey(tab.rawValue))
+            badge(for: tab)
+          }
+          .foregroundStyle(selection == tab ? .primary : .secondary)
+          .padding(.horizontal, 14)
+          .padding(.vertical, 10)
+          .background(
+            selection == tab
+              ? surfaceRaised
+              : hoveredTab == tab ? Color.primary.opacity(0.08) : .clear
+          )
+          .overlay(alignment: .bottom) {
+            if selection == tab { Rectangle().fill(accent).frame(height: 2) }
+          }
+        }
+        .buttonStyle(.plain)
+        .contentShape(Rectangle())
+        .onHover { isHovered in
+          hoveredTab = isHovered ? tab : nil
+        }
+      }
+      Spacer()
+    }
+    .background(surface)
+  }
+
+  @ViewBuilder
+  private func badge(for tab: RequestTab) -> some View {
+    if tab == .auth && hasAuthentication {
+      Circle().fill(.green).frame(width: 8, height: 8)
+    } else if tab == .headers && headerCount > 0 {
+      countBadge(headerCount)
+    } else if tab == .variables && variableCount > 0 {
+      countBadge(variableCount)
+    } else if tab == .tests && assertionCount > 0 {
+      countBadge(assertionCount)
+    }
+  }
+
+  private func countBadge(_ count: Int) -> some View {
+    Text("\(count)")
+      .font(.caption2)
+      .padding(.horizontal, 6)
+      .padding(.vertical, 2)
+      .background(surfaceRaised)
+      .clipShape(Capsule())
+  }
+}
