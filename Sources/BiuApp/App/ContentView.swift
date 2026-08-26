@@ -649,60 +649,64 @@ public struct ContentView: View {
   }
 
   private var requestEditor: some View {
-    HSplitView {
-      VStack(spacing: 0) {
-        requestToolbar
-        Divider()
-        if requestProtocol == .websocket {
-          webSocketConfigurationNotice
-          Divider()
-        }
-        requestTabs
-        Divider()
-        requestTabContent
-          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-          .padding(16)
-          .clipped()
-      }
-      .frame(minWidth: 460, idealWidth: 820, maxWidth: .infinity, maxHeight: .infinity)
-
-      if requestProtocol == .sse {
-        SSESessionPanelView(
-          service: sseSession, surface: surface, surfaceRaised: surfaceRaised,
-          accent: Self.accent
-        )
-        .frame(minWidth: 320, idealWidth: 560, maxWidth: .infinity, maxHeight: .infinity)
-      } else if requestProtocol == .websocket {
-        WebSocketSessionPanelView(
-          service: webSocketSession, surface: surface, surfaceRaised: surfaceRaised,
-          accent: Self.accent
-        )
-        .frame(minWidth: 320, idealWidth: 560, maxWidth: .infinity, maxHeight: .infinity)
-      } else {
-        responsePanel
-          .frame(minWidth: 320, idealWidth: 560, maxWidth: .infinity, maxHeight: .infinity)
-      }
-    }
-    .background(editorBackground)
-    .onChange(of: requestProtocol) { _, protocolValue in
-      if (protocolValue == .sse || protocolValue == .websocket) && requestTab == .tests {
-        requestTab = .params
-      }
-    }
-  }
-
-  private var requestToolbar: some View {
-    RequestToolbarView(
+    RequestEditorWorkspaceView(
       endpointURL: $endpointURL,
-      isFixedGET: requestProtocol != .http,
-      fixedProtocolName:
-        requestProtocol == .sse ? "SSE" : requestProtocol == .websocket ? "WebSocket" : nil,
+      webSocketSubprotocolsText: $webSocketSubprotocolsText,
+      requestTab: $requestTab,
+      headers: $headers,
+      requestAuth: $requestAuth,
+      requestVariableRows: $requestVariableRows,
+      requestAssertions: $requestAssertions,
+      url: $url,
+      queryDocument: $queryDocument,
+      queryParameters: $queryParameters,
+      bodyMode: $bodyMode,
+      jsonEditorMode: $jsonEditorMode,
+      jsonBuilderItems: $jsonBuilderItems,
+      jsonBuilderSupported: $jsonBuilderSupported,
+      bodyText: $bodyText,
+      formFields: $formFields,
+      multipartParts: $multipartParts,
+      status: $status,
+      responseTab: $responseTab,
+      responseBodyMode: $responseBodyMode,
+      isResponseSearchPresented: $isResponseSearchPresented,
+      responseSearchText: $responseSearchText,
+      captureFullResponse: $captureFullResponse,
+      requestProtocol: requestProtocol,
       method: method,
       environmentName: environmentName,
-      isSending: isSending || sseSession.isActive || webSocketSession.isActive,
-      isConnected: sseSession.state == .connected || webSocketSession.state == .connected,
+      isSending: isSending,
+      sseSession: sseSession,
+      webSocketSession: webSocketSession,
+      automaticContentType: automaticContentType,
+      headerCount: headerCount,
+      variableCount: requestVariableRows.count,
+      assertionCount: requestAssertions.count,
+      hasAuthentication: requestAuth.kind != "none",
+      assertionEvaluations: assertionEvaluations,
+      responseStatusCode: responseStatusCode,
+      responseDuration: responseDuration,
+      responseByteCount: responseByteCount,
+      response: response,
+      responseData: responseData,
+      responseContentType: responseContentType,
+      responseHeaderRows: responseHeaderRows,
+      responseCookieRows: responseCookieRows,
+      responsePretty: responsePretty,
+      responseTree: responseTree,
+      responseIsTruncated: responseIsTruncated,
+      responsePreviewURL: responsePreviewURL,
+      workspaceAvailable: workspaceRoot != nil,
+      canSaveFullResponse: canSaveCapturedResponse && !isSending,
+      editorBackground: editorBackground,
       surface: surface,
+      surfaceRaised: surfaceRaised,
       inputSurface: inputSurface,
+      accentSoft: accentSoft,
+      borderColor: borderColor,
+      dividerColor: dividerColor,
+      accent: Self.accent,
       onURLChanged: syncEndpointURLIfChanged,
       onSelectMethod: selectMethod,
       onSave: { save() },
@@ -714,196 +718,13 @@ public struct ContentView: View {
         webSocketSession.stop()
         status = "Cancelling…"
       },
-      onCopyAsCurl: copyAsCurl)
-  }
-
-  private var requestTabs: some View {
-    RequestTabsView(
-      selection: $requestTab,
-      visibleTabs: visibleRequestTabs,
-      hasAuthentication: requestAuth.kind != "none",
-      headerCount: headerCount,
-      variableCount: requestVariableRows.count,
-      assertionCount: requestAssertions.count,
-      bodyEnabled: isBodyTabEnabled,
-      surface: surface,
-      surfaceRaised: surfaceRaised,
-      accent: Self.accent)
-  }
-
-  private var visibleRequestTabs: [RequestTab] {
-    if requestProtocol == .sse || requestProtocol == .websocket {
-      return RequestTab.allCases.filter { $0 != .body && $0 != .tests }
-    }
-    return Array(RequestTab.allCases)
-  }
-
-  private var webSocketConfigurationNotice: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      HStack(spacing: 10) {
-        Image(systemName: "network")
-          .foregroundStyle(Color(red: 0.16, green: 0.64, blue: 0.58))
-        VStack(alignment: .leading, spacing: 2) {
-          Text("WebSocket connection")
-            .font(.subheadline.weight(.semibold))
-          Text("Configure the handshake here. Send messages in the Session panel.")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-        }
-        Spacer()
-        Text("GET")
-          .font(.system(.caption, design: .monospaced).weight(.bold))
-          .foregroundStyle(.secondary)
-          .padding(.horizontal, 8)
-          .padding(.vertical, 4)
-          .background(surfaceRaised)
-          .clipShape(.rect(cornerRadius: 5))
-      }
-      HStack(spacing: 10) {
-        Text("Subprotocols")
-          .font(.caption.weight(.semibold))
-          .foregroundStyle(.secondary)
-          .frame(width: 92, alignment: .leading)
-        TextField("Optional, comma-separated, e.g. chat", text: $webSocketSubprotocolsText)
-          .textFieldStyle(.roundedBorder)
-          .autocorrectionDisabled(true)
-        Text("Sent during handshake")
-          .font(.caption)
-          .foregroundStyle(.tertiary)
-      }
-    }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 10)
-    .background(surface)
-  }
-
-  private var isBodyTabEnabled: Bool {
-    requestProtocol == .http && method != .get
-  }
-
-  @ViewBuilder
-  private var requestTabContent: some View {
-    switch requestTab {
-    case .params:
-      paramsEditor
-    case .body:
-      if requestProtocol == .sse {
-        sseBodyDisabledView
-      } else if requestProtocol == .websocket {
-        webSocketBodyDisabledView
-      } else if !isBodyTabEnabled {
-        getBodyDisabledView
-      } else {
-        requestBodyEditor
-      }
-    case .auth:
-      authEditor
-    case .headers:
-      headersEditor
-    case .variables:
-      variablesEditor
-    case .tests:
-      assertionsEditor
-    }
-  }
-
-  private var headersEditor: some View {
-    RequestHeadersEditor(
-      headers: $headers,
-      automaticAccept: automaticAccept,
-      automaticContentType: automaticContentType,
-      accent: Self.accent,
-      surface: surfaceRaised,
-      inputSurface: inputSurface,
-      dividerColor: dividerColor,
-      onDeleteAll: { deleteAllTarget = .headers })
-  }
-
-  private var assertionsEditor: some View {
-    RequestAssertionsEditor(assertions: $requestAssertions)
-  }
-
-  private var variablesEditor: some View {
-    RequestVariablesEditor(
-      requestVariables: $requestVariableRows,
-      accent: Self.accent,
-      surface: surface,
-      surfaceRaised: surfaceRaised,
-      inputSurface: inputSurface,
-      dividerColor: dividerColor)
-  }
-
-  private var paramsEditor: some View {
-    RequestParamsEditor(
-      url: $url,
-      queryDocument: $queryDocument,
-      parameters: $queryParameters,
-      accent: Self.accent,
-      surface: surface,
-      surfaceRaised: surfaceRaised,
-      inputSurface: inputSurface,
-      borderColor: borderColor,
-      dividerColor: dividerColor,
-      onDeleteAll: { deleteAllTarget = .queryParameters })
-  }
-
-  private var authEditor: some View {
-    RequestAuthEditor(
-      auth: $requestAuth,
-      accent: Self.accent,
-      accentSoft: accentSoft,
-      surface: surface,
-      surfaceRaised: surfaceRaised,
-      borderColor: borderColor)
-  }
-
-  private var automaticContentType: String? {
-    guard
-      !headers.contains(where: {
-        $0.enabled
-          && $0.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            .caseInsensitiveCompare("Content-Type") == .orderedSame
-      })
-    else { return nil }
-    switch bodyMode {
-    case .none: return nil
-    case .json: return "application/json"
-    case .form: return "application/x-www-form-urlencoded"
-    case .multipart: return "multipart/form-data"
-    case .text: return bodyContentType.isEmpty ? nil : bodyContentType
-    }
-  }
-
-  private var responsePanel: some View {
-    ResponsePanelView(
-      surface: surface,
-      surfaceRaised: surfaceRaised,
-      accent: Self.accent,
-      status: status,
-      isSending: isSending,
-      statusCode: responseStatusCode,
-      duration: responseDuration,
-      byteCount: responseByteCount,
-      response: response,
-      bodyData: responseData,
-      contentType: responseContentType,
-      headerRows: responseHeaderRows,
-      cookieRows: responseCookieRows,
-      prettyResponse: responsePretty,
-      responseTree: responseTree,
-      responseIsTruncated: responseIsTruncated,
-      mediaPreviewURL: responsePreviewURL,
-      assertionEvaluations: assertionEvaluations,
-      responseTab: $responseTab,
-      bodyMode: $responseBodyMode,
-      isSearchPresented: $isResponseSearchPresented,
-      searchText: $responseSearchText,
-      captureFullResponse: $captureFullResponse,
-      workspaceAvailable: workspaceRoot != nil,
-      canSaveFullResponse: canSaveCapturedResponse && !isSending
-    ) {
-      Task { @MainActor in await saveFullResponse() }
-    }
+      onCopyAsCurl: copyAsCurl,
+      onDeleteAllQueryParameters: { deleteAllTarget = .queryParameters },
+      onDeleteAllHeaders: { deleteAllTarget = .headers },
+      onDeleteAllFormFields: { deleteAllTarget = .formFields },
+      onDeleteAllMultipartParts: { deleteAllTarget = .multipartParts },
+      onChooseMultipartFile: chooseMultipartFile,
+      onSaveFullResponse: { Task { @MainActor in await saveFullResponse() } })
   }
 
   private var commandPalette: some View {
@@ -1911,47 +1732,6 @@ public struct ContentView: View {
     multipartParts[multipartFileIndex].valueKind = MultipartValueKind.file.rawValue
   }
 
-  private var sseBodyDisabledView: some View {
-    VStack(spacing: 10) {
-      Image(systemName: "dot.radiowaves.left.and.right")
-        .font(.system(size: 28))
-        .foregroundStyle(Self.accent)
-      Text("SSE requests do not have a request body")
-        .font(.headline)
-      Text("SSE uses a GET request and receives events from the server.")
-        .foregroundStyle(.secondary)
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-  }
-
-  private var getBodyDisabledView: some View {
-    VStack(spacing: 10) {
-      Image(systemName: "arrow.right.circle")
-        .font(.system(size: 28))
-        .foregroundStyle(Self.accent)
-      Text("GET requests do not use a request body")
-        .font(.headline)
-      Text("Choose a method that supports a request body to edit body content.")
-        .foregroundStyle(.secondary)
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .padding(24)
-  }
-
-  private var webSocketBodyDisabledView: some View {
-    VStack(spacing: 10) {
-      Image(systemName: "network")
-        .font(.system(size: 28))
-        .foregroundStyle(Self.accent)
-      Text("WebSocket requests do not have a request body")
-        .font(.headline)
-      Text("Messages are sent after the WebSocket connection is established.")
-        .foregroundStyle(.secondary)
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .padding(24)
-  }
-
   private var headerCount: Int {
     headers.filter(\.enabled).count
       + (automaticAccept == nil ? 0 : 1)
@@ -1960,6 +1740,23 @@ public struct ContentView: View {
 
   private var automaticAccept: String? {
     requestProtocol == .http ? RequestHeaderDefaults.acceptValue : nil
+  }
+
+  private var automaticContentType: String? {
+    guard
+      !headers.contains(where: {
+        $0.enabled
+          && $0.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            .caseInsensitiveCompare("Content-Type") == .orderedSame
+      })
+    else { return nil }
+    switch bodyMode {
+    case .none: return nil
+    case .json: return "application/json"
+    case .form: return "application/x-www-form-urlencoded"
+    case .multipart: return "multipart/form-data"
+    case .text: return bodyContentType.isEmpty ? nil : bodyContentType
+    }
   }
 
   private func startSend() {
