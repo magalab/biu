@@ -10,16 +10,23 @@ imports GRDB. `BiuApp` owns the macOS UI and does not move networking tasks into
 
 The source tree follows those boundaries: `BiuApp` is grouped into `App`, `Workspace`,
 `RequestEditor`, `Response`, `Settings`, and `Services`; `BiuCore` is grouped into
-`Domain`, `Execution`, `HTTP`, `Workspace`, `Persistence`, `Secrets`, and `Export`.
-The GUI is the only executable target; cURL export remains a small core service, while
-cURL import, the old CLI, the unused TextKit adapter, and the deferred WebSocket placeholder
-are not part of the current product surface.
+`Domain`, `Execution`, `HTTP`, `SSE`, `WebSocket`, `Workspace`, `Persistence`, `Secrets`,
+and `Export`. The GUI is the only executable target; cURL export remains a small core service.
+The TextKit 2 decision remains deferred until large-document performance justifies it.
 
 The R1 execution path is:
 
 ```text
 Request TOML → validate → resolve environment/Keychain → PreparedRequest
              → ExecutionSnapshot → URLSession → redacted history/result
+```
+
+The persistent-session path keeps the same preparation and snapshot boundary, then hands the
+connection to a protocol-specific client and app service:
+
+```text
+Request TOML → validate/resolve → PreparedRequest → session transport
+             → SSE/WebSocket service → Session UI + bounded metadata/history
 ```
 
 The request editors use native SwiftUI text controls. The HTTP client keeps cookies in a
@@ -32,4 +39,8 @@ capture streams to `.biu/responses/` without replacing the bounded in-memory res
 OSLog lifecycle events use fixed categories and never include request bodies; an opt-in
 diagnostics exporter writes only run metadata and already-redacted snapshots.
 
-SSE, WebSocket, and gRPC are separate follow-on transports. They must not widen the R1 HTTP model by pretending persistent sessions are ordinary responses.
+SSE and WebSocket are separate session transports layered beside the R1 HTTP path. Their
+services own the networking tasks and their session panels expose protocol-specific metadata;
+they must not widen the R1 HTTP model by pretending persistent sessions are ordinary responses.
+SSE core and WebSocket first-stage support are implemented. gRPC remains a separately approved
+follow-on project.

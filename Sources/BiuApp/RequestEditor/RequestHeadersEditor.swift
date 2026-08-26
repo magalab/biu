@@ -45,7 +45,7 @@ struct RequestHeadersEditor: View {
         }
         if headers.isEmpty {
           Text("No headers")
-            .frame(maxWidth: .infinity, minHeight: 96)
+            .frame(maxWidth: .infinity, minHeight: 64)
             .foregroundStyle(.secondary)
             .background(surface)
         }
@@ -62,6 +62,7 @@ struct RequestHeadersEditor: View {
       .shadow(color: .black.opacity(0.16), radius: 12, y: 4)
       .padding(.horizontal, 10)
       .padding(.top, 14)
+      .fixedSize(horizontal: false, vertical: true)
     }
     .scrollContentBackground(.hidden)
     .background(Color.clear)

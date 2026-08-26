@@ -50,7 +50,7 @@ struct VariableRowsEditor: View {
 
   var body: some View {
     ScrollView {
-      LazyVStack(alignment: .leading, spacing: 0) {
+      VStack(alignment: .leading, spacing: 0) {
         HStack(alignment: .top, spacing: 12) {
           VStack(alignment: .leading, spacing: 3) {
             Text(title)
@@ -82,11 +82,12 @@ struct VariableRowsEditor: View {
             Text("No variables")
               .foregroundStyle(.secondary)
           }
-          .frame(maxWidth: .infinity, minHeight: 120)
+          .frame(maxWidth: .infinity, minHeight: 64)
           .background(surfaceRaised)
         }
       }
       .frame(maxWidth: .infinity, alignment: .topLeading)
+      .fixedSize(horizontal: false, vertical: true)
     }
     .scrollContentBackground(.hidden)
     .background(surfaceRaised)

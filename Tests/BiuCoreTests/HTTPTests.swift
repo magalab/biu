@@ -170,6 +170,78 @@ final class HTTPTests: XCTestCase {
     XCTAssertNil(jar.header(for: URL(string: "https://example.com/apix/items")!))
   }
 
+  func testCookieJarFiltersExpiredCookiesFromReadsAndSnapshots() throws {
+    let expired = try XCTUnwrap(
+      HTTPCookie(properties: [
+        .domain: "example.com", .path: "/", .name: "expired", .value: "gone",
+        .expires: Date(timeIntervalSinceNow: -60),
+      ]))
+    let live = try XCTUnwrap(
+      HTTPCookie(properties: [
+        .domain: "example.com", .path: "/", .name: "live", .value: "ok",
+        .expires: Date(timeIntervalSinceNow: 60),
+      ]))
+    let jar = CookieJar(cookies: [expired, live])
+    let url = URL(string: "https://example.com")!
+
+    XCTAssertEqual(jar.header(for: url), "live=ok")
+    XCTAssertEqual(jar.snapshot().map(\.name), ["live"])
+    XCTAssertEqual(jar.snapshotNames(), ["live"])
+  }
+
+  func testCrossOriginRedirectDropsSSEAndWebSocketSensitiveHeaders() throws {
+    let session = URLSession(configuration: .ephemeral)
+    let task = session.dataTask(with: URL(string: "https://source.example")!)
+    let response = try XCTUnwrap(
+      HTTPURLResponse(
+        url: URL(string: "https://source.example/start")!, statusCode: 302, httpVersion: nil,
+        headerFields: nil))
+    var request = URLRequest(url: URL(string: "https://other.example/target")!)
+    request.setValue("Bearer token", forHTTPHeaderField: "Authorization")
+    request.setValue("session=secret", forHTTPHeaderField: "Cookie")
+    request.setValue("cursor-42", forHTTPHeaderField: "Last-Event-ID")
+    request.setValue("secret-subprotocol", forHTTPHeaderField: "Sec-WebSocket-Protocol")
+    request.setValue("keep", forHTTPHeaderField: "X-Request-ID")
+
+    var redirectedRequest: URLRequest?
+    SensitiveRedirectDelegate().urlSession(
+      session, task: task, willPerformHTTPRedirection: response, newRequest: request
+    ) { redirectedRequest = $0 }
+
+    XCTAssertNil(redirectedRequest?.value(forHTTPHeaderField: "Authorization"))
+    XCTAssertNil(redirectedRequest?.value(forHTTPHeaderField: "Cookie"))
+    XCTAssertNil(redirectedRequest?.value(forHTTPHeaderField: "Last-Event-ID"))
+    XCTAssertNil(redirectedRequest?.value(forHTTPHeaderField: "Sec-WebSocket-Protocol"))
+    XCTAssertEqual(redirectedRequest?.value(forHTTPHeaderField: "X-Request-ID"), "keep")
+  }
+
+  func testResponseHeadersCanBeRedactedBeforePresentation() {
+    let headers = [
+      HTTPHeader(name: "Set-Cookie", value: "session=secret"),
+      HTTPHeader(name: "X-Trace", value: "trace-secret"),
+    ]
+
+    let redacted = HTTPTransportSupport.redactedHeaderFields(
+      from: headers, secretValues: ["trace-secret"])
+
+    XCTAssertEqual(redacted[0].value, "<redacted>")
+    XCTAssertEqual(redacted[1].value, "<redacted>")
+  }
+
+  func testConnectionTimeoutHelperReportsTimeout() async {
+    do {
+      _ = try await HTTPTransportSupport.withTimeout(0.01) {
+        try await Task.sleep(for: .seconds(1))
+        return true
+      }
+      XCTFail("Expected a connection timeout")
+    } catch let error as BiuError {
+      XCTAssertEqual(error.category, .timeout)
+    } catch {
+      XCTFail("Expected a BiuError timeout, got \(error)")
+    }
+  }
+
   func testHTTPClientCarriesCookieJarBetweenRuns() async throws {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [CookieStubURLProtocol.self]

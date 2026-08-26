@@ -160,18 +160,8 @@ public struct CurlExporter: Sendable {
 
   private func sanitizedURL(_ value: String, includeSecrets: Bool, secretValues: [String]) -> String
   {
-    var result = sanitizeValue(value, includeSecrets: includeSecrets, secretValues: secretValues)
-    guard !includeSecrets, var components = URLComponents(string: result) else { return result }
-    let sensitiveQueryNames = [
-      "token", "key", "password", "secret", "api_key", "api-key", "access_token", "refresh_token",
-    ]
-    components.queryItems = components.queryItems?.map { item in
-      sensitiveQueryNames.contains(item.name.lowercased())
-        ? URLQueryItem(name: item.name, value: "<redacted>")
-        : item
-    }
-    result = components.string ?? result
-    return result
+    guard !includeSecrets else { return value }
+    return Redactor().redactURL(value, secrets: secretValues)
   }
 
   private func documentURL(

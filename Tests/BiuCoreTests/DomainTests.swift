@@ -58,6 +58,39 @@ final class DomainTests: XCTestCase {
           headers: [HeaderField(name: "invalid header", value: "value")])))
   }
 
+  func testSSERequestPreparationRejectsNonHTTPURLSchemes() {
+    let request = RequestDocument(
+      name: "Invalid SSE", protocolName: "sse", method: .get,
+      url: "ws://example.com/events")
+
+    XCTAssertThrowsError(try RequestPreparer().prepareSSE(request))
+  }
+
+  func testUnknownRequestProtocolIsNotSilentlyMappedToHTTP() {
+    let request = RequestDocument(name: "Future", protocolName: "grpc", url: "https://example.com")
+
+    XCTAssertNil(request.requestProtocol)
+  }
+
+  func testSSEEventIDsAreRedactedForDisplayAndHistory() {
+    let event = SSEEvent(event: "message", data: "hello", id: "cursor-secret")
+    XCTAssertEqual(event.idForDisplay, "<redacted>")
+
+    let metadata = SSESessionMetadata(lastEventID: "cursor-secret")
+    XCTAssertTrue(metadata.historySummary.contains("last_event_id=<redacted>"))
+    XCTAssertFalse(metadata.historySummary.contains("cursor-secret"))
+  }
+
+  func testWebSocketOpaqueMetadataIsRedactedForHistory() {
+    let metadata = WebSocketSessionMetadata(
+      closeReason: "close-token", negotiatedSubprotocol: "Bearer secret-token")
+
+    XCTAssertTrue(metadata.historySummary.contains("close_reason=<redacted>"))
+    XCTAssertTrue(metadata.historySummary.contains("subprotocol=<redacted>"))
+    XCTAssertFalse(metadata.historySummary.contains("close-token"))
+    XCTAssertFalse(metadata.historySummary.contains("secret-token"))
+  }
+
   func testGeneratedIDsUseUUIDv7VersionBits() {
     let id = BiuID.uuidv7()
     let text = id.uuidString.split(separator: "-")
@@ -187,6 +220,18 @@ final class DomainTests: XCTestCase {
     XCTAssertEqual(
       Redactor().redact("Authorization: super-secret", secrets: collector.values),
       "Authorization: <redacted>")
+  }
+
+  func testURLRedactionPreservesURLStructure() throws {
+    let redacted = Redactor().redactURL(
+      "https://example.com/abcdef?next=abc&token=abc", secrets: ["abc"])
+    let components = try XCTUnwrap(URLComponents(string: redacted))
+
+    XCTAssertEqual(components.host, "example.com")
+    XCTAssertEqual(components.path, "/<redacted>def")
+    XCTAssertEqual(components.queryItems?[0].value, "<redacted>")
+    XCTAssertEqual(components.queryItems?[1].value, "<redacted>")
+    XCTAssertFalse(redacted.contains("abc"))
   }
 
   func testSnapshotContainsSafeResolvedRequestMetadata() throws {

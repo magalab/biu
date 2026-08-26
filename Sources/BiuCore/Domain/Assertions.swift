@@ -76,6 +76,11 @@ public struct AssertionEvaluator: Sendable {
 }
 
 public struct Redactor: Sendable {
+  private static let sensitiveURLQueryNames: Set<String> = [
+    "token", "key", "password", "secret", "api_key", "api-key", "access_token",
+    "refresh_token",
+  ]
+
   public init() {}
 
   public func redact(_ value: String, secrets: [String] = []) -> String {
@@ -84,5 +89,51 @@ public struct Redactor: Sendable {
       result = result.replacingOccurrences(of: secret, with: "<redacted>")
     }
     return result
+  }
+
+  /// Redacts a URL without replacing secrets in the raw string first. This keeps the
+  /// result parseable when a secret is only a substring of a path or query value.
+  public func redactURL(_ value: String, secrets: [String] = []) -> String {
+    guard var components = URLComponents(string: value) else {
+      return redact(value, secrets: secrets)
+    }
+
+    components.path = redactURLComponent(components.path, secrets: secrets)
+    if let fragment = components.fragment {
+      components.fragment = redactURLComponent(fragment, secrets: secrets)
+    }
+    if let user = components.user {
+      components.user = redactURLComponent(user, secrets: secrets)
+    }
+    if components.password != nil {
+      components.password = "<redacted>"
+    }
+    components.queryItems = components.queryItems?.map { item in
+      let name = item.name.lowercased()
+      let value =
+        Self.sensitiveURLQueryNames.contains(name)
+        ? "<redacted>"
+        : item.value.map { redactURLComponent($0, secrets: secrets) }
+      return URLQueryItem(name: item.name, value: value)
+    }
+    return components.string ?? redact(value, secrets: secrets)
+  }
+
+  private func redactURLComponent(_ value: String, secrets: [String]) -> String {
+    let redacted = redact(value, secrets: secrets)
+    let pattern = #"\{\{secret:[^{}]+\}\}"#
+    guard let regex = try? NSRegularExpression(pattern: pattern) else { return redacted }
+    let range = NSRange(redacted.startIndex..<redacted.endIndex, in: redacted)
+    return regex.stringByReplacingMatches(in: redacted, range: range, withTemplate: "<redacted>")
+  }
+
+  /// Redacts an opaque value that may contain credentials or other untrusted data.
+  ///
+  /// Values such as negotiated protocol names and peer-provided close reasons do not
+  /// carry a reliable field name, so an unchanged value must not be exposed by default.
+  public func redactOpaque(_ value: String?, secrets: [String] = []) -> String? {
+    guard let value, !value.isEmpty else { return value }
+    let redacted = redact(value, secrets: secrets)
+    return redacted == value ? "<redacted>" : redacted
   }
 }

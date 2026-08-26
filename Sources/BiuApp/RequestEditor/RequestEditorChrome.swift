@@ -12,9 +12,12 @@ enum RequestTab: String, CaseIterable {
 
 struct RequestToolbarView: View {
   @Binding var endpointURL: String
+  let isFixedGET: Bool
+  let fixedProtocolName: String?
   let method: HTTPMethod
   let environmentName: String
   let isSending: Bool
+  let isConnected: Bool
   let surface: Color
   let inputSurface: Color
   let onURLChanged: () -> Void
@@ -67,68 +70,80 @@ struct RequestToolbarView: View {
     .background(surface)
   }
 
+  @ViewBuilder
   private var methodButton: some View {
-    Button {
-      isMethodMenuPresented.toggle()
-    } label: {
-      HStack(spacing: 8) {
-        Text(verbatim: method.rawValue)
-          .font(.system(.headline, design: .monospaced).weight(.semibold))
-          .lineLimit(1)
-        Image(systemName: "chevron.down").font(.caption)
+    if isFixedGET {
+      methodLabel(showChevron: false)
+        .accessibilityLabel("\(fixedProtocolName ?? "Streaming") requests use GET")
+    } else {
+      Button {
+        isMethodMenuPresented.toggle()
+      } label: {
+        methodLabel(showChevron: true)
       }
-      .foregroundStyle(.white)
-      .padding(.horizontal, 12)
-      .frame(width: 112, height: 38)
-      .background(method.presentationColor.opacity(0.72))
-      .overlay {
-        RoundedRectangle(cornerRadius: 8, style: .continuous)
-          .fill(Color.white.opacity(isMethodHovered ? 0.10 : 0))
-      }
-      .clipShape(.rect(cornerRadius: 8))
-    }
-    .buttonStyle(.plain)
-    .contentShape(Rectangle())
-    .onHover { isMethodHovered = $0 }
-    .popover(isPresented: $isMethodMenuPresented, arrowEdge: .bottom) {
-      VStack(alignment: .leading, spacing: 2) {
-        ForEach(HTTPMethod.allCases, id: \.self) { item in
-          Button {
-            isMethodMenuPresented = false
-            onSelectMethod(item)
-          } label: {
-            HStack {
-              Text(item.rawValue)
-                .font(.system(.body, design: .monospaced).weight(.semibold))
-                .lineLimit(1)
-                .foregroundStyle(item.presentationColor)
-              Spacer()
-              if method == item {
-                Image(systemName: "checkmark").foregroundStyle(item.presentationColor)
+      .buttonStyle(.plain)
+      .contentShape(Rectangle())
+      .onHover { isMethodHovered = $0 }
+      .popover(isPresented: $isMethodMenuPresented, arrowEdge: .bottom) {
+        VStack(alignment: .leading, spacing: 2) {
+          ForEach(HTTPMethod.allCases, id: \.self) { item in
+            Button {
+              isMethodMenuPresented = false
+              onSelectMethod(item)
+            } label: {
+              HStack {
+                Text(item.rawValue)
+                  .font(.system(.body, design: .monospaced).weight(.semibold))
+                  .lineLimit(1)
+                  .foregroundStyle(item.presentationColor)
+                Spacer()
+                if method == item {
+                  Image(systemName: "checkmark").foregroundStyle(item.presentationColor)
+                }
               }
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .contentShape(Rectangle())
+              .padding(.horizontal, 10)
+              .padding(.vertical, 7)
+              .background(
+                method == item
+                  ? item.presentationColor.opacity(0.10)
+                  : hoveredMethod == item ? Color.primary.opacity(0.08) : .clear
+              )
+              .clipShape(.rect(cornerRadius: 6))
+              .contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(
-              method == item
-                ? item.presentationColor.opacity(0.10)
-                : hoveredMethod == item ? Color.primary.opacity(0.08) : .clear
-            )
-            .clipShape(.rect(cornerRadius: 6))
-            .contentShape(Rectangle())
-          }
-          .buttonStyle(.plain)
-          .frame(maxWidth: .infinity)
-          .onHover { isHovered in
-            hoveredMethod = isHovered ? item : nil
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
+            .onHover { isHovered in
+              hoveredMethod = isHovered ? item : nil
+            }
           }
         }
+        .padding(8)
+        .frame(width: 144)
       }
-      .padding(8)
-      .frame(width: 144)
     }
+  }
+
+  private func methodLabel(showChevron: Bool) -> some View {
+    HStack(spacing: 8) {
+      Text(verbatim: method.rawValue)
+        .font(.system(.headline, design: .monospaced).weight(.semibold))
+        .lineLimit(1)
+      if showChevron {
+        Image(systemName: "chevron.down").font(.caption)
+      }
+    }
+    .foregroundStyle(.white)
+    .padding(.horizontal, 12)
+    .frame(width: isFixedGET ? 76 : 112, height: 38)
+    .background(method.presentationColor.opacity(0.72))
+    .overlay {
+      RoundedRectangle(cornerRadius: 8, style: .continuous)
+        .fill(Color.white.opacity(isMethodHovered ? 0.10 : 0))
+    }
+    .clipShape(.rect(cornerRadius: 8))
   }
 
   private var keyboardShortcuts: some View {
@@ -144,15 +159,49 @@ struct RequestToolbarView: View {
     .opacity(0)
   }
 
+  @ViewBuilder
   private var sendButton: some View {
-    HStack(spacing: 0) {
-      Button(isSending ? "Stop" : "Send") {
-        isSending ? onStop() : onSend()
+    if fixedProtocolName != nil {
+      Button {
+        if isSending { onStop() } else { onSend() }
+      } label: {
+        ZStack {
+          Color.clear
+          Text(primaryActionLabel)
+            .font(.headline)
+            .foregroundStyle(.white)
+        }
+        .frame(width: 84, height: 38)
+        .background(Color(red: 0.48, green: 0.40, blue: 0.72))
+        .overlay {
+          RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(Color.white.opacity(isSendHovered ? 0.10 : 0))
+        }
+        .clipShape(.rect(cornerRadius: 8))
       }
       .keyboardShortcut(.return, modifiers: [.command])
-      .font(.headline)
-      .foregroundStyle(.white)
-      .frame(width: 58, height: 38)
+      .buttonStyle(.plain)
+      .contentShape(Rectangle())
+      .onHover { isSendHovered = $0 }
+    } else {
+      httpSendButton
+    }
+  }
+
+  private var httpSendButton: some View {
+    HStack(spacing: 0) {
+      Button {
+        if isSending { onStop() } else { onSend() }
+      } label: {
+        ZStack {
+          Color.clear
+          Text(isSending ? "Stop" : "Send")
+            .font(.headline)
+            .foregroundStyle(.white)
+        }
+        .frame(width: 58, height: 38)
+      }
+      .keyboardShortcut(.return, modifiers: [.command])
       .buttonStyle(.plain)
       .contentShape(Rectangle())
       .background(Color.white.opacity(isSendHovered ? 0.10 : 0))
@@ -161,10 +210,13 @@ struct RequestToolbarView: View {
       Button {
         isSendMenuPresented.toggle()
       } label: {
-        Image(systemName: "chevron.down")
-          .foregroundStyle(.white)
-          .frame(width: 22, height: 38)
-          .background(Color.white.opacity(isSendMenuHovered ? 0.10 : 0))
+        ZStack {
+          Color.clear
+          Image(systemName: "chevron.down")
+            .foregroundStyle(.white)
+        }
+        .frame(width: 22, height: 38)
+        .background(Color.white.opacity(isSendMenuHovered ? 0.10 : 0))
       }
       .buttonStyle(.plain)
       .contentShape(Rectangle())
@@ -184,6 +236,13 @@ struct RequestToolbarView: View {
     }
     .background(Color(red: 0.48, green: 0.40, blue: 0.72))
     .clipShape(.rect(cornerRadius: 8))
+  }
+
+  private var primaryActionLabel: LocalizedStringKey {
+    guard fixedProtocolName != nil else { return isSending ? "Stop" : "Send" }
+    if isConnected { return "Disconnect" }
+    if isSending { return "Connecting…" }
+    return "Connect"
   }
 
   private func actionButton(
@@ -213,10 +272,12 @@ struct RequestToolbarView: View {
 
 struct RequestTabsView: View {
   @Binding var selection: RequestTab
+  let visibleTabs: [RequestTab]
   let hasAuthentication: Bool
   let headerCount: Int
   let variableCount: Int
   let assertionCount: Int
+  let bodyEnabled: Bool
   let surface: Color
   let surfaceRaised: Color
   let accent: Color
@@ -224,7 +285,7 @@ struct RequestTabsView: View {
 
   var body: some View {
     HStack(spacing: 0) {
-      ForEach(RequestTab.allCases, id: \.self) { tab in
+      ForEach(visibleTabs, id: \.self) { tab in
         Button {
           selection = tab
         } label: {
@@ -245,6 +306,8 @@ struct RequestTabsView: View {
           }
         }
         .buttonStyle(.plain)
+        .disabled(tab == .body && !bodyEnabled)
+        .opacity(tab == .body && !bodyEnabled ? 0.45 : 1)
         .contentShape(Rectangle())
         .onHover { isHovered in
           hoveredTab = isHovered ? tab : nil

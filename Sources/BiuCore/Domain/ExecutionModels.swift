@@ -7,10 +7,11 @@ public struct PreparedRequest: Sendable {
   public var headers: [String: String]
   public var body: Data?
   public var contentType: String?
+  public var webSocketSubprotocols: [String]
 
   public init(
     id: UUID, method: HTTPMethod, url: URL, headers: [String: String], body: Data?,
-    contentType: String? = nil
+    contentType: String? = nil, webSocketSubprotocols: [String] = []
   ) {
     self.id = id
     self.method = method
@@ -18,6 +19,7 @@ public struct PreparedRequest: Sendable {
     self.headers = headers
     self.body = body
     self.contentType = contentType
+    self.webSocketSubprotocols = webSocketSubprotocols
   }
 }
 

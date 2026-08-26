@@ -88,6 +88,37 @@ final class WorkspaceLifecycleTests: XCTestCase {
     XCTAssertEqual(try store.requestFiles(in: root).count, 2)
   }
 
+  func testCreateRequestPersistsSelectedSSEProtocol() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    _ = try WorkspaceStore().createWorkspace(at: root, name: "Demo")
+
+    let request = try WorkspaceStore().createRequest(
+      in: root, name: "New SSE Stream", requestProtocol: RequestProtocol.sse)
+    let loaded = try WorkspaceStore().loadRequest(from: request)
+
+    XCTAssertEqual(loaded.name, "New SSE Stream")
+    XCTAssertEqual(loaded.requestProtocol, RequestProtocol.sse)
+    XCTAssertEqual(loaded.method, HTTPMethod.get)
+    XCTAssertEqual(loaded.body, RequestBody.none)
+  }
+
+  func testCreateRequestPersistsSelectedWebSocketProtocol() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    _ = try WorkspaceStore().createWorkspace(at: root, name: "Demo")
+
+    let request = try WorkspaceStore().createRequest(
+      in: root, name: "New WebSocket", requestProtocol: RequestProtocol.websocket)
+    let loaded = try WorkspaceStore().loadRequest(from: request)
+
+    XCTAssertEqual(loaded.name, "New WebSocket")
+    XCTAssertEqual(loaded.requestProtocol, RequestProtocol.websocket)
+    XCTAssertEqual(loaded.url, "wss://example.com")
+    XCTAssertEqual(loaded.method, HTTPMethod.get)
+    XCTAssertEqual(loaded.body, RequestBody.none)
+  }
+
   func testCollectionsCanBeCreatedRenamedAndUsedForRequests() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }

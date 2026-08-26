@@ -52,6 +52,7 @@ struct WorkspaceSidebarView: View {
   let allRows: [SidebarVisibleRow]
   let requestNames: [URL: String]
   let requestMethods: [URL: HTTPMethod]
+  let requestProtocols: [URL: RequestProtocol]
   let selectedRequest: URL?
   let environmentNames: [String]
   let background: Color
@@ -81,7 +82,7 @@ struct WorkspaceSidebarView: View {
   let onOpenOtherWorkspace: () -> Void
   let onCreateEnvironment: () -> Void
   let onDeleteEnvironment: () -> Void
-  let onCreateRequest: (URL?) -> Void
+  let onCreateRequest: (URL?, RequestProtocol) -> Void
   let onPrepareNewCollection: (URL?) -> Void
   let onSelectRequest: (URL) -> Void
   let onBeginRename: (SidebarRenameTarget) -> Void
@@ -243,7 +244,7 @@ struct WorkspaceSidebarView: View {
 
   private var workspaceActionsMenu: some View {
     Menu {
-      Button("New Request") { onCreateRequest(nil) }
+      RequestCreationActions(onCreate: { onCreateRequest(nil, $0) })
       Button("New Folder") { onPrepareNewCollection(nil) }
       Divider()
       Button("Open Other Workspace…", action: onOpenOtherWorkspace)
@@ -358,7 +359,7 @@ struct WorkspaceSidebarView: View {
         onSubmitRename: onFinishRename, onCancelRename: onCancelRename,
         onBeginRename: { onBeginRename(.collection(collection.url)) },
         onNewFolder: { onPrepareNewCollection(collection.url) },
-        onNewRequest: { onCreateRequest(collection.url) },
+        onNewRequest: { onCreateRequest(collection.url, $0) },
         onDelete: { onDeleteCollection(collection.url) },
         onHover: { isHovered in
           hoveredCollectionURL = isHovered ? collection.url : nil
@@ -376,6 +377,7 @@ struct WorkspaceSidebarView: View {
         request: request,
         title: requestNames[request] ?? request.deletingPathExtension().lastPathComponent,
         method: requestMethods[request] ?? .get,
+        requestProtocol: requestProtocols[request] ?? .http,
         indent: treeIndent * CGFloat(indentLevel) + 4,
         isSelected: selectedRequest == request,
         isHovered: hoveredRequest == request,

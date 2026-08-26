@@ -18,6 +18,77 @@ final class WorkspaceTests: XCTestCase {
     XCTAssertEqual(loaded.assertions.first?.value, "200")
   }
 
+  func testRenderedRequestIsStableAndCanBeRedactedForComparison() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let url = root.appendingPathComponent("request.toml")
+    let request = RequestDocument(
+      name: "Safe comparison", method: .post,
+      url: "https://example.com/items?token=secret-token",
+      queryParameters: [QueryParameter(name: "token", value: "secret-token")],
+      headers: [HeaderField(name: "Authorization", value: "Bearer secret-token")],
+      auth: AuthDefinition(kind: "bearer", token: "secret-token"),
+      body: .json(#"{"token":"secret-token"}"#), variables: ["token": "secret-token"])
+    let store = WorkspaceStore()
+
+    try store.writeRequest(request, to: url)
+    let loaded = try store.loadRequest(from: url)
+
+    XCTAssertEqual(store.renderRequest(request), store.renderRequest(loaded))
+    let safe = store.renderRequest(request, redacted: true)
+    XCTAssertFalse(safe.contains("secret-token"))
+    XCTAssertEqual(safe, store.renderRequest(loaded, redacted: true))
+  }
+
+  func testSSERequestRoundTripPreservesProtocol() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let url = root.appendingPathComponent("events.toml")
+    let request = RequestDocument(
+      name: "Events", protocolName: "sse", method: .get, url: "https://example.com/events")
+
+    try WorkspaceStore().writeRequest(request, to: url)
+    let loaded = try WorkspaceStore().loadRequest(from: url)
+
+    XCTAssertEqual(loaded.protocolName, "sse")
+    XCTAssertEqual(loaded.requestProtocol, .sse)
+  }
+
+  func testWebSocketRequestRoundTripPreservesProtocol() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let url = root.appendingPathComponent("socket.toml")
+    let request = RequestDocument(
+      name: "Chat", protocolName: "websocket", method: .get, url: "wss://example.com/socket",
+      webSocketSubprotocols: ["chat", "superchat"])
+
+    try WorkspaceStore().writeRequest(request, to: url)
+    let loaded = try WorkspaceStore().loadRequest(from: url)
+
+    XCTAssertEqual(loaded.protocolName, "websocket")
+    XCTAssertEqual(loaded.requestProtocol, .websocket)
+    XCTAssertEqual(loaded.webSocketSubprotocols, ["chat", "superchat"])
+  }
+
+  func testUnknownRequestProtocolIsRejectedWhenLoading() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let url = root.appendingPathComponent("future.toml")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let text = """
+      id = "00000000-0000-7000-8000-000000000001"
+      name = "Future"
+      protocol = "grpc"
+      method = "GET"
+      url = "https://example.com"
+      """
+    try Data(text.utf8).write(to: url)
+
+    XCTAssertThrowsError(try WorkspaceStore().loadRequest(from: url)) { error in
+      XCTAssertTrue(String(describing: error).contains("Unsupported request protocol"))
+    }
+  }
+
   func testRequestRoundTripPreservesVariablesAndMultipartBody() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }

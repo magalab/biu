@@ -77,7 +77,8 @@ struct RequestAuthEditor: View {
       Text("This request will be sent without generated authorization headers.")
         .foregroundStyle(.secondary)
     }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .frame(maxWidth: .infinity)
+    .padding(.vertical, 24)
   }
 
   @ViewBuilder
@@ -135,7 +136,6 @@ struct RequestAuthEditor: View {
       default:
         EmptyView()
       }
-      Spacer()
     }
     .padding(18)
   }

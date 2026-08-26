@@ -51,7 +51,13 @@ public actor WorkspaceFileWatcher {
     fingerprints[standardized.path] = fingerprint
   }
 
-  private func poll() -> [WorkspaceChange] {
+  /// Refreshes the complete baseline after a local mutation that may create,
+  /// delete, move, or rewrite more than one workspace file.
+  public func markLocalMutation() {
+    fingerprints = snapshot()
+  }
+
+  func poll() -> [WorkspaceChange] {
     let current = snapshot()
     var changes: [WorkspaceChange] = []
     for key in current.keys.sorted() {

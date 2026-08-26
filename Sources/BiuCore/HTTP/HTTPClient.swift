@@ -20,13 +20,15 @@ public final class CookieJar: @unchecked Sendable {
   public func cookies(for url: URL) -> [HTTPCookie] {
     lock.lock()
     defer { lock.unlock() }
+    purgeExpiredCookiesLocked()
     return cookies.filter { cookie in
       guard let host = url.host?.lowercased() else { return false }
       let domain = cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))
         .lowercased()
       let matchesDomain = host == domain || host.hasSuffix(".\(domain)")
       let path = cookie.path.isEmpty ? "/" : cookie.path
-      let matchesScheme = !cookie.isSecure || url.scheme?.lowercased() == "https"
+      let matchesScheme =
+        !cookie.isSecure || ["https", "wss"].contains(url.scheme?.lowercased() ?? "")
       let requestPath = url.path.isEmpty ? "/" : url.path
       let matchesPath =
         path == "/" || requestPath == path
@@ -55,6 +57,7 @@ public final class CookieJar: @unchecked Sendable {
     guard !parsed.isEmpty else { return }
     lock.lock()
     defer { lock.unlock() }
+    purgeExpiredCookiesLocked()
     for cookie in parsed {
       cookies.removeAll {
         $0.name == cookie.name && $0.domain == cookie.domain && $0.path == cookie.path
@@ -66,11 +69,19 @@ public final class CookieJar: @unchecked Sendable {
   public func snapshot() -> [HTTPCookie] {
     lock.lock()
     defer { lock.unlock() }
+    purgeExpiredCookiesLocked()
     return cookies
   }
 
   public func snapshotNames() -> [String] {
     snapshot().map(\.name).sorted()
+  }
+
+  private func purgeExpiredCookiesLocked() {
+    let now = Date.now
+    cookies.removeAll { cookie in
+      cookie.expiresDate.map { $0 <= now } ?? false
+    }
   }
 }
 
@@ -135,53 +146,22 @@ public struct HTTPClient: Sendable {
     self.mediaResponseDirectory = mediaResponseDirectory
     self.cookieJar = cookieJar
     self.proxyConfigured = proxy != nil
-    if let session {
-      self.session = session
-    } else {
-      let configuration = configuration ?? URLSessionConfiguration.ephemeral
-      if let cookieJar {
-        let storage = HTTPCookieStorage()
-        for cookie in cookieJar.snapshot() { storage.setCookie(cookie) }
-        configuration.httpCookieStorage = storage
-        configuration.httpShouldSetCookies = true
-        configuration.httpCookieAcceptPolicy = .always
-      }
-      if let proxy {
-        configuration.connectionProxyDictionary = [
-          "HTTPEnable": 1, "HTTPProxy": proxy.host, "HTTPPort": proxy.port,
-          "HTTPSEnable": 1, "HTTPSProxy": proxy.host, "HTTPSPort": proxy.port,
-        ]
-      }
-      self.session = URLSession(
-        configuration: configuration, delegate: SensitiveRedirectDelegate(), delegateQueue: nil)
-    }
+    self.session = HTTPTransportSupport.makeSession(
+      session: session, configuration: configuration, cookieJar: cookieJar, proxy: proxy)
   }
 
   public func send(_ request: PreparedRequest) async throws -> HTTPResponse {
     let logger = BiuLogger(category: .http)
     logger.debug("request started")
-    var urlRequest = URLRequest(url: request.url)
-    urlRequest.httpMethod = request.method.rawValue
-    urlRequest.timeoutInterval = timeout
-    for (name, value) in request.headers {
-      guard HTTPHeaderValidation.isValidName(name), HTTPHeaderValidation.isValidValue(value) else {
-        throw BiuError.validation("Invalid request header")
-      }
-      urlRequest.setValue(value, forHTTPHeaderField: name)
-    }
-    if let cookieJar, urlRequest.value(forHTTPHeaderField: "Cookie") == nil,
-      let cookieHeader = cookieJar.header(for: request.url)
-    {
-      urlRequest.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
-    }
-    urlRequest.httpBody = request.body
+    let urlRequest = try HTTPTransportSupport.makeURLRequest(
+      from: request, timeout: timeout, cookieJar: cookieJar)
     let started = ContinuousClock.now
     do {
       let (bytes, response) = try await session.bytes(for: urlRequest)
       guard let http = response as? HTTPURLResponse else {
         throw BiuError.transport("Response was not HTTP")
       }
-      let headerFields = Self.headerFields(from: http)
+      let headerFields = HTTPTransportSupport.headerFields(from: http)
       var headers: [String: String] = [:]
       for field in headerFields { headers[field.name] = field.value }
       cookieJar?.merge(responseHeaders: headerFields, for: http.url ?? request.url)
@@ -251,7 +231,8 @@ public struct HTTPClient: Sendable {
     } catch let error as URLError where error.code == .cancelled {
       throw CancellationError()
     } catch let error as URLError {
-      let category = Self.category(for: error.code, proxyConfigured: proxyConfigured)
+      let category = HTTPTransportSupport.category(
+        for: error.code, proxyConfigured: proxyConfigured)
       logger.error("\(category.rawValue) error")
       throw BiuError.classified(category, error.localizedDescription)
     } catch let error as BiuError {
@@ -260,26 +241,6 @@ public struct HTTPClient: Sendable {
     } catch {
       logger.error("transport error")
       throw BiuError.transport(error.localizedDescription)
-    }
-  }
-
-  private static func category(for code: URLError.Code, proxyConfigured: Bool) -> BiuErrorCategory {
-    switch code {
-    case .cannotFindHost, .dnsLookupFailed:
-      return .dns
-    case .cannotConnectToHost, .networkConnectionLost, .notConnectedToInternet,
-      .resourceUnavailable:
-      return proxyConfigured ? .proxy : .tcp
-    case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
-      .serverCertificateHasUnknownRoot, .clientCertificateRejected,
-      .appTransportSecurityRequiresSecureConnection:
-      return .tls
-    case .timedOut:
-      return .timeout
-    case .cannotParseResponse, .badServerResponse:
-      return .parse
-    default:
-      return .transport
     }
   }
 
@@ -318,51 +279,4 @@ public struct HTTPClient: Sendable {
     }
   }
 
-  private static func headerFields(from response: HTTPURLResponse) -> [HTTPHeader] {
-    response.allHeaderFields.flatMap { key, value -> [HTTPHeader] in
-      let name = String(describing: key)
-      if let values = value as? [String] {
-        return values.map { HTTPHeader(name: name, value: $0) }
-      }
-      if let values = value as? [Any] {
-        return values.map { HTTPHeader(name: name, value: String(describing: $0)) }
-      }
-      return [HTTPHeader(name: name, value: String(describing: value))]
-    }
-  }
-}
-
-private final class SensitiveRedirectDelegate: NSObject, URLSessionTaskDelegate {
-  func urlSession(
-    _ session: URLSession, task: URLSessionTask,
-    willPerformHTTPRedirection response: HTTPURLResponse,
-    newRequest: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
-  ) {
-    guard let from = response.url, let to = newRequest.url, Self.origin(from) != Self.origin(to)
-    else {
-      completionHandler(newRequest)
-      return
-    }
-    var safeRequest = newRequest
-    for (name, _) in newRequest.allHTTPHeaderFields ?? [:]
-    where Self.isSensitiveHeader(name) {
-      safeRequest.setValue(nil, forHTTPHeaderField: name)
-    }
-    completionHandler(safeRequest)
-  }
-
-  private static func origin(_ url: URL) -> String {
-    "\(url.scheme?.lowercased() ?? "")://\(url.host?.lowercased() ?? ""):\(url.port ?? defaultPort(for: url.scheme))"
-  }
-
-  private static func defaultPort(for scheme: String?) -> Int {
-    scheme?.lowercased() == "https" ? 443 : 80
-  }
-
-  private static func isSensitiveHeader(_ name: String) -> Bool {
-    let normalized = name.lowercased()
-    return normalized == "authorization" || normalized == "cookie"
-      || normalized == "proxy-authorization" || normalized == "x-api-key"
-      || normalized == "api-key" || normalized.hasPrefix("x-secret-")
-  }
 }

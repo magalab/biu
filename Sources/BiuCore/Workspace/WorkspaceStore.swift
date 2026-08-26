@@ -57,7 +57,8 @@ public struct WorkspaceStore: Sendable {
   public func createRequest(
     in root: URL, collection: URL? = nil, name: String = "New Request",
     url: String = "https://example.com",
-    defaultUserAgent: String = BiuProductInfo.defaultUserAgent
+    defaultUserAgent: String = BiuProductInfo.defaultUserAgent,
+    requestProtocol: RequestProtocol = .http
   ) throws -> URL {
     guard FileManager.default.fileExists(atPath: root.appendingPathComponent("workspace.toml").path)
     else {
@@ -73,9 +74,12 @@ public struct WorkspaceStore: Sendable {
       index += 1
       destination = collectionURL.appendingPathComponent("\(baseName)-\(index).toml")
     }
+    let requestURL =
+      requestProtocol == .websocket && url == "https://example.com"
+      ? "wss://example.com" : url
     try writeRequest(
       RequestDocument(
-        name: name, url: url,
+        name: name, protocolName: requestProtocol.rawValue, url: requestURL,
         headers: [HeaderField(name: "User-Agent", value: defaultUserAgent)]),
       to: destination)
     return destination
@@ -342,6 +346,11 @@ public struct WorkspaceStore: Sendable {
     guard let name = reader.string("name"), let urlString = reader.string("url") else {
       throw BiuError.validation("Request must contain name and url: \(url.lastPathComponent)")
     }
+    let protocolName = (reader.string("protocol") ?? "http").lowercased()
+    guard RequestProtocol(rawValue: protocolName) != nil else {
+      throw BiuError.unsupported(
+        "Unsupported request protocol '\(protocolName)' in \(url.lastPathComponent)")
+    }
     let method = HTTPMethod(rawValue: reader.string("method") ?? "GET") ?? .get
     let headers = reader.arrayTables("headers").compactMap { table -> HeaderField? in
       guard let name = table["name"], let value = table["value"] else { return nil }
@@ -408,10 +417,12 @@ public struct WorkspaceStore: Sendable {
     default: body = .none
     }
     return RequestDocument(
-      id: reader.uuid("id") ?? BiuID.uuidv7(), name: name, method: method, url: urlString,
+      id: reader.uuid("id") ?? BiuID.uuidv7(), name: name,
+      protocolName: protocolName, method: method, url: urlString,
       queryParameters: queryParameters, headers: headers, auth: auth, body: body,
       variables: reader.table("variables"),
-      assertions: assertions
+      assertions: assertions,
+      webSocketSubprotocols: reader.stringArray("websocket_subprotocols")
     )
   }
 
@@ -430,14 +441,24 @@ public struct WorkspaceStore: Sendable {
   }
 
   public func writeRequest(_ request: RequestDocument, to url: URL) throws {
+    try atomicWrite(renderRequest(request), to: url)
+  }
+
+  public func renderRequest(_ request: RequestDocument, redacted: Bool = false) -> String {
+    let request = redacted ? redactedRequest(request) : request
     var lines = [
       "id = \"\(request.id.uuidString.lowercased())\"",
       "name = \"\(escape(request.name))\"",
-      "protocol = \"http\"",
+      "protocol = \"\(escape(request.protocolName))\"",
       "method = \"\(request.method.rawValue)\"",
       "url = \"\(escape(request.url))\"",
       "",
     ]
+    if !request.webSocketSubprotocols.isEmpty {
+      let protocols = request.webSocketSubprotocols.map { "\"\(escape($0))\"" }
+        .joined(separator: ", ")
+      lines.insert("websocket_subprotocols = [\(protocols)]", at: lines.count - 1)
+    }
     for parameter in request.queryParameters {
       lines += [
         "[[query_parameters]]", "id = \"\(parameter.id.uuidString.lowercased())\"",
@@ -522,7 +543,69 @@ public struct WorkspaceStore: Sendable {
       }
       lines.append("")
     }
-    try atomicWrite(lines.joined(separator: "\n"), to: url)
+    return lines.joined(separator: "\n")
+  }
+
+  private func redactedRequest(_ request: RequestDocument) -> RequestDocument {
+    var redacted = request
+    redacted.url = Redactor().redactURL(request.url)
+    redacted.queryParameters = request.queryParameters.map { parameter in
+      var parameter = parameter
+      if Self.isSensitiveFieldName(parameter.name) { parameter.value = "<redacted>" }
+      return parameter
+    }
+    redacted.headers = request.headers.map { header in
+      var header = header
+      if Self.isSensitiveFieldName(header.name) { header.value = "<redacted>" }
+      return header
+    }
+    redacted.auth.token = redacted.auth.token.map { _ in "<redacted>" }
+    redacted.auth.username = redacted.auth.username.map { _ in "<redacted>" }
+    redacted.auth.password = redacted.auth.password.map { _ in "<redacted>" }
+    redacted.auth.value = redacted.auth.value.map { _ in "<redacted>" }
+    redacted.body = redactedBody(request.body)
+    redacted.variables = request.variables.mapValues { _ in "<redacted>" }
+    redacted.assertions = request.assertions.map { assertion in
+      var assertion = assertion
+      assertion.value = "<redacted>"
+      return assertion
+    }
+    redacted.webSocketSubprotocols = request.webSocketSubprotocols.map { _ in "<redacted>" }
+    return redacted
+  }
+
+  private func redactedBody(_ body: RequestBody) -> RequestBody {
+    switch body {
+    case .none:
+      return .none
+    case .json:
+      return .json("<redacted>")
+    case .text(_, let contentType):
+      return .text("<redacted>", contentType: contentType)
+    case .form(let fields):
+      return .form(
+        fields.map { field in
+          var field = field
+          if Self.isSensitiveFieldName(field.name) { field.value = "<redacted>" }
+          return field
+        })
+    case .multipart(let parts):
+      return .multipart(
+        parts.map { part in
+          var part = part
+          if Self.isSensitiveFieldName(part.name) { part.value = "<redacted>" }
+          return part
+        })
+    }
+  }
+
+  private static func isSensitiveFieldName(_ name: String) -> Bool {
+    let normalized = name.lowercased()
+    return [
+      "authorization", "cookie", "set-cookie", "proxy-authorization", "x-api-key", "api-key",
+      "token", "key", "password", "secret", "api_key", "access_token", "refresh_token",
+    ].contains(normalized)
+      || normalized.contains("password") || normalized.hasPrefix("x-secret-")
   }
 
   public func writeRecoveryCopy(content: String, for url: URL) throws -> URL {

@@ -46,7 +46,7 @@ struct WelcomeView: View {
 struct WorkspaceEmptyView: View {
   let background: Color
   let accent: Color
-  let onCreateRequest: () -> Void
+  let onCreateRequest: (RequestProtocol) -> Void
 
   var body: some View {
     VStack(spacing: 16) {
@@ -56,7 +56,11 @@ struct WorkspaceEmptyView: View {
       Text("Workspace is ready").font(.title2.weight(.semibold))
       Text("Create your first request to start building this workspace.")
         .foregroundStyle(.secondary)
-      Button("New Request", action: onCreateRequest).buttonStyle(.borderedProminent)
+      RequestCreationMenu(onCreate: onCreateRequest) {
+        Label("New Request", systemImage: "plus")
+      }
+      .buttonStyle(.borderedProminent)
+      .tint(accent)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(background)
@@ -72,9 +76,10 @@ struct WorkspaceOverviewView: View {
   let recentRequests: [URL]
   let requestNames: [URL: String]
   let requestMethods: [URL: HTTPMethod]
+  let requestProtocols: [URL: RequestProtocol]
   let background: Color
   let accent: Color
-  let onCreateRequest: () -> Void
+  let onCreateRequest: (RequestProtocol) -> Void
   let onSelectRequest: (URL) -> Void
 
   var body: some View {
@@ -114,7 +119,7 @@ struct WorkspaceOverviewView: View {
               .foregroundStyle(.secondary)
           }
           Spacer(minLength: 12)
-          Button(action: onCreateRequest) {
+          RequestCreationMenu(onCreate: onCreateRequest) {
             Label("New Request", systemImage: "plus")
           }
           .buttonStyle(.borderedProminent)
@@ -133,6 +138,7 @@ struct WorkspaceOverviewView: View {
               CollectionRequestRow(
                 title: requestNames[request] ?? request.deletingPathExtension().lastPathComponent,
                 method: requestMethods[request] ?? .get,
+                requestProtocol: requestProtocols[request] ?? .http,
                 accent: accent,
                 onSelect: { onSelectRequest(request) })
             }
@@ -340,10 +346,11 @@ struct CollectionOverviewView: View {
   let requests: [URL]
   let requestNames: [URL: String]
   let requestMethods: [URL: HTTPMethod]
+  let requestProtocols: [URL: RequestProtocol]
   let background: Color
   let accent: Color
   let onSelectRequest: (URL) -> Void
-  let onCreateRequest: () -> Void
+  let onCreateRequest: (RequestProtocol) -> Void
 
   var body: some View {
     ScrollView {
@@ -378,13 +385,14 @@ struct CollectionOverviewView: View {
               CollectionRequestRow(
                 title: requestNames[request] ?? request.deletingPathExtension().lastPathComponent,
                 method: requestMethods[request] ?? .get,
+                requestProtocol: requestProtocols[request] ?? .http,
                 accent: accent,
                 onSelect: { onSelectRequest(request) })
             }
           }
         }
 
-        Button(action: onCreateRequest) {
+        RequestCreationMenu(onCreate: onCreateRequest) {
           Label("New Request", systemImage: "plus")
         }
         .buttonStyle(.borderedProminent)
@@ -401,6 +409,7 @@ struct CollectionOverviewView: View {
 private struct CollectionRequestRow: View {
   let title: String
   let method: HTTPMethod
+  let requestProtocol: RequestProtocol
   let accent: Color
   let onSelect: () -> Void
   @State private var isHovered = false
@@ -408,12 +417,7 @@ private struct CollectionRequestRow: View {
   var body: some View {
     Button(action: onSelect) {
       HStack(spacing: 10) {
-        Text(method.sidebarLabel)
-          .font(.system(size: 9, weight: .bold, design: .monospaced))
-          .foregroundStyle(.white)
-          .frame(width: 38, height: 18)
-          .background(method.presentationColor.opacity(0.72))
-          .clipShape(.rect(cornerRadius: 4))
+        SidebarMethodBadge(method: method, requestProtocol: requestProtocol)
         Text(title)
           .lineLimit(1)
         Spacer(minLength: 8)

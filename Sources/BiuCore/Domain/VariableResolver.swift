@@ -45,6 +45,78 @@ public struct RequestPreparer: Sendable {
 
   public init() {}
 
+  public func prepareSSE(
+    _ request: RequestDocument, environment: Environment? = nil,
+    workspaceDefaults: [String: String] = [:], runtimeOverrides: [String: String] = [:],
+    secretLookup: @escaping VariableResolver.SecretLookup = { _ in nil },
+    fileBaseURL: URL? = nil
+  ) throws -> PreparedRequest {
+    guard let requestProtocol = request.requestProtocol, requestProtocol == .sse else {
+      throw BiuError.validation("Request protocol is not SSE")
+    }
+    guard request.method == .get else {
+      throw BiuError.validation("SSE requests must use GET")
+    }
+    guard case .none = request.body else {
+      throw BiuError.validation("SSE requests cannot contain a request body")
+    }
+    var prepared = try prepare(
+      request, environment: environment, workspaceDefaults: workspaceDefaults,
+      runtimeOverrides: runtimeOverrides, secretLookup: secretLookup, fileBaseURL: fileBaseURL)
+    guard let scheme = prepared.url.scheme?.lowercased(), scheme == "http" || scheme == "https"
+    else {
+      throw BiuError.validation("SSE URL must use http:// or https://")
+    }
+    if !prepared.headers.keys.contains(where: {
+      $0.caseInsensitiveCompare("Accept") == .orderedSame
+    }) {
+      prepared.headers["Accept"] = "text/event-stream"
+    }
+    return prepared
+  }
+
+  public func prepareWebSocket(
+    _ request: RequestDocument, environment: Environment? = nil,
+    workspaceDefaults: [String: String] = [:], runtimeOverrides: [String: String] = [:],
+    secretLookup: @escaping VariableResolver.SecretLookup = { _ in nil },
+    fileBaseURL: URL? = nil
+  ) throws -> PreparedRequest {
+    guard let requestProtocol = request.requestProtocol, requestProtocol == .websocket else {
+      throw BiuError.validation("Request protocol is not WebSocket")
+    }
+    guard request.method == .get else {
+      throw BiuError.validation("WebSocket requests must use GET")
+    }
+    guard case .none = request.body else {
+      throw BiuError.validation("WebSocket requests cannot contain a request body")
+    }
+    var prepared = try prepare(
+      request, environment: environment, workspaceDefaults: workspaceDefaults,
+      runtimeOverrides: runtimeOverrides, secretLookup: secretLookup, fileBaseURL: fileBaseURL)
+    guard let scheme = prepared.url.scheme?.lowercased(), scheme == "ws" || scheme == "wss" else {
+      throw BiuError.validation("WebSocket URL must use ws:// or wss://")
+    }
+    let resolver = VariableResolver()
+    let scopes = [
+      runtimeOverrides, request.variables, environment?.values ?? [:], workspaceDefaults,
+    ]
+    var protocols = [String]()
+    var seen = Set<String>()
+    for rawProtocol in request.webSocketSubprotocols {
+      let value = try resolver.resolve(rawProtocol, scopes: scopes, secretLookup: secretLookup)
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      guard HTTPHeaderValidation.isValidName(value) else {
+        throw BiuError.validation("Invalid WebSocket subprotocol")
+      }
+      guard seen.insert(value).inserted else {
+        throw BiuError.validation("Duplicate WebSocket subprotocol: \(value)")
+      }
+      protocols.append(value)
+    }
+    prepared.webSocketSubprotocols = protocols
+    return prepared
+  }
+
   public func prepare(
     _ request: RequestDocument, environment: Environment? = nil,
     workspaceDefaults: [String: String] = [:], runtimeOverrides: [String: String] = [:],

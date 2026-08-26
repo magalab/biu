@@ -55,7 +55,7 @@ struct SidebarCollectionRow: View {
   let onCancelRename: () -> Void
   let onBeginRename: () -> Void
   let onNewFolder: () -> Void
-  let onNewRequest: () -> Void
+  let onNewRequest: (RequestProtocol) -> Void
   let onDelete: () -> Void
   let onHover: (Bool) -> Void
   let onDrop: ([String]) -> Bool
@@ -162,7 +162,7 @@ struct SidebarCollectionRow: View {
     if collection.url.lastPathComponent != "collections" {
       Button("Rename", action: onBeginRename)
     }
-    Button("New Request", action: onNewRequest)
+    RequestCreationActions(onCreate: onNewRequest)
     if collection.url.lastPathComponent != "collections" {
       Divider()
       Button("Delete Folder", role: .destructive, action: onDelete)
@@ -190,6 +190,7 @@ struct SidebarRequestRow: View {
   let request: URL
   let title: String
   let method: HTTPMethod
+  let requestProtocol: RequestProtocol
   let indent: CGFloat
   let isSelected: Bool
   let isHovered: Bool
@@ -231,7 +232,7 @@ struct SidebarRequestRow: View {
 
   private var renameRow: some View {
     HStack(spacing: 8) {
-      SidebarMethodBadge(method: method)
+      SidebarMethodBadge(method: method, requestProtocol: requestProtocol)
       TextField("Request name", text: $renameText)
         .textFieldStyle(.plain)
         .focused(renameFocus, equals: .rename(.request(request)))
@@ -248,7 +249,7 @@ struct SidebarRequestRow: View {
     HStack(spacing: 4) {
       Button(action: onSelect) {
         HStack(spacing: 8) {
-          SidebarMethodBadge(method: method)
+          SidebarMethodBadge(method: method, requestProtocol: requestProtocol)
           Text(title)
             .lineLimit(1)
             .truncationMode(.tail)
@@ -319,16 +320,42 @@ struct SidebarRequestRow: View {
   }
 }
 
-private struct SidebarMethodBadge: View {
+struct SidebarMethodBadge: View {
   let method: HTTPMethod
+  var requestProtocol: RequestProtocol = .http
 
   var body: some View {
-    Text(method.sidebarLabel)
+    Text(protocolLabel)
       .font(.system(size: 9, weight: .bold, design: .monospaced))
       .foregroundStyle(.white)
       .frame(width: 38, height: 18)
-      .background(method.presentationColor.opacity(0.68))
+      .background(protocolColor.opacity(0.82))
       .clipShape(.rect(cornerRadius: 3))
+      .accessibilityLabel(accessibilityText)
+  }
+
+  private var protocolLabel: String {
+    switch requestProtocol {
+    case .http: return method.sidebarLabel
+    case .sse: return "SSE"
+    case .websocket: return "WS"
+    }
+  }
+
+  private var protocolColor: Color {
+    switch requestProtocol {
+    case .http: return method.presentationColor
+    case .sse: return Color(red: 0.86, green: 0.34, blue: 0.68)
+    case .websocket: return Color(red: 0.16, green: 0.64, blue: 0.58)
+    }
+  }
+
+  private var accessibilityText: String {
+    switch requestProtocol {
+    case .http: return method.rawValue
+    case .sse: return "SSE stream"
+    case .websocket: return "WebSocket"
+    }
   }
 }
 

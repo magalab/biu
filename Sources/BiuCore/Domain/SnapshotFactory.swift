@@ -74,17 +74,6 @@ public struct SnapshotFactory: Sendable {
   }
 
   private static func sanitizeURL(_ value: String, secretValues: [String]) -> String {
-    var result = Redactor().redact(value, secrets: secretValues)
-    guard var components = URLComponents(string: result) else { return result }
-    let sensitiveNames = [
-      "token", "key", "password", "secret", "api_key", "api-key", "access_token", "refresh_token",
-    ]
-    components.queryItems = components.queryItems?.map { item in
-      sensitiveNames.contains(item.name.lowercased())
-        ? URLQueryItem(name: item.name, value: "<redacted>")
-        : item
-    }
-    result = components.string ?? result
-    return result
+    Redactor().redactURL(value, secrets: secretValues)
   }
 }

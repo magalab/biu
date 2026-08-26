@@ -1,4 +1,4 @@
-Biu REST client beta
+Biu API client beta
 
 This beta is unsigned and not notarized. On first launch, macOS may require you to
 Control-click Biu.app, choose Open, and confirm. You can also approve it in System

@@ -52,4 +52,60 @@ final class ExecutionTests: XCTestCase {
 
     XCTAssertTrue(result)
   }
+
+  func testCoordinatorAcceptsCancellationSummary() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let database = try LocalDatabase(path: directory.appendingPathComponent("runs.sqlite"))
+    let snapshot = ExecutionSnapshot(
+      requestID: UUID(), requestHash: "hash", method: .get, url: "https://example.com",
+      environment: nil)
+    let task = Task {
+      try await ExecutionCoordinator(database: database).run(
+        snapshot,
+        operation: {
+          try await Task.sleep(for: .seconds(10))
+        },
+        summaryForCancellation: { "protocol=sse state=cancelled events=3 dropped=2" })
+    }
+    try await Task.sleep(for: .milliseconds(20))
+    task.cancel()
+
+    do {
+      _ = try await task.value
+      XCTFail("Expected cancellation")
+    } catch is CancellationError {
+    }
+
+    let runs = try database.recentRuns()
+    XCTAssertEqual(runs.count, 1)
+    XCTAssertEqual(runs[0].status, "cancelled")
+    XCTAssertEqual(runs[0].summary, "protocol=sse state=cancelled events=3 dropped=2")
+  }
+
+  func testCoordinatorAcceptsFailureSummary() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let database = try LocalDatabase(path: directory.appendingPathComponent("runs.sqlite"))
+    let snapshot = ExecutionSnapshot(
+      requestID: UUID(), requestHash: "hash", method: .get, url: "https://example.com",
+      environment: nil)
+    let failure = NSError(domain: "test", code: 1)
+
+    do {
+      _ = try await ExecutionCoordinator(database: database).run(
+        snapshot,
+        operation: { throw failure },
+        summaryForFailure: { "protocol=websocket state=failed received=2 sent=1 dropped=3" })
+      XCTFail("Expected failure")
+    } catch {
+      XCTAssertEqual((error as NSError).domain, failure.domain)
+    }
+
+    let runs = try database.recentRuns()
+    XCTAssertEqual(runs.count, 1)
+    XCTAssertEqual(runs[0].status, "failed")
+    XCTAssertEqual(
+      runs[0].summary, "protocol=websocket state=failed received=2 sent=1 dropped=3")
+  }
 }

@@ -23,7 +23,7 @@ struct RequestParamsEditor: View {
 
   var body: some View {
     ScrollView {
-      LazyVStack(alignment: .leading, spacing: 0) {
+      VStack(alignment: .leading, spacing: 0) {
         urlPreview
         parameterSection
       }
@@ -57,7 +57,7 @@ struct RequestParamsEditor: View {
         }
         if parameters.isEmpty {
           Text("No query parameters")
-            .frame(maxWidth: .infinity, minHeight: 96)
+            .frame(maxWidth: .infinity, minHeight: 64)
             .foregroundStyle(.secondary)
             .background(surfaceRaised)
         }
@@ -73,31 +73,31 @@ struct RequestParamsEditor: View {
     .shadow(color: .black.opacity(0.16), radius: 12, y: 4)
     .padding(.horizontal, 10)
     .padding(.top, 18)
+    .fixedSize(horizontal: false, vertical: true)
   }
 
   private var urlPreview: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Text("URL Preview")
+    HStack(spacing: 10) {
+      Text("URL")
         .font(.caption.weight(.semibold))
         .foregroundStyle(.secondary)
-      HStack(spacing: 8) {
-        Text(url)
-          .font(.system(.body, design: .monospaced))
-          .lineLimit(1)
-          .textSelection(.enabled)
-        Spacer(minLength: 8)
-        Button {
-          copyURL()
-        } label: {
-          Image(systemName: isURLCopied ? "checkmark" : "square.on.square")
-            .foregroundStyle(isURLCopied ? .green : .secondary)
-        }
-        .buttonStyle(.borderless)
-        .help(isURLCopied ? "Copied" : "Copy URL")
-        .accessibilityLabel(isURLCopied ? "Copied" : "Copy URL")
+      Text(url)
+        .font(.system(.body, design: .monospaced))
+        .lineLimit(1)
+        .textSelection(.enabled)
+      Spacer(minLength: 8)
+      Button {
+        copyURL()
+      } label: {
+        Image(systemName: isURLCopied ? "checkmark" : "square.on.square")
+          .foregroundStyle(isURLCopied ? .green : .secondary)
       }
+      .buttonStyle(.borderless)
+      .help(isURLCopied ? "Copied" : "Copy URL")
+      .accessibilityLabel(isURLCopied ? "Copied" : "Copy URL")
     }
-    .padding(16)
+    .padding(.horizontal, 12)
+    .padding(.vertical, 10)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(surface)
     .overlay { RoundedRectangle(cornerRadius: 7).stroke(borderColor) }

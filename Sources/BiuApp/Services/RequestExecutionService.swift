@@ -32,6 +32,14 @@ struct RequestExecutionService {
     timeout: Double,
     maxResponseBytes: Int
   ) async throws -> RequestExecutionOutput {
+    guard let requestProtocol = request.requestProtocol else {
+      throw BiuError.unsupported(
+        "Unsupported request protocol '\(request.protocolName)'")
+    }
+    guard requestProtocol == .http else {
+      throw BiuError.unsupported(
+        "\(requestProtocol.displayName) requests must be started as a session")
+    }
     let keychain = KeychainSecretStore()
     let secretValues = SecretValueCollector()
     let prepared = try RequestPreparer().prepare(

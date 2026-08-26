@@ -1,8 +1,8 @@
 # Biu
 
-Biu is a native, local-first REST client for macOS. Requests, collections, and environments
-are stored as ordinary files so a workspace can be inspected, backed up, and versioned with
-Git.
+Biu is a native, local-first API client for macOS, with REST, SSE, and first-stage WebSocket
+support. Requests, collections, and environments are stored as ordinary files so a workspace
+can be inspected, backed up, and versioned with Git.
 
 > Biu is currently an R1 beta. The file format and product surface may still evolve.
 
@@ -13,6 +13,8 @@ Git.
 - Request and environment variables such as `{{base_url}}`
 - JSON, image, audio, and video response previews
 - Response headers, cookies, search, assertions, and execution history
+- SSE event sessions with reconnect, bounded buffering, and connection metadata
+- WebSocket sessions with text/binary frames, subprotocols, close metadata, and ping/pong
 - cURL export and optional full-response capture
 - English and Simplified Chinese UI
 - Native SwiftUI interface for macOS 15 or later
@@ -25,7 +27,7 @@ After the first tagged release, install the Homebrew cask with:
 brew install --cask magalab/tap/biu
 ```
 
-Prebuilt DMGs are published on the [GitHub Releases page](https://github.com/magalab/biu/releases).
+Prebuilt DMGs are also published on the [GitHub Releases page](https://github.com/magalab/biu/releases).
 The beta builds are ad-hoc signed rather than notarized. macOS may require opening the app
 from Finder and confirming **Open** in Privacy & Security.
 

@@ -1,5 +1,3 @@
-// Hallmark · component: sidebar tree · genre: modern-minimal · tone: utilitarian
-// Hallmark · pre-emit critique: P4 H5 E4 S5 R5 V4
 import AppKit
 import BiuCore
 import Foundation
@@ -96,6 +94,8 @@ public struct ContentView: View {
   @State private var endpointURL = "https://example.com"
   @State private var queryParameters: [QueryParameter] = []
   @State private var queryDocument = URLQueryDocument(baseURL: "https://example.com")
+  @State private var requestProtocol: RequestProtocol = .http
+  @State private var webSocketSubprotocolsText = ""
   @State private var method = HTTPMethod.get
   @State private var requestID = BiuID.uuidv7()
   @State private var requestName = "Scratch"
@@ -150,6 +150,8 @@ public struct ContentView: View {
   @State private var renameRequestName = ""
   @State private var isSending = false
   @State private var sendTask: Task<Void, Never>?
+  @State private var sseSession = SSESessionService()
+  @State private var webSocketSession = WebSocketSessionService()
   @State private var isImporterPresented = false
   @State private var workspaceRoot: URL?
   @State private var manifest: WorkspaceManifest?
@@ -161,6 +163,7 @@ public struct ContentView: View {
   @State private var collectionFolders: [URL] = []
   @State private var requestNames: [URL: String] = [:]
   @State private var requestMethods: [URL: HTTPMethod] = [:]
+  @State private var requestProtocols: [URL: RequestProtocol] = [:]
   @State private var expandedCollections: Set<URL> = []
   @State private var isWorkspaceExpanded = true
   @State private var sidebarRenameTarget: SidebarRenameTarget?
@@ -486,6 +489,7 @@ public struct ContentView: View {
       flushRequestSave()
       flushEnvironmentSave()
       sendTask?.cancel()
+      stopActiveStreamingSessions()
       cleanupResponsePreview()
       cleanupFullResponseSpool()
       if let watcher {
@@ -499,7 +503,9 @@ public struct ContentView: View {
       recentWorkspaces: recentWorkspaces, workspaceRoot: workspaceRoot,
       visibleRows: visibleSidebarRows,
       allRows: allSidebarRows,
-      requestNames: requestNames, requestMethods: requestMethods,
+      requestNames: requestNames,
+      requestMethods: requestMethods,
+      requestProtocols: requestProtocols,
       selectedRequest: selectedRequest, environmentNames: environmentNames,
       background: sidebarBackground, accent: Self.accent, treeIndent: Self.sidebarTreeIndent,
       environmentName: $environmentName, selection: $sidebarSelection,
@@ -511,7 +517,9 @@ public struct ContentView: View {
       onOpenOtherWorkspace: { isImporterPresented = true },
       onCreateEnvironment: prepareNewEnvironment,
       onDeleteEnvironment: prepareDeleteEnvironment,
-      onCreateRequest: { createRequest(in: $0) },
+      onCreateRequest: { collection, protocolName in
+        createRequest(in: collection, requestProtocol: protocolName)
+      },
       onPrepareNewCollection: { prepareNewCollection(in: $0) },
       onSelectRequest: selectRequest,
       onBeginRename: beginSidebarRename, onFinishRename: finishSidebarRename,
@@ -592,9 +600,10 @@ public struct ContentView: View {
       }.prefix(6).map { $0 },
       requestNames: requestNames,
       requestMethods: requestMethods,
+      requestProtocols: requestProtocols,
       background: editorBackground,
       accent: Self.accent,
-      onCreateRequest: { createRequest() },
+      onCreateRequest: { createRequest(requestProtocol: $0) },
       onSelectRequest: selectRequest)
   }
 
@@ -612,10 +621,11 @@ public struct ContentView: View {
       requests: requestsInCollection,
       requestNames: requestNames,
       requestMethods: requestMethods,
+      requestProtocols: requestProtocols,
       background: editorBackground,
       accent: Self.accent,
       onSelectRequest: selectRequest,
-      onCreateRequest: { createRequest(in: collection) })
+      onCreateRequest: { createRequest(in: collection, requestProtocol: $0) })
   }
 
   private func environmentOverview(_: String) -> some View {
@@ -637,7 +647,7 @@ public struct ContentView: View {
     WorkspaceEmptyView(
       background: editorBackground,
       accent: Self.accent,
-      onCreateRequest: { createRequest() })
+      onCreateRequest: { createRequest(requestProtocol: $0) })
   }
 
   private var requestEditor: some View {
@@ -645,6 +655,10 @@ public struct ContentView: View {
       VStack(spacing: 0) {
         requestToolbar
         Divider()
+        if requestProtocol == .websocket {
+          webSocketConfigurationNotice
+          Divider()
+        }
         requestTabs
         Divider()
         requestTabContent
@@ -654,10 +668,29 @@ public struct ContentView: View {
       }
       .frame(minWidth: 460, idealWidth: 820, maxWidth: .infinity, maxHeight: .infinity)
 
-      responsePanel
+      if requestProtocol == .sse {
+        SSESessionPanelView(
+          service: sseSession, surface: surface, surfaceRaised: surfaceRaised,
+          accent: Self.accent
+        )
         .frame(minWidth: 320, idealWidth: 560, maxWidth: .infinity, maxHeight: .infinity)
+      } else if requestProtocol == .websocket {
+        WebSocketSessionPanelView(
+          service: webSocketSession, surface: surface, surfaceRaised: surfaceRaised,
+          accent: Self.accent
+        )
+        .frame(minWidth: 320, idealWidth: 560, maxWidth: .infinity, maxHeight: .infinity)
+      } else {
+        responsePanel
+          .frame(minWidth: 320, idealWidth: 560, maxWidth: .infinity, maxHeight: .infinity)
+      }
     }
     .background(editorBackground)
+    .onChange(of: requestProtocol) { _, protocolValue in
+      if (protocolValue == .sse || protocolValue == .websocket) && requestTab == .tests {
+        requestTab = .params
+      }
+    }
     .fileImporter(
       isPresented: $isMultipartFileImporterPresented,
       allowedContentTypes: [.data],
@@ -687,9 +720,13 @@ public struct ContentView: View {
   private var requestToolbar: some View {
     RequestToolbarView(
       endpointURL: $endpointURL,
+      isFixedGET: requestProtocol != .http,
+      fixedProtocolName:
+        requestProtocol == .sse ? "SSE" : requestProtocol == .websocket ? "WebSocket" : nil,
       method: method,
       environmentName: environmentName,
-      isSending: isSending,
+      isSending: isSending || sseSession.isActive || webSocketSession.isActive,
+      isConnected: sseSession.state == .connected || webSocketSession.state == .connected,
       surface: surface,
       inputSurface: inputSurface,
       onURLChanged: syncEndpointURLIfChanged,
@@ -699,6 +736,8 @@ public struct ContentView: View {
       onSend: requestSend,
       onStop: {
         sendTask?.cancel()
+        sseSession.stop()
+        webSocketSession.stop()
         status = "Cancelling…"
       },
       onCopyAsCurl: copyAsCurl)
@@ -707,13 +746,65 @@ public struct ContentView: View {
   private var requestTabs: some View {
     RequestTabsView(
       selection: $requestTab,
+      visibleTabs: visibleRequestTabs,
       hasAuthentication: requestAuth.kind != "none",
       headerCount: headerCount,
       variableCount: requestVariableRows.count,
       assertionCount: requestAssertions.count,
+      bodyEnabled: isBodyTabEnabled,
       surface: surface,
       surfaceRaised: surfaceRaised,
       accent: Self.accent)
+  }
+
+  private var visibleRequestTabs: [RequestTab] {
+    if requestProtocol == .sse || requestProtocol == .websocket {
+      return RequestTab.allCases.filter { $0 != .body && $0 != .tests }
+    }
+    return Array(RequestTab.allCases)
+  }
+
+  private var webSocketConfigurationNotice: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 10) {
+        Image(systemName: "network")
+          .foregroundStyle(Color(red: 0.16, green: 0.64, blue: 0.58))
+        VStack(alignment: .leading, spacing: 2) {
+          Text("WebSocket connection")
+            .font(.subheadline.weight(.semibold))
+          Text("Configure the handshake here. Send messages in the Session panel.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        Spacer()
+        Text("GET")
+          .font(.system(.caption, design: .monospaced).weight(.bold))
+          .foregroundStyle(.secondary)
+          .padding(.horizontal, 8)
+          .padding(.vertical, 4)
+          .background(surfaceRaised)
+          .clipShape(.rect(cornerRadius: 5))
+      }
+      HStack(spacing: 10) {
+        Text("Subprotocols")
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(.secondary)
+          .frame(width: 92, alignment: .leading)
+        TextField("Optional, comma-separated, e.g. chat", text: $webSocketSubprotocolsText)
+          .textFieldStyle(.roundedBorder)
+          .autocorrectionDisabled(true)
+        Text("Sent during handshake")
+          .font(.caption)
+          .foregroundStyle(.tertiary)
+      }
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 10)
+    .background(surface)
+  }
+
+  private var isBodyTabEnabled: Bool {
+    requestProtocol == .http && method != .get
   }
 
   @ViewBuilder
@@ -722,7 +813,15 @@ public struct ContentView: View {
     case .params:
       paramsEditor
     case .body:
-      requestBodyEditor
+      if requestProtocol == .sse {
+        sseBodyDisabledView
+      } else if requestProtocol == .websocket {
+        webSocketBodyDisabledView
+      } else if !isBodyTabEnabled {
+        getBodyDisabledView
+      } else {
+        requestBodyEditor
+      }
     case .auth:
       authEditor
     case .headers:
@@ -851,6 +950,7 @@ public struct ContentView: View {
 
   private func openWorkspace(at url: URL) {
     do {
+      stopActiveStreamingSessions()
       flushRequestSave()
       flushEnvironmentSave()
       if let watcher {
@@ -906,6 +1006,7 @@ public struct ContentView: View {
               }
               let changedURL = URL(fileURLWithPath: path).standardizedFileURL
               if changedURL == selectedRequest?.standardizedFileURL {
+                stopActiveStreamingSessions()
                 requestSaveTask?.cancel()
                 requestSaveTask = nil
                 selectedRequest = nil
@@ -1014,6 +1115,7 @@ public struct ContentView: View {
     }
     do {
       _ = try WorkspaceStore().createEnvironment(in: workspaceRoot, name: name)
+      markLocalWorkspaceMutation()
       try reloadEnvironmentNames(in: workspaceRoot)
       environmentVariableDrafts[name] = []
       environmentPersistedSignatures[name] = environmentSignature(for: [])
@@ -1049,6 +1151,7 @@ public struct ContentView: View {
         try store.writeManifest(updatedManifest, to: workspaceRoot)
         manifest = updatedManifest
       }
+      markLocalWorkspaceMutation()
 
       environmentName = environmentNames.first ?? ""
       environmentVariableRows = []
@@ -1089,9 +1192,7 @@ public struct ContentView: View {
       try WorkspaceStore().writeEnvironment(environment, to: url)
       environmentPersistedSignatures[name] = environmentSignature(for: rows)
       environmentVariableDrafts[name] = nil
-      if let watcher {
-        Task { await watcher.markLocalWrite(at: url) }
-      }
+      markLocalWorkspaceMutation()
       if updateStatus { status = "Saved environment \(name)" }
       return true
     } catch {
@@ -1216,24 +1317,36 @@ public struct ContentView: View {
     collectionFolders = try store.collectionFolders(in: root)
     var names: [URL: String] = [:]
     var methods: [URL: HTTPMethod] = [:]
+    var protocols: [URL: RequestProtocol] = [:]
     for url in indexedRequests {
       guard let request = try? store.loadRequest(from: url) else { continue }
       names[url] = request.name
       methods[url] = request.method
+      if let requestProtocol = request.requestProtocol {
+        protocols[url] = requestProtocol
+      }
     }
     requestNames = names
     requestMethods = methods
+    requestProtocols = protocols
     expandedCollections.formUnion(collectionFolders)
   }
 
-  private func createRequest(in collection: URL? = nil) {
+  private func createRequest(
+    in collection: URL? = nil, requestProtocol: RequestProtocol = .http
+  ) {
     guard let workspaceRoot else {
       status = "Open a workspace before creating a request"
       return
     }
     do {
       let destination = try WorkspaceStore().createRequest(
-        in: workspaceRoot, collection: collection, defaultUserAgent: defaultUserAgent)
+        in: workspaceRoot, collection: collection,
+        name: requestProtocol == .sse
+          ? "New SSE Stream" : requestProtocol == .websocket ? "New WebSocket" : "New Request",
+        url: requestProtocol == .websocket ? "wss://example.com" : "https://example.com",
+        defaultUserAgent: defaultUserAgent, requestProtocol: requestProtocol)
+      markLocalWorkspaceMutation()
       try reloadWorkspaceIndex(in: workspaceRoot)
       if let collection { expandedCollections.insert(collection) }
       selectedRequest = destination
@@ -1252,6 +1365,7 @@ public struct ContentView: View {
         in: workspaceRoot,
         name: newCollectionName,
         parent: parent)
+      markLocalWorkspaceMutation()
       try reloadWorkspaceIndex(in: workspaceRoot)
       if let parent { expandedCollections.insert(parent) }
       expandedCollections.insert(folder)
@@ -1267,6 +1381,7 @@ public struct ContentView: View {
     guard let workspaceRoot else { return }
     do {
       let destination = try WorkspaceStore().duplicateRequest(at: url)
+      markLocalWorkspaceMutation()
       try reloadWorkspaceIndex(in: workspaceRoot)
       expandedCollections.insert(destination.deletingLastPathComponent())
       selectedRequest = destination
@@ -1309,6 +1424,7 @@ public struct ContentView: View {
       expandedCollections = Set(expandedCollections.map(result.remap))
       expandedCollections.insert(result.target)
       expandedCollections.insert(result.destination)
+      markLocalWorkspaceMutation()
 
       if let selectedRequest, selectedRequest.path.hasPrefix(result.source.path + "/") {
         let movedRequest = result.remap(selectedRequest)
@@ -1351,6 +1467,7 @@ public struct ContentView: View {
           orderedRequests: sidebarCollections.flatMap(\.requests), manifest: manifest)
       else { return false }
       manifest = result.manifest
+      markLocalWorkspaceMutation()
       try reloadWorkspaceIndex(in: workspaceRoot)
       expandedCollections.insert(result.target)
 
@@ -1402,6 +1519,10 @@ public struct ContentView: View {
         throw error
       }
       try? fileManager.removeItem(at: backup)
+      if selectedRequest == request {
+        stopActiveStreamingSessions()
+      }
+      markLocalWorkspaceMutation()
       manifest = updatedManifest
       try reloadWorkspaceIndex(in: workspaceRoot)
       if selectedRequest == request {
@@ -1452,6 +1573,7 @@ public struct ContentView: View {
       }
       manifest = updatedManifest
       expandedCollections.remove(collection)
+      markLocalWorkspaceMutation()
       try reloadWorkspaceIndex(in: workspaceRoot)
       collectionToDelete = nil
       status = "Deleted folder \(collection.lastPathComponent)"
@@ -1531,6 +1653,7 @@ public struct ContentView: View {
         throw error
       }
       manifest = updatedManifest
+      markLocalWorkspaceMutation()
       try reloadWorkspaceIndex(in: workspaceRoot)
       if expandedCollections.remove(url) != nil { expandedCollections.insert(destination) }
       if sidebarSelection == .collection(url) {
@@ -1699,6 +1822,7 @@ public struct ContentView: View {
   }
 
   private func closeWorkspace() {
+    stopActiveStreamingSessions()
     flushRequestSave()
     flushEnvironmentSave()
     requestSaveTask?.cancel()
@@ -1719,6 +1843,7 @@ public struct ContentView: View {
     collectionFolders = []
     requestNames = [:]
     requestMethods = [:]
+    requestProtocols = [:]
     expandedCollections = []
     isWorkspaceExpanded = true
     selectedRequest = nil
@@ -1787,6 +1912,47 @@ public struct ContentView: View {
       })
   }
 
+  private var sseBodyDisabledView: some View {
+    VStack(spacing: 10) {
+      Image(systemName: "dot.radiowaves.left.and.right")
+        .font(.system(size: 28))
+        .foregroundStyle(Self.accent)
+      Text("SSE requests do not have a request body")
+        .font(.headline)
+      Text("SSE uses a GET request and receives events from the server.")
+        .foregroundStyle(.secondary)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  private var getBodyDisabledView: some View {
+    VStack(spacing: 10) {
+      Image(systemName: "arrow.right.circle")
+        .font(.system(size: 28))
+        .foregroundStyle(Self.accent)
+      Text("GET requests do not use a request body")
+        .font(.headline)
+      Text("Choose a method that supports a request body to edit body content.")
+        .foregroundStyle(.secondary)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .padding(24)
+  }
+
+  private var webSocketBodyDisabledView: some View {
+    VStack(spacing: 10) {
+      Image(systemName: "network")
+        .font(.system(size: 28))
+        .foregroundStyle(Self.accent)
+      Text("WebSocket requests do not have a request body")
+        .font(.headline)
+      Text("Messages are sent after the WebSocket connection is established.")
+        .foregroundStyle(.secondary)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .padding(24)
+  }
+
   private var headerCount: Int {
     headers.filter(\.enabled).count + (automaticContentType == nil ? 0 : 1)
   }
@@ -1807,6 +1973,14 @@ public struct ContentView: View {
   }
 
   private func send() async {
+    if requestProtocol == .sse {
+      startSSESession()
+      return
+    }
+    if requestProtocol == .websocket {
+      startWebSocketSession()
+      return
+    }
     isSending = true
     status = "Sending…"
     response = ""
@@ -1918,13 +2092,57 @@ public struct ContentView: View {
     }
   }
 
+  private func startSSESession() {
+    do {
+      let selectedManifest = manifest
+      let selectedEnvironmentName = environmentName
+      let selectedWorkspaceRoot = workspaceRoot
+      let cookieKey =
+        "\(selectedManifest?.id.uuidString ?? selectedWorkspaceRoot?.path ?? "scratch"):\(selectedEnvironmentName)"
+      let cookieJar = cookieJars[cookieKey] ?? CookieJar()
+      cookieJars[cookieKey] = cookieJar
+      sseSession.start(
+        request: currentRequest(), environment: try activeEnvironment(),
+        environmentName: selectedEnvironmentName, manifest: selectedManifest,
+        workspaceRoot: selectedWorkspaceRoot, proxy: proxyConfiguration,
+        cookieJar: cookieJar, timeout: requestTimeout)
+      status = sseSession.state == .failed ? sseSession.statusMessage : "SSE session started"
+    } catch {
+      status = error.localizedDescription
+    }
+  }
+
+  private func startWebSocketSession() {
+    do {
+      let selectedManifest = manifest
+      let selectedEnvironmentName = environmentName
+      let selectedWorkspaceRoot = workspaceRoot
+      let cookieKey =
+        "\(selectedManifest?.id.uuidString ?? selectedWorkspaceRoot?.path ?? "scratch"):\(selectedEnvironmentName)"
+      let cookieJar = cookieJars[cookieKey] ?? CookieJar()
+      cookieJars[cookieKey] = cookieJar
+      webSocketSession.start(
+        request: currentRequest(), environment: try activeEnvironment(),
+        environmentName: selectedEnvironmentName, manifest: selectedManifest,
+        workspaceRoot: selectedWorkspaceRoot, proxy: proxyConfiguration,
+        cookieJar: cookieJar, timeout: requestTimeout)
+      status =
+        webSocketSession.state == .failed
+        ? webSocketSession.statusMessage : "WebSocket session started"
+    } catch {
+      status = error.localizedDescription
+    }
+  }
+
   private func load(_ url: URL) {
     requestSaveTask?.cancel()
     requestSaveTask = nil
+    stopActiveStreamingSessions()
+    isSending = false
     do {
       let request = try WorkspaceStore().loadRequest(from: url)
       selectedRequest = url
-      applyRequest(request)
+      try applyRequest(request)
       status = "Loaded \(request.name)"
       response = ""
       responsePretty = ""
@@ -1944,6 +2162,15 @@ public struct ContentView: View {
     }
   }
 
+  private func stopActiveStreamingSessions() {
+    if sseSession.isActive {
+      sseSession.stop()
+    }
+    if webSocketSession.isActive {
+      webSocketSession.stop()
+    }
+  }
+
   private func selectRequest(_ url: URL) {
     flushRequestSave()
     sidebarSelection = .request(url)
@@ -1956,11 +2183,16 @@ public struct ContentView: View {
     }
   }
 
-  private func applyRequest(_ request: RequestDocument) {
+  private func applyRequest(_ request: RequestDocument) throws {
     let snapshot = RequestDocumentMapper.editorSnapshot(
       from: request, defaultUserAgent: defaultUserAgent)
     requestID = snapshot.id
     requestName = snapshot.name
+    guard let loadedProtocol = RequestProtocol(rawValue: snapshot.protocolName.lowercased()) else {
+      throw BiuError.unsupported(
+        "Unsupported request protocol '\(snapshot.protocolName)'")
+    }
+    requestProtocol = loadedProtocol
     method = snapshot.method
     url = snapshot.url
     endpointURL = snapshot.queryDocument.baseURL
@@ -1978,6 +2210,14 @@ public struct ContentView: View {
     jsonEditorMode = snapshot.jsonEditorMode
     jsonBuilderItems = snapshot.jsonBuilderItems
     jsonBuilderSupported = snapshot.jsonBuilderSupported
+    webSocketSubprotocolsText = snapshot.webSocketSubprotocols.joined(separator: ", ")
+    if requestProtocol == .sse || requestProtocol == .websocket {
+      method = .get
+      bodyMode = .none
+      bodyText = ""
+      formFields = []
+      multipartParts = []
+    }
     requestTab = .params
     requestPersistedSignature = requestSignature(for: currentRequest())
   }
@@ -1987,13 +2227,22 @@ public struct ContentView: View {
     requestURLDocument.parameters = queryParameters
     let requestURL = URLQueryEditor().render(requestURLDocument)
     return RequestDocumentMapper.document(
-      id: requestID, name: requestName, method: method, url: requestURL,
+      id: requestID, name: requestName, protocolName: requestProtocol.rawValue,
+      method: method, url: requestURL,
       queryParameters: queryParameters, headers: headers,
       auth: requestAuth, bodyMode: bodyMode, bodyText: bodyText,
       bodyContentType: bodyContentType, formFields: formFields,
       multipartParts: multipartParts, jsonEditorMode: jsonEditorMode,
       jsonBuilderItems: jsonBuilderItems, jsonBuilderSupported: jsonBuilderSupported,
-      variables: variableValues(from: requestVariableRows), assertions: requestAssertions)
+      variables: variableValues(from: requestVariableRows), assertions: requestAssertions,
+      webSocketSubprotocols: parsedWebSocketSubprotocols)
+  }
+
+  private var parsedWebSocketSubprotocols: [String] {
+    webSocketSubprotocolsText
+      .split(separator: ",", omittingEmptySubsequences: true)
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
   }
 
   private var requestEditorSignature: String {
@@ -2022,7 +2271,14 @@ public struct ContentView: View {
   }
 
   private func selectMethod(_ newMethod: HTTPMethod) {
+    guard requestProtocol == .http || newMethod == .get else {
+      status = "SSE and WebSocket requests must use GET"
+      return
+    }
     method = newMethod
+    if newMethod == .get && requestTab == .body {
+      requestTab = .params
+    }
     save(methodOverride: newMethod)
   }
 
@@ -2045,16 +2301,22 @@ public struct ContentView: View {
     do {
       try WorkspaceStore().writeRequest(request, to: url)
       requestMethods[url] = request.method
+      if let requestProtocol = request.requestProtocol {
+        requestProtocols[url] = requestProtocol
+      }
       if url == selectedRequest {
         requestPersistedSignature = signature
       }
-      if let watcher {
-        Task { await watcher.markLocalWrite(at: url) }
-      }
+      markLocalWorkspaceMutation()
       if updateStatus { status = "Saved \(request.name)" }
     } catch {
       status = "Save failed: \(error.localizedDescription)"
     }
+  }
+
+  private func markLocalWorkspaceMutation() {
+    guard let watcher else { return }
+    Task { await watcher.markLocalMutation() }
   }
 
   private func flushRequestSave() {
@@ -2099,18 +2361,9 @@ public struct ContentView: View {
   private func compareConflict() {
     guard let conflictURL else { return }
     do {
-      let disk = try String(contentsOf: conflictURL, encoding: .utf8)
-      let editorSummary = [
-        "name = \(requestName)",
-        "method = \(method.rawValue)",
-        "url = \(url)",
-        "",
-        "[headers]",
-        headers.map { "\($0.name): \($0.value)" }.joined(separator: "\n"),
-        "",
-        "[body]",
-        bodyText,
-      ].joined(separator: "\n")
+      let store = WorkspaceStore()
+      let disk = store.renderRequest(try store.loadRequest(from: conflictURL), redacted: true)
+      let editorSummary = store.renderRequest(currentRequest(), redacted: true)
       comparisonText =
         "ON DISK\n========\n\(disk)\n\nCURRENT EDITOR\n==============\n\(editorSummary)"
       isComparePresented = true
@@ -2125,9 +2378,7 @@ public struct ContentView: View {
       let disk = try String(contentsOf: conflictURL, encoding: .utf8)
       let recovery = try WorkspaceStore().writeRecoveryCopy(content: disk, for: conflictURL)
       try WorkspaceStore().writeRequest(currentRequest(), to: conflictURL)
-      if let watcher {
-        Task { await watcher.markLocalWrite(at: conflictURL) }
-      }
+      markLocalWorkspaceMutation()
       status = "Kept local edits; recovery copy: \(recovery.lastPathComponent)"
       self.conflictURL = nil
     } catch {

@@ -4,6 +4,7 @@ import Foundation
 struct RequestEditorSnapshot {
   let id: UUID
   let name: String
+  let protocolName: String
   let method: HTTPMethod
   let url: String
   let queryDocument: URLQueryDocument
@@ -20,6 +21,7 @@ struct RequestEditorSnapshot {
   let jsonEditorMode: JSONEditorMode
   let jsonBuilderItems: [JSONBuilderItem]
   let jsonBuilderSupported: Bool
+  let webSocketSubprotocols: [String]
 }
 
 enum RequestDocumentMapper {
@@ -44,19 +46,22 @@ enum RequestDocumentMapper {
 
     let body = bodySnapshot(request.body)
     return RequestEditorSnapshot(
-      id: request.id, name: request.name, method: request.method, url: request.url,
+      id: request.id, name: request.name, protocolName: request.protocolName,
+      method: request.method, url: request.url,
       queryDocument: queryDocument, queryParameters: queryParameters,
       auth: request.auth, variables: request.variables, assertions: request.assertions,
       headers: headers, bodyMode: body.mode, bodyText: body.text,
       bodyContentType: body.contentType, formFields: body.formFields,
       multipartParts: body.multipartParts, jsonEditorMode: body.jsonEditorMode,
       jsonBuilderItems: body.jsonBuilderItems,
-      jsonBuilderSupported: body.jsonBuilderSupported)
+      jsonBuilderSupported: body.jsonBuilderSupported,
+      webSocketSubprotocols: request.webSocketSubprotocols)
   }
 
   static func document(
     id: UUID,
     name: String,
+    protocolName: String,
     method: HTTPMethod,
     url: String,
     queryParameters: [QueryParameter],
@@ -70,8 +75,8 @@ enum RequestDocumentMapper {
     jsonEditorMode: JSONEditorMode,
     jsonBuilderItems: [JSONBuilderItem],
     jsonBuilderSupported: Bool,
-    variables: [String: String],
-    assertions: [Assertion]
+    variables: [String: String], assertions: [Assertion],
+    webSocketSubprotocols: [String]
   ) -> RequestDocument {
     let body: RequestBody
     switch bodyMode {
@@ -90,9 +95,10 @@ enum RequestDocumentMapper {
     case .multipart: body = .multipart(multipartParts)
     }
     return RequestDocument(
-      id: id, name: name, method: method, url: url,
+      id: id, name: name, protocolName: protocolName, method: method, url: url,
       queryParameters: queryParameters, headers: headers, auth: auth, body: body,
-      variables: variables, assertions: assertions)
+      variables: variables, assertions: assertions,
+      webSocketSubprotocols: webSocketSubprotocols)
   }
 
   private static func bodySnapshot(_ body: RequestBody) -> (

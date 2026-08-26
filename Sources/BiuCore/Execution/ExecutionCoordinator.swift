@@ -39,7 +39,10 @@ public struct ExecutionCoordinator: Sendable {
   public func run<T: Sendable>(
     _ snapshot: ExecutionSnapshot,
     operation: @Sendable () async throws -> T,
-    snapshotForResult: (@Sendable (T) -> ExecutionSnapshot)? = nil
+    snapshotForResult: (@Sendable (T) -> ExecutionSnapshot)? = nil,
+    summaryForResult: (@Sendable (T) -> String?)? = nil,
+    summaryForCancellation: (@Sendable () -> String?)? = nil,
+    summaryForFailure: (@Sendable () -> String?)? = nil
   ) async throws -> T {
     let logger = BiuLogger(category: .execution)
     try await limiter.acquire()
@@ -47,17 +50,19 @@ public struct ExecutionCoordinator: Sendable {
     start(snapshot)
     do {
       let result = try await operation()
-      finish(snapshotForResult?(result) ?? snapshot, status: "completed")
+      finish(
+        snapshotForResult?(result) ?? snapshot, status: "completed",
+        summary: summaryForResult?(result))
       logger.debug("run completed")
       await limiter.release()
       return result
     } catch is CancellationError {
-      finish(snapshot, status: "cancelled")
+      finish(snapshot, status: "cancelled", summary: summaryForCancellation?())
       logger.debug("run cancelled")
       await limiter.release()
       throw CancellationError()
     } catch {
-      finish(snapshot, status: "failed", summary: "execution failed")
+      finish(snapshot, status: "failed", summary: summaryForFailure?() ?? "execution failed")
       logger.error("run failed")
       await limiter.release()
       throw error

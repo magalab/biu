@@ -1,4 +1,5 @@
 import Compression
+import CryptoKit
 import Foundation
 import Network
 import XCTest
@@ -91,6 +92,144 @@ final class HTTPFixtureIntegrationTests: XCTestCase {
 
     XCTAssertEqual(response.statusCode, 200)
     XCTAssertEqual(String(decoding: response.body, as: UTF8.self), "proxied")
+  }
+
+  func testSSEFixtureStreamsEventsAndReconnectsWithLastEventID() async throws {
+    let server = try LocalSSEFixtureServer()
+    let baseURL = try await server.start()
+    defer { server.stop() }
+    let request = PreparedRequest(
+      id: BiuID.uuidv7(), method: .get, url: baseURL.appendingPathComponent("events"),
+      headers: [:], body: nil)
+    let configuration = SSEReconnectPolicy(
+      automatic: true, maximumAttempts: 1, initialDelay: .milliseconds(1),
+      maximumDelay: .milliseconds(1), jitterFraction: 0)
+
+    let result = try await SSESessionRunner().run(
+      request: request, policy: configuration, onUpdate: { _ in await Task.yield() })
+
+    XCTAssertEqual(result.eventCount, 4)
+    XCTAssertEqual(result.reconnectCount, 1)
+    XCTAssertEqual(server.lastEventIDHeaders, [nil, "two"])
+  }
+
+  func testSSEFixtureSupportsCancellationOfAnOpenStream() async throws {
+    let server = try LocalSSEFixtureServer()
+    let baseURL = try await server.start()
+    defer { server.stop() }
+    let request = PreparedRequest(
+      id: BiuID.uuidv7(), method: .get, url: baseURL.appendingPathComponent("hold"),
+      headers: [:], body: nil)
+    let task = Task {
+      try await SSESessionRunner().run(
+        request: request, onUpdate: { _ in await Task.yield() })
+    }
+
+    try await Task.sleep(nanoseconds: 50_000_000)
+    task.cancel()
+    do {
+      _ = try await task.value
+      XCTFail("Expected SSE cancellation")
+    } catch is CancellationError {
+      // Expected.
+    }
+  }
+
+  func testWebSocketFixtureSendsAndReceivesTextAndBinaryFrames() async throws {
+    let server = try LocalWebSocketFixtureServer()
+    let url = try await server.start()
+    defer { server.stop() }
+    let request = PreparedRequest(
+      id: BiuID.uuidv7(), method: .get, url: url,
+      headers: [:], body: nil)
+    let connection = try await WebSocketClient().connect(request)
+
+    try await connection.send(.text("hello"))
+    let text = try await connection.receive()
+    XCTAssertEqual(text, .text("echo:hello"))
+
+    let binary = Data([1, 2, 3, 4])
+    try await connection.send(.binary(binary))
+    let echoedBinary = try await connection.receive()
+    XCTAssertEqual(echoedBinary, .binary(binary))
+
+    connection.close(1000, "done")
+  }
+
+  func testWebSocketFixtureNegotiatesSubprotocol() async throws {
+    let server = try LocalWebSocketFixtureServer(acceptedSubprotocol: "chat")
+    let url = try await server.start()
+    defer { server.stop() }
+    let request = PreparedRequest(
+      id: BiuID.uuidv7(), method: .get, url: url, headers: [:], body: nil,
+      webSocketSubprotocols: ["chat", "superchat"])
+
+    let cookieJar = CookieJar()
+    let connection = try await WebSocketClient(cookieJar: cookieJar).connect(request)
+
+    XCTAssertEqual(connection.negotiatedSubprotocol, "chat")
+    XCTAssertEqual(server.requestedSubprotocolHeader, "chat, superchat")
+    XCTAssertEqual(connection.handshake?.statusCode, 101)
+    XCTAssertEqual(
+      connection.handshake?.headers.first(where: { $0.name == "X-Fixture-Handshake" })?.value,
+      "accepted")
+    XCTAssertEqual(
+      connection.handshake?.headers.first(where: { $0.name == "Set-Cookie" })?.value,
+      "<redacted>")
+    XCTAssertEqual(cookieJar.header(for: url), "ws_session=fixture")
+    connection.close(1000, "done")
+  }
+
+  func testWebSocketFixtureRespondsToPing() async throws {
+    let server = try LocalWebSocketFixtureServer()
+    let url = try await server.start()
+    defer { server.stop() }
+    let request = PreparedRequest(
+      id: BiuID.uuidv7(), method: .get, url: url, headers: [:], body: nil)
+    let connection = try await WebSocketClient().connect(request)
+
+    let result = try await connection.ping()
+
+    XCTAssertGreaterThanOrEqual(result.latency, 0)
+    XCTAssertGreaterThanOrEqual(result.latencyMilliseconds, 0)
+    connection.close(1000, "done")
+  }
+
+  func testWebSocketPingTimesOutWithoutPong() async throws {
+    let server = try LocalWebSocketFixtureServer(respondsToPing: false)
+    let url = try await server.start()
+    defer { server.stop() }
+    let request = PreparedRequest(
+      id: BiuID.uuidv7(), method: .get, url: url, headers: [:], body: nil)
+    let connection = try await WebSocketClient(pingTimeout: 0.05).connect(request)
+
+    do {
+      _ = try await connection.ping()
+      XCTFail("Expected the ping to time out")
+    } catch let error as BiuError {
+      XCTAssertEqual(error.category, .timeout)
+    }
+    connection.close(1000, "done")
+  }
+
+  func testWebSocketFixtureReportsServerCloseMetadata() async throws {
+    let server = try LocalWebSocketFixtureServer()
+    let url = try await server.start()
+    defer { server.stop() }
+    let request = PreparedRequest(
+      id: BiuID.uuidv7(), method: .get, url: url, headers: [:], body: nil)
+    let connection = try await WebSocketClient().connect(request)
+
+    server.sendClose(code: 1000, reason: "server done")
+    do {
+      _ = try await connection.receive()
+      XCTFail("Expected the server close to end receive")
+    } catch {
+      // URLSession surfaces a remote close through receive().
+    }
+
+    XCTAssertEqual(connection.closeMetadata()?.code, 1000)
+    XCTAssertEqual(connection.closeMetadata()?.reason, "server done")
   }
 }
 
@@ -227,4 +366,356 @@ private final class LocalHTTPFixtureServer: @unchecked Sendable {
   }
 }
 
-private enum FixtureError: Error { case noPort }
+private enum FixtureError: Error {
+  case connectionClosed
+  case invalidFrame
+  case noPort
+}
+
+private final class LocalSSEFixtureServer: @unchecked Sendable {
+  private let listener: NWListener
+  private let queue = DispatchQueue(label: "biu.fixture.sse")
+  private let lock = NSLock()
+  private var storedLastEventIDHeaders: [String?] = []
+
+  init() throws { listener = try NWListener(using: .tcp, on: .any) }
+
+  var lastEventIDHeaders: [String?] {
+    lock.lock()
+    defer { lock.unlock() }
+    return storedLastEventIDHeaders
+  }
+
+  func start() async throws -> URL {
+    try await withCheckedThrowingContinuation { continuation in
+      listener.stateUpdateHandler = { [listener] state in
+        switch state {
+        case .ready:
+          guard let port = listener.port else {
+            continuation.resume(throwing: FixtureError.noPort)
+            return
+          }
+          continuation.resume(returning: URL(string: "http://127.0.0.1:\(port.rawValue)")!)
+        case .failed(let error):
+          continuation.resume(throwing: error)
+        default:
+          break
+        }
+      }
+      listener.newConnectionHandler = { [weak self] connection in
+        self?.handle(connection)
+      }
+      listener.start(queue: queue)
+    }
+  }
+
+  func stop() { listener.cancel() }
+
+  private func handle(_ connection: NWConnection) {
+    connection.start(queue: queue)
+    receiveRequest(on: connection, buffer: Data())
+  }
+
+  private func receiveRequest(on connection: NWConnection, buffer: Data) {
+    connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) {
+      [weak self, weak connection] data, _, _, _ in
+      guard let self, let connection, let data else {
+        connection?.cancel()
+        return
+      }
+      var buffer = buffer
+      buffer.append(data)
+      let request = String(decoding: buffer, as: UTF8.self)
+      guard request.range(of: "\r\n\r\n") != nil else {
+        self.receiveRequest(on: connection, buffer: buffer)
+        return
+      }
+      let lastEventID = request.split(separator: "\r\n").first {
+        $0.lowercased().hasPrefix("last-event-id:")
+      }.map {
+        String($0.split(separator: ":", maxSplits: 1).last ?? "")
+          .trimmingCharacters(in: .whitespaces)
+      }
+      self.lock.lock()
+      self.storedLastEventIDHeaders.append(lastEventID)
+      let reconnect = self.storedLastEventIDHeaders.count > 1
+      self.lock.unlock()
+      let body =
+        reconnect
+        ? "id: three\ndata: replayed\n\nid: four\ndata: fourth\n\n"
+        : "id: one\ndata: first\n\nid: two\ndata: second\n\n"
+      if request.split(separator: " ").dropFirst().first == "/hold" {
+        let response = Data(
+          "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: keep-alive\r\n\r\n"
+            .utf8)
+        connection.send(content: response, completion: .contentProcessed { _ in })
+        return
+      }
+      let response = Data(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n\(body)"
+          .utf8)
+      connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
+    }
+  }
+}
+
+private final class LocalWebSocketFixtureServer: @unchecked Sendable {
+  private let listener: NWListener
+  private let queue = DispatchQueue(label: "biu.fixture.websocket")
+  private let lock = NSLock()
+  private var connection: NWConnection?
+  private let acceptedSubprotocol: String?
+  private let respondsToPing: Bool
+  private var requestedSubprotocolHeaderValue: String?
+
+  init(acceptedSubprotocol: String? = nil, respondsToPing: Bool = true) throws {
+    listener = try NWListener(using: .tcp, on: .any)
+    self.acceptedSubprotocol = acceptedSubprotocol
+    self.respondsToPing = respondsToPing
+  }
+
+  var requestedSubprotocolHeader: String? {
+    lock.lock()
+    defer { lock.unlock() }
+    return requestedSubprotocolHeaderValue
+  }
+
+  func start() async throws -> URL {
+    try await withCheckedThrowingContinuation { continuation in
+      listener.stateUpdateHandler = { [listener] state in
+        switch state {
+        case .ready:
+          guard let port = listener.port else {
+            continuation.resume(throwing: FixtureError.noPort)
+            return
+          }
+          continuation.resume(returning: URL(string: "ws://127.0.0.1:\(port.rawValue)")!)
+        case .failed(let error): continuation.resume(throwing: error)
+        default: break
+        }
+      }
+      listener.newConnectionHandler = { [weak self] connection in
+        self?.store(connection)
+        self?.handle(connection)
+      }
+      listener.start(queue: queue)
+    }
+  }
+
+  func stop() {
+    listener.cancel()
+    lock.lock()
+    let connection = self.connection
+    self.connection = nil
+    lock.unlock()
+    connection?.cancel()
+  }
+
+  func sendClose(code: Int, reason: String) {
+    guard (0...Int(UInt16.max)).contains(code) else { return }
+    lock.lock()
+    let connection = self.connection
+    lock.unlock()
+    guard let connection else { return }
+    var payload = Data([UInt8(code >> 8), UInt8(code & 0xff)])
+    payload.append(Data(reason.utf8))
+    sendFrame(on: connection, opcode: 0x8, payload: payload)
+  }
+
+  private func store(_ connection: NWConnection) {
+    lock.lock()
+    self.connection = connection
+    lock.unlock()
+  }
+
+  private func handle(_ connection: NWConnection) {
+    connection.start(queue: queue)
+    receiveHandshake(on: connection, buffer: Data())
+  }
+
+  private func receiveHandshake(on connection: NWConnection, buffer: Data) {
+    connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) {
+      [weak self, weak connection] data, _, _, error in
+      guard let self, let connection, let data else {
+        connection?.cancel()
+        return
+      }
+      var buffer = buffer
+      buffer.append(data)
+      let delimiter = Data("\r\n\r\n".utf8)
+      guard let delimiterRange = buffer.range(of: delimiter) else {
+        self.receiveHandshake(on: connection, buffer: buffer)
+        return
+      }
+      let headerData = buffer.subdata(in: 0..<delimiterRange.upperBound)
+      let request = String(decoding: headerData, as: UTF8.self)
+      guard
+        let key = request.components(separatedBy: "\r\n").first(where: {
+          $0.lowercased().hasPrefix("sec-websocket-key:")
+        })?.split(separator: ":", maxSplits: 1).last.map({
+          $0.trimmingCharacters(in: .whitespaces)
+        })
+      else {
+        connection.cancel()
+        return
+      }
+      let requestedProtocols = request.components(separatedBy: "\r\n").first(where: {
+        $0.lowercased().hasPrefix("sec-websocket-protocol:")
+      })?.split(separator: ":", maxSplits: 1).last.map {
+        String($0).trimmingCharacters(in: .whitespaces)
+      }
+      lock.lock()
+      requestedSubprotocolHeaderValue = requestedProtocols
+      lock.unlock()
+      let selectedSubprotocol = acceptedSubprotocol.flatMap { accepted in
+        requestedProtocols?.split(separator: ",").map {
+          $0.trimmingCharacters(in: .whitespaces)
+        }.contains(accepted) == true ? accepted : nil
+      }
+      let magic = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+      let digest = Insecure.SHA1.hash(data: Data("\(key)\(magic)".utf8))
+      let accept = Data(digest).base64EncodedString()
+      let protocolHeader =
+        selectedSubprotocol.map { "Sec-WebSocket-Protocol: \($0)\r\n" } ?? ""
+      let response = Data(
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: \(accept)\r\nSet-Cookie: ws_session=fixture; Path=/\r\nX-Fixture-Handshake: accepted\r\n\(protocolHeader)\r\n"
+          .utf8)
+      connection.send(
+        content: response,
+        completion: .contentProcessed { error in
+          guard error == nil else {
+            connection.cancel()
+            return
+          }
+          self.receiveFrame(on: connection)
+        })
+    }
+  }
+
+  private func receiveFrame(on connection: NWConnection) {
+    receiveExactly(on: connection, count: 2) { [weak self, weak connection] result in
+      guard let self, let connection else { return }
+      do {
+        let header = try result.get()
+        let first = header[header.startIndex]
+        let second = header[header.index(after: header.startIndex)]
+        let opcode = first & 0x0f
+        let masked = second & 0x80 != 0
+        let baseLength = Int(second & 0x7f)
+        let extendedLength = baseLength == 126 ? 2 : baseLength == 127 ? 8 : 0
+        self.receiveExactly(on: connection, count: extendedLength) { [weak self] result in
+          guard let self else { return }
+          do {
+            let length = try self.payloadLength(baseLength: baseLength, extended: result.get())
+            guard length <= 1_000_000 else {
+              connection.cancel()
+              return
+            }
+            let remaining = (masked ? 4 : 0) + length
+            self.receiveExactly(on: connection, count: remaining) { [weak self] result in
+              guard let self else { return }
+              do {
+                let payload = try self.unmask(try result.get(), masked: masked, length: length)
+                switch opcode {
+                case 0x1:
+                  self.sendFrame(
+                    on: connection, opcode: 0x1,
+                    payload: Data("echo:\(String(decoding: payload, as: UTF8.self))".utf8))
+                case 0x2:
+                  self.sendFrame(on: connection, opcode: 0x2, payload: payload)
+                case 0x8:
+                  self.sendFrame(on: connection, opcode: 0x8, payload: payload)
+                case 0x9:
+                  if self.respondsToPing {
+                    self.sendFrame(on: connection, opcode: 0xA, payload: payload)
+                  } else {
+                    self.receiveFrame(on: connection)
+                  }
+                default:
+                  self.receiveFrame(on: connection)
+                }
+              } catch {
+                connection.cancel()
+              }
+            }
+          } catch {
+            connection.cancel()
+          }
+        }
+      } catch {
+        connection.cancel()
+      }
+    }
+  }
+
+  private func receiveExactly(
+    on connection: NWConnection, count: Int, buffer: Data = Data(),
+    completion: @escaping @Sendable (Result<Data, Error>) -> Void
+  ) {
+    guard buffer.count < count else {
+      completion(.success(buffer))
+      return
+    }
+    connection.receive(minimumIncompleteLength: 1, maximumLength: count - buffer.count) {
+      [weak self, weak connection] data, _, _, error in
+      guard let self, let connection, let data else {
+        completion(.failure(error ?? FixtureError.connectionClosed))
+        return
+      }
+      var buffer = buffer
+      buffer.append(data)
+      self.receiveExactly(on: connection, count: count, buffer: buffer, completion: completion)
+    }
+  }
+
+  private func payloadLength(baseLength: Int, extended: Data) throws -> Int {
+    if baseLength < 126 { return baseLength }
+    if baseLength == 126 {
+      guard extended.count == 2 else { throw FixtureError.invalidFrame }
+      return Int(extended[0]) << 8 | Int(extended[1])
+    }
+    guard extended.count == 8 else { throw FixtureError.invalidFrame }
+    var value: UInt64 = 0
+    for byte in extended { value = (value << 8) | UInt64(byte) }
+    guard value <= UInt64(Int.max) else { throw FixtureError.invalidFrame }
+    return Int(value)
+  }
+
+  private func unmask(_ data: Data, masked: Bool, length: Int) throws -> Data {
+    guard data.count == length + (masked ? 4 : 0) else { throw FixtureError.invalidFrame }
+    guard masked else { return data }
+    let mask = Array(data.prefix(4))
+    return Data(
+      data.dropFirst(4).enumerated().map { index, byte in
+        byte ^ mask[index % 4]
+      })
+  }
+
+  private func sendFrame(on connection: NWConnection, opcode: UInt8, payload: Data) {
+    var frame = Data([0x80 | opcode])
+    if payload.count < 126 {
+      frame.append(UInt8(payload.count))
+    } else if payload.count <= UInt16.max {
+      frame.append(126)
+      let length = UInt16(payload.count)
+      frame.append(UInt8(length >> 8))
+      frame.append(UInt8(length & 0xff))
+    } else {
+      frame.append(127)
+      let length = UInt64(payload.count)
+      for shift in stride(from: 56, through: 0, by: -8) {
+        frame.append(UInt8((length >> UInt64(shift)) & 0xff))
+      }
+    }
+    frame.append(payload)
+    connection.send(
+      content: frame,
+      completion: .contentProcessed { [weak self, weak connection] error in
+        guard let self, let connection, error == nil else {
+          connection?.cancel()
+          return
+        }
+        self.receiveFrame(on: connection)
+      })
+  }
+}

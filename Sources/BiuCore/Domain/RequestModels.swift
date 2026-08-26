@@ -10,6 +10,21 @@ public enum HTTPMethod: String, Codable, CaseIterable, Sendable {
   case options = "OPTIONS"
 }
 
+public enum RequestProtocol: String, Codable, CaseIterable, Hashable, Sendable {
+  case http
+  case sse
+  case websocket
+
+  public var displayName: String {
+    switch self {
+    case .http: return "HTTP"
+    case .sse: return "SSE"
+    case .websocket: return "WebSocket"
+    }
+  }
+
+}
+
 public enum BiuID {
   public static func uuidv7(now: Date = .now) -> UUID {
     var bytes = [UInt8](repeating: 0, count: 16)
@@ -303,16 +318,23 @@ public struct RequestDocument: Codable, Hashable, Sendable {
   public var body: RequestBody
   public var variables: [String: String]
   public var assertions: [Assertion]
+  public var webSocketSubprotocols: [String]
+
+  public var requestProtocol: RequestProtocol? {
+    RequestProtocol(rawValue: protocolName.lowercased())
+  }
 
   public init(
-    id: UUID = BiuID.uuidv7(), name: String, method: HTTPMethod = .get, url: String,
+    id: UUID = BiuID.uuidv7(), name: String, protocolName: String = "http",
+    method: HTTPMethod = .get, url: String,
     queryParameters: [QueryParameter] = [], headers: [HeaderField] = [],
     auth: AuthDefinition = .init(), body: RequestBody = .none,
-    variables: [String: String] = [:], assertions: [Assertion] = []
+    variables: [String: String] = [:], assertions: [Assertion] = [],
+    webSocketSubprotocols: [String] = []
   ) {
     self.id = id
     self.name = name
-    self.protocolName = "http"
+    self.protocolName = protocolName.lowercased()
     self.method = method
     self.url = url
     self.queryParameters = queryParameters
@@ -321,5 +343,44 @@ public struct RequestDocument: Codable, Hashable, Sendable {
     self.body = body
     self.variables = variables
     self.assertions = assertions
+    self.webSocketSubprotocols = webSocketSubprotocols
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case id, name, protocolName, method, url, queryParameters, headers, auth, body, variables,
+      assertions, webSocketSubprotocols
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    id = try container.decode(UUID.self, forKey: .id)
+    name = try container.decode(String.self, forKey: .name)
+    protocolName = try container.decode(String.self, forKey: .protocolName)
+    method = try container.decode(HTTPMethod.self, forKey: .method)
+    url = try container.decode(String.self, forKey: .url)
+    queryParameters = try container.decode([QueryParameter].self, forKey: .queryParameters)
+    headers = try container.decode([HeaderField].self, forKey: .headers)
+    auth = try container.decode(AuthDefinition.self, forKey: .auth)
+    body = try container.decode(RequestBody.self, forKey: .body)
+    variables = try container.decode([String: String].self, forKey: .variables)
+    assertions = try container.decode([Assertion].self, forKey: .assertions)
+    webSocketSubprotocols =
+      try container.decodeIfPresent([String].self, forKey: .webSocketSubprotocols) ?? []
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(id, forKey: .id)
+    try container.encode(name, forKey: .name)
+    try container.encode(protocolName, forKey: .protocolName)
+    try container.encode(method, forKey: .method)
+    try container.encode(url, forKey: .url)
+    try container.encode(queryParameters, forKey: .queryParameters)
+    try container.encode(headers, forKey: .headers)
+    try container.encode(auth, forKey: .auth)
+    try container.encode(body, forKey: .body)
+    try container.encode(variables, forKey: .variables)
+    try container.encode(assertions, forKey: .assertions)
+    try container.encode(webSocketSubprotocols, forKey: .webSocketSubprotocols)
   }
 }
