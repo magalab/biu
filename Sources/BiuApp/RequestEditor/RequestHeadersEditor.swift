@@ -3,6 +3,7 @@ import SwiftUI
 
 struct RequestHeadersEditor: View {
   @Binding var headers: [HeaderField]
+  let automaticAccept: String?
   let automaticContentType: String?
   let accent: Color
   let surface: Color
@@ -12,7 +13,7 @@ struct RequestHeadersEditor: View {
 
   @State private var headerDropTarget: UUID?
 
-  private let headerNameWidth: CGFloat = 220
+  private let headerNameWidth: CGFloat = 180
 
   var body: some View {
     ScrollView {
@@ -29,7 +30,7 @@ struct RequestHeadersEditor: View {
           }
           .buttonStyle(.borderless)
           .foregroundStyle(.red)
-          .disabled(headers.isEmpty)
+          .disabled(!headers.contains { !RequestHeaderDefaults.isUserAgent($0.name) })
           Spacer(minLength: 0)
         }
         .padding(.horizontal, 16)
@@ -37,13 +38,16 @@ struct RequestHeadersEditor: View {
         .padding(.bottom, 14)
 
         columnHeader
+        if let automaticAccept {
+          automaticAcceptRow(automaticAccept)
+        }
         ForEach(headers) { header in
           headerRow(header)
         }
         if let automaticContentType {
           automaticContentTypeRow(automaticContentType)
         }
-        if headers.isEmpty {
+        if headers.isEmpty && automaticAccept == nil {
           Text("No headers")
             .frame(maxWidth: .infinity, minHeight: 64)
             .foregroundStyle(.secondary)
@@ -85,8 +89,9 @@ struct RequestHeadersEditor: View {
 
   private func headerRow(_ header: HeaderField) -> some View {
     let binding = headerBinding(for: header.id)
+    let isUserAgent = RequestHeaderDefaults.isUserAgent(header.name)
     return HStack(spacing: 12) {
-      Image(systemName: "line.3.horizontal")
+      Image(systemName: isUserAgent ? "lock.fill" : "line.3.horizontal")
         .foregroundStyle(.secondary)
         .frame(width: 22)
         .contentShape(Rectangle())
@@ -97,10 +102,11 @@ struct RequestHeadersEditor: View {
         .frame(width: headerNameWidth, height: 30)
         .background(inputSurface)
         .clipShape(.rect(cornerRadius: 5))
+        .disabled(isUserAgent)
       TextField("value", text: binding.value)
         .textFieldStyle(.plain)
         .padding(.horizontal, 8)
-        .frame(height: 30)
+        .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
         .background(inputSurface)
         .clipShape(.rect(cornerRadius: 5))
       Toggle("", isOn: binding.enabled)
@@ -108,13 +114,27 @@ struct RequestHeadersEditor: View {
         .toggleStyle(.checkbox)
         .frame(width: 24)
         .tint(accent)
-      Button {
-        headers.removeAll { $0.id == header.id }
-      } label: {
-        Image(systemName: "trash")
+      if isUserAgent {
+        Button {
+        } label: {
+          Image(systemName: "trash")
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(.tertiary)
+        .frame(width: 28)
+        .disabled(true)
+        .help("User-Agent cannot be deleted")
+      } else {
+        Button {
+          headers.removeAll { $0.id == header.id }
+        } label: {
+          Image(systemName: "trash")
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(.secondary)
+        .frame(width: 28)
+        .help("Delete header")
       }
-      .buttonStyle(.borderless)
-      .foregroundStyle(.secondary)
     }
     .padding(.horizontal, 16)
     .padding(.vertical, 8)
@@ -136,6 +156,31 @@ struct RequestHeadersEditor: View {
     } isTargeted: { isTargeted in
       headerDropTarget = isTargeted ? header.id : nil
     }
+  }
+
+  private func automaticAcceptRow(_ value: String) -> some View {
+    HStack(spacing: 12) {
+      Image(systemName: "lock.fill")
+        .foregroundStyle(accent)
+        .frame(width: 22)
+      Text(RequestHeaderDefaults.acceptName)
+        .frame(width: headerNameWidth, alignment: .leading)
+      Text(value)
+        .font(.system(.body, design: .monospaced))
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      Text("Fixed")
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .frame(width: 44)
+      Color.clear.frame(width: 28)
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 8)
+    .frame(maxWidth: .infinity)
+    .background(surface)
+    .overlay(alignment: .bottom) { dividerColor.frame(height: 1) }
+    .help("Accept is fixed to */* for HTTP requests")
   }
 
   private func automaticContentTypeRow(_ value: String) -> some View {
@@ -167,6 +212,10 @@ struct RequestHeadersEditor: View {
       get: { headers.first(where: { $0.id == id }) ?? HeaderField(id: id, name: "", value: "") },
       set: { updatedHeader in
         guard let index = headers.firstIndex(where: { $0.id == id }) else { return }
+        if RequestHeaderDefaults.isAccept(updatedHeader.name) {
+          headers.remove(at: index)
+          return
+        }
         headers[index] = updatedHeader
       })
   }

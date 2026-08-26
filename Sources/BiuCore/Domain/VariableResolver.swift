@@ -153,12 +153,19 @@ public struct RequestPreparer: Sendable {
       guard HTTPHeaderValidation.isValidName(name) else {
         throw BiuError.validation("Invalid request header name")
       }
+      if request.requestProtocol == .http && RequestHeaderDefaults.isAccept(name) {
+        continue
+      }
       let value = try resolver.resolve(
         header.value, scopes: scopes, secretLookup: secretLookup)
       guard HTTPHeaderValidation.isValidValue(value) else {
         throw BiuError.validation("Invalid request header value for \(name)")
       }
       headers[name] = value
+    }
+    if request.requestProtocol == .http {
+      headers = headers.filter { !RequestHeaderDefaults.isAccept($0.key) }
+      headers[RequestHeaderDefaults.acceptName] = RequestHeaderDefaults.acceptValue
     }
     var body: Data?
     var contentType: String?

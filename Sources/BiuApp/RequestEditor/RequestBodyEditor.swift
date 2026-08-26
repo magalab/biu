@@ -346,6 +346,8 @@ private struct FormBodyFieldsEditor: View {
   let dividerColor: Color
   let onDeleteAll: () -> Void
 
+  private let fieldNameWidth: CGFloat = 180
+
   var body: some View {
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 0) {
@@ -401,7 +403,7 @@ private struct FormBodyFieldsEditor: View {
   private var columnHeader: some View {
     HStack(spacing: 12) {
       Color.clear.frame(width: 22)
-      Text("Name").frame(maxWidth: .infinity, alignment: .leading)
+      Text("Name").frame(width: fieldNameWidth, alignment: .leading)
       Text("Value").frame(maxWidth: .infinity, alignment: .leading)
       Color.clear.frame(width: 24)
       Color.clear.frame(width: 28)
@@ -422,13 +424,13 @@ private struct FormBodyFieldsEditor: View {
       TextField("name", text: binding.name)
         .textFieldStyle(.plain)
         .padding(.horizontal, 8)
-        .frame(height: 30)
+        .frame(width: fieldNameWidth, height: 30)
         .background(inputSurface)
         .clipShape(.rect(cornerRadius: 5))
       TextField("value", text: binding.value)
         .textFieldStyle(.plain)
         .padding(.horizontal, 8)
-        .frame(height: 30)
+        .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
         .background(inputSurface)
         .clipShape(.rect(cornerRadius: 5))
       Toggle("", isOn: binding.enabled)
@@ -469,6 +471,8 @@ private struct MultipartBodyPartsEditor: View {
   let dividerColor: Color
   let onDeleteAll: () -> Void
   let onChooseFile: (UUID) -> Void
+
+  private let partNameWidth: CGFloat = 180
 
   var body: some View {
     ScrollView {
@@ -526,7 +530,7 @@ private struct MultipartBodyPartsEditor: View {
   private var columnHeader: some View {
     HStack(spacing: 12) {
       Color.clear.frame(width: 22)
-      Text("Name").frame(maxWidth: .infinity, alignment: .leading)
+      Text("Name").frame(width: partNameWidth, alignment: .leading)
       Text("Value").frame(maxWidth: .infinity, alignment: .leading)
       Color.clear.frame(width: 118)
       Color.clear.frame(width: 24)
@@ -550,17 +554,11 @@ private struct MultipartBodyPartsEditor: View {
         TextField("name", text: binding.name)
           .textFieldStyle(.plain)
           .padding(.horizontal, 8)
-          .frame(height: 30)
+          .frame(width: partNameWidth, height: 30)
           .background(inputSurface)
           .clipShape(.rect(cornerRadius: 5))
         valueEditor(binding, kind: kind, id: part.id)
-        Picker("Value type", selection: valueKindBinding(binding)) {
-          ForEach(MultipartValueKind.allCases) { valueKind in
-            Text(valueKind.rawValue).tag(valueKind.rawValue)
-          }
-        }
-        .labelsHidden()
-        .frame(width: 118)
+        valueKindMenu(binding, kind: kind)
         Toggle("", isOn: binding.enabled)
           .labelsHidden()
           .toggleStyle(.checkbox)
@@ -574,21 +572,51 @@ private struct MultipartBodyPartsEditor: View {
         .buttonStyle(.borderless)
         .foregroundStyle(.secondary)
       }
-      if kind == .file {
-        TextField("Content-Type (optional)", text: contentTypeBinding(binding))
-          .textFieldStyle(.plain)
-          .padding(.horizontal, 8)
-          .frame(height: 30)
-          .background(inputSurface)
-          .clipShape(.rect(cornerRadius: 5))
-          .padding(.leading, 34)
-      }
     }
     .padding(.horizontal, 16)
     .padding(.vertical, 8)
     .frame(maxWidth: .infinity)
     .background(surface)
     .overlay(alignment: .bottom) { dividerColor.frame(height: 1) }
+  }
+
+  private func valueKindMenu(
+    _ part: Binding<MultipartPart>,
+    kind: MultipartValueKind
+  ) -> some View {
+    Menu {
+      ForEach(MultipartValueKind.allCases) { valueKind in
+        Button {
+          updateValueKind(valueKind, in: part)
+        } label: {
+          HStack {
+            Text(LocalizedStringKey(valueKind.rawValue))
+            Spacer()
+            if valueKind == kind {
+              Image(systemName: "checkmark")
+            }
+          }
+        }
+      }
+    } label: {
+      HStack(spacing: 6) {
+        Text(LocalizedStringKey(kind.rawValue))
+          .lineLimit(1)
+        Spacer(minLength: 4)
+      }
+      .foregroundStyle(.primary)
+      .padding(.horizontal, 8)
+      .frame(width: 118, height: 30)
+      .background(inputSurface)
+      .overlay {
+        RoundedRectangle(cornerRadius: 5, style: .continuous)
+          .stroke(Color.primary.opacity(0.12), lineWidth: 1)
+      }
+      .clipShape(.rect(cornerRadius: 5))
+      .contentShape(Rectangle())
+    }
+    .menuStyle(.borderlessButton)
+    .fixedSize()
   }
 
   @ViewBuilder
@@ -602,7 +630,7 @@ private struct MultipartBodyPartsEditor: View {
       TextField("value", text: valueBinding(binding))
         .textFieldStyle(.plain)
         .padding(.horizontal, 8)
-        .frame(height: 30)
+        .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
         .background(inputSurface)
         .clipShape(.rect(cornerRadius: 5))
     case .multiline:
@@ -610,7 +638,7 @@ private struct MultipartBodyPartsEditor: View {
         .font(.system(.body, design: .monospaced))
         .autocorrectionDisabled(true)
         .scrollContentBackground(.hidden)
-        .frame(height: 52)
+        .frame(maxWidth: .infinity, minHeight: 52, maxHeight: 52, alignment: .leading)
         .padding(4)
         .background(inputSurface)
         .clipShape(.rect(cornerRadius: 5))
@@ -618,11 +646,16 @@ private struct MultipartBodyPartsEditor: View {
       HStack(spacing: 6) {
         TextField("file path", text: filePathBinding(binding))
           .textFieldStyle(.plain)
-        Button("Choose") { onChooseFile(id) }
-          .buttonStyle(.borderless)
+        Button {
+          onChooseFile(id)
+        } label: {
+          Label("Choose", systemImage: "folder")
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
       }
       .padding(.horizontal, 8)
-      .frame(height: 30)
+      .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
       .background(inputSurface)
       .clipShape(.rect(cornerRadius: 5))
     }
@@ -646,20 +679,15 @@ private struct MultipartBodyPartsEditor: View {
     return .text
   }
 
-  private func valueKindBinding(_ part: Binding<MultipartPart>) -> Binding<String> {
-    Binding(
-      get: { valueKind(for: part.wrappedValue).rawValue },
-      set: { rawValue in
-        guard let kind = MultipartValueKind(rawValue: rawValue) else { return }
-        part.wrappedValue.valueKind = kind.rawValue
-        switch kind {
-        case .file:
-          part.wrappedValue.value = nil
-        case .text, .multiline:
-          part.wrappedValue.filePath = nil
-          if part.wrappedValue.value == nil { part.wrappedValue.value = "" }
-        }
-      })
+  private func updateValueKind(_ kind: MultipartValueKind, in part: Binding<MultipartPart>) {
+    part.wrappedValue.valueKind = kind.rawValue
+    switch kind {
+    case .file:
+      part.wrappedValue.value = nil
+    case .text, .multiline:
+      part.wrappedValue.filePath = nil
+      if part.wrappedValue.value == nil { part.wrappedValue.value = "" }
+    }
   }
 
   private func valueBinding(_ part: Binding<MultipartPart>) -> Binding<String> {
@@ -674,9 +702,4 @@ private struct MultipartBodyPartsEditor: View {
       set: { part.wrappedValue.filePath = $0 })
   }
 
-  private func contentTypeBinding(_ part: Binding<MultipartPart>) -> Binding<String> {
-    Binding(
-      get: { part.wrappedValue.contentType ?? "" },
-      set: { part.wrappedValue.contentType = $0.isEmpty ? nil : $0 })
-  }
 }

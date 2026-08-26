@@ -294,7 +294,7 @@ struct EnvironmentSelector: View {
           .font(.caption.weight(.semibold))
           .foregroundStyle(.secondary)
       }
-      .frame(minWidth: 180, minHeight: 32, alignment: .leading)
+      .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
       .padding(.horizontal, 10)
       .background(surface)
       .overlay {
@@ -305,6 +305,7 @@ struct EnvironmentSelector: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+    .frame(width: 220, height: 32, alignment: .leading)
     .disabled(names.isEmpty)
     .opacity(names.isEmpty ? 0.7 : 1)
     .popover(isPresented: $isPresented, arrowEdge: .bottom) {

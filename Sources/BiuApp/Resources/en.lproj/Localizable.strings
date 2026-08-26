@@ -145,9 +145,11 @@
 "Value" = "Value";
 "No form fields" = "No form fields";
 "No form-data fields" = "No form-data fields";
-"Content-Type (optional)" = "Content-Type (optional)";
 "Choose" = "Choose";
 "Auto" = "Auto";
+"Fixed" = "Fixed";
+"Accept is fixed to */* for HTTP requests" = "Accept is fixed to */* for HTTP requests";
+"User-Agent cannot be deleted" = "User-Agent cannot be deleted";
 "No authorization" = "No authorization";
 "Bearer Token" = "Bearer Token";
 "Basic" = "Basic";

@@ -141,8 +141,6 @@ public struct ContentView: View {
   @State private var isResponseSearchPresented = false
   @State private var requestTab = RequestTab.params
   @State private var deleteAllTarget: DeleteAllTarget?
-  @State private var isMultipartFileImporterPresented = false
-  @State private var multipartFileIndex: Int?
   @State private var isProductionConfirmationPresented = false
   @State private var isCommandPalettePresented = false
   @State private var isRenameRequestPresented = false
@@ -691,30 +689,6 @@ public struct ContentView: View {
         requestTab = .params
       }
     }
-    .fileImporter(
-      isPresented: $isMultipartFileImporterPresented,
-      allowedContentTypes: [.data],
-      allowsMultipleSelection: false
-    ) { result in
-      do {
-        guard let fileURL = try result.get().first,
-          let multipartFileIndex,
-          multipartParts.indices.contains(multipartFileIndex)
-        else { return }
-        let path: String
-        if let workspaceRoot, fileURL.path.hasPrefix(workspaceRoot.path + "/") {
-          path = String(fileURL.path.dropFirst(workspaceRoot.path.count + 1))
-        } else {
-          path = fileURL.path
-        }
-        multipartParts[multipartFileIndex].filePath = path
-        multipartParts[multipartFileIndex].value = nil
-        multipartParts[multipartFileIndex].valueKind = MultipartValueKind.file.rawValue
-        self.multipartFileIndex = nil
-      } catch {
-        status = "Choose file failed: \(error.localizedDescription)"
-      }
-    }
   }
 
   private var requestToolbar: some View {
@@ -836,6 +810,7 @@ public struct ContentView: View {
   private var headersEditor: some View {
     RequestHeadersEditor(
       headers: $headers,
+      automaticAccept: automaticAccept,
       automaticContentType: automaticContentType,
       accent: Self.accent,
       surface: surfaceRaised,
@@ -1879,7 +1854,7 @@ public struct ContentView: View {
       case .queryParameters:
         queryParameters = []
       case .headers:
-        headers = []
+        headers = headers.filter { RequestHeaderDefaults.isUserAgent($0.name) }
       case .formFields:
         formFields = []
       case .multipartParts:
@@ -1906,10 +1881,34 @@ public struct ContentView: View {
       dividerColor: dividerColor,
       onDeleteAllFormFields: { deleteAllTarget = .formFields },
       onDeleteAllMultipartParts: { deleteAllTarget = .multipartParts },
-      onChooseMultipartFile: { id in
-        multipartFileIndex = multipartParts.firstIndex { $0.id == id }
-        isMultipartFileImporterPresented = true
-      })
+      onChooseMultipartFile: chooseMultipartFile)
+  }
+
+  private func chooseMultipartFile(_ id: UUID) {
+    let panel = NSOpenPanel()
+    panel.canChooseFiles = true
+    panel.canChooseDirectories = false
+    panel.allowsMultipleSelection = false
+    panel.allowedContentTypes = [.data]
+    panel.begin { response in
+      guard response == .OK, let fileURL = panel.url else { return }
+      applyMultipartFile(fileURL, to: id)
+    }
+  }
+
+  private func applyMultipartFile(_ fileURL: URL, to id: UUID) {
+    guard let multipartFileIndex = multipartParts.firstIndex(where: { $0.id == id }) else {
+      return
+    }
+    let path: String
+    if let workspaceRoot, fileURL.path.hasPrefix(workspaceRoot.path + "/") {
+      path = String(fileURL.path.dropFirst(workspaceRoot.path.count + 1))
+    } else {
+      path = fileURL.path
+    }
+    multipartParts[multipartFileIndex].filePath = path
+    multipartParts[multipartFileIndex].value = nil
+    multipartParts[multipartFileIndex].valueKind = MultipartValueKind.file.rawValue
   }
 
   private var sseBodyDisabledView: some View {
@@ -1954,7 +1953,13 @@ public struct ContentView: View {
   }
 
   private var headerCount: Int {
-    headers.filter(\.enabled).count + (automaticContentType == nil ? 0 : 1)
+    headers.filter(\.enabled).count
+      + (automaticAccept == nil ? 0 : 1)
+      + (automaticContentType == nil ? 0 : 1)
+  }
+
+  private var automaticAccept: String? {
+    requestProtocol == .http ? RequestHeaderDefaults.acceptValue : nil
   }
 
   private func startSend() {

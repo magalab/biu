@@ -49,13 +49,25 @@ final class DomainTests: XCTestCase {
 
     let prepared = try RequestPreparer().prepare(request)
 
-    XCTAssertEqual(prepared.headers.count, 1)
+    XCTAssertEqual(prepared.headers.count, 2)
     XCTAssertEqual(prepared.headers["content-type"], "application/custom")
+    XCTAssertEqual(prepared.headers["Accept"], RequestHeaderDefaults.acceptValue)
     XCTAssertThrowsError(
       try RequestPreparer().prepare(
         RequestDocument(
           name: "Invalid header", url: "https://example.com",
           headers: [HeaderField(name: "invalid header", value: "value")])))
+  }
+
+  func testHTTPPreparationUsesFixedAcceptHeader() throws {
+    let request = RequestDocument(
+      name: "Accept", url: "https://example.com",
+      headers: [HeaderField(name: "accept", value: "application/json")])
+
+    let prepared = try RequestPreparer().prepare(request)
+
+    XCTAssertEqual(prepared.headers["Accept"], RequestHeaderDefaults.acceptValue)
+    XCTAssertNil(prepared.headers["accept"])
   }
 
   func testSSERequestPreparationRejectsNonHTTPURLSchemes() {

@@ -37,11 +37,14 @@ enum RequestDocumentMapper {
     queryDocument.parameters = queryParameters
 
     var headers = request.headers
+    if request.requestProtocol == .http {
+      headers.removeAll { RequestHeaderDefaults.isAccept($0.name) }
+    }
     if !headers.contains(where: {
-      $0.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        .caseInsensitiveCompare("User-Agent") == .orderedSame
+      RequestHeaderDefaults.isUserAgent($0.name)
     }) {
-      headers.insert(HeaderField(name: "User-Agent", value: defaultUserAgent), at: 0)
+      headers.insert(
+        HeaderField(name: RequestHeaderDefaults.userAgentName, value: defaultUserAgent), at: 0)
     }
 
     let body = bodySnapshot(request.body)
@@ -94,9 +97,13 @@ enum RequestDocumentMapper {
     case .form: body = .form(formFields)
     case .multipart: body = .multipart(multipartParts)
     }
+    let persistedHeaders =
+      protocolName.lowercased() == RequestProtocol.http.rawValue
+      ? headers.filter { !RequestHeaderDefaults.isAccept($0.name) }
+      : headers
     return RequestDocument(
       id: id, name: name, protocolName: protocolName, method: method, url: url,
-      queryParameters: queryParameters, headers: headers, auth: auth, body: body,
+      queryParameters: queryParameters, headers: persistedHeaders, auth: auth, body: body,
       variables: variables, assertions: assertions,
       webSocketSubprotocols: webSocketSubprotocols)
   }

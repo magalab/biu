@@ -145,9 +145,11 @@
 "Value" = "值";
 "No form fields" = "没有表单字段";
 "No form-data fields" = "没有表单数据字段";
-"Content-Type (optional)" = "Content-Type（可选）";
 "Choose" = "选择";
 "Auto" = "自动";
+"Fixed" = "固定";
+"Accept is fixed to */* for HTTP requests" = "HTTP 请求的 Accept 固定为 */*";
+"User-Agent cannot be deleted" = "User-Agent 不可删除";
 "No authorization" = "不使用认证";
 "Bearer Token" = "Bearer Token";
 "Basic" = "Basic";

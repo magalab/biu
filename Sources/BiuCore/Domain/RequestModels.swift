@@ -77,6 +77,22 @@ public struct HeaderField: Identifiable, Codable, Hashable, Sendable {
   }
 }
 
+public enum RequestHeaderDefaults {
+  public static let acceptName = "Accept"
+  public static let acceptValue = "*/*"
+  public static let userAgentName = "User-Agent"
+
+  public static func isAccept(_ name: String) -> Bool {
+    name.trimmingCharacters(in: .whitespacesAndNewlines)
+      .caseInsensitiveCompare(acceptName) == .orderedSame
+  }
+
+  public static func isUserAgent(_ name: String) -> Bool {
+    name.trimmingCharacters(in: .whitespacesAndNewlines)
+      .caseInsensitiveCompare(userAgentName) == .orderedSame
+  }
+}
+
 public struct FormField: Identifiable, Codable, Hashable, Sendable {
   public let id: UUID
   public var name: String

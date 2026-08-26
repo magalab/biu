@@ -21,6 +21,8 @@ struct RequestParamsEditor: View {
   @State private var copyFeedbackToken = 0
   @State private var parameterDropTarget: UUID?
 
+  private let parameterNameWidth: CGFloat = 180
+
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 0) {
@@ -159,7 +161,7 @@ struct RequestParamsEditor: View {
   private var columnHeader: some View {
     HStack(spacing: 12) {
       Color.clear.frame(width: 22)
-      Text("Name").frame(maxWidth: .infinity, alignment: .leading)
+      Text("Name").frame(width: parameterNameWidth, alignment: .leading)
       Text("Value").frame(maxWidth: .infinity, alignment: .leading)
       if isDescriptionVisible {
         Text("Description").frame(maxWidth: .infinity, alignment: .leading)
@@ -183,9 +185,12 @@ struct RequestParamsEditor: View {
         .contentShape(Rectangle())
         .draggable(parameter.id.uuidString)
       parameterTextField("name", text: binding.name)
+        .frame(width: parameterNameWidth)
       parameterTextField("value", text: binding.value)
+        .frame(maxWidth: .infinity, alignment: .leading)
       if isDescriptionVisible {
         parameterTextField("description", text: descriptionBinding(binding))
+          .frame(maxWidth: .infinity, alignment: .leading)
       }
       Toggle("", isOn: binding.enabled)
         .labelsHidden()

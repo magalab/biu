@@ -18,4 +18,19 @@ final class UITests: XCTestCase {
     XCTAssertEqual(result, "status: 200\nstatus: 404")
   }
 
+  func testHTTPEditorTreatsAcceptAsAutomaticAndKeepsUserAgent() {
+    let request = RequestDocument(
+      name: "Headers", url: "https://example.com",
+      headers: [
+        HeaderField(name: "Accept", value: "application/json"),
+        HeaderField(name: "User-Agent", value: "custom-agent"),
+      ])
+
+    let snapshot = RequestDocumentMapper.editorSnapshot(
+      from: request, defaultUserAgent: BiuProductInfo.defaultUserAgent)
+
+    XCTAssertFalse(snapshot.headers.contains { RequestHeaderDefaults.isAccept($0.name) })
+    XCTAssertTrue(snapshot.headers.contains { RequestHeaderDefaults.isUserAgent($0.name) })
+  }
+
 }
