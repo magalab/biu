@@ -83,6 +83,7 @@ public struct ContentView: View {
 
   @State private var container = AppContainer()
   @State private var isCommandPalettePresented = false
+  @State private var commandPaletteMode: CommandPaletteMode = .commands
   @State private var isImporterPresented = false
   @State private var sidebarVisibility: NavigationSplitViewVisibility = .all
 
@@ -216,7 +217,8 @@ public struct ContentView: View {
           onSceneBackground: flushSavesForBackground,
           onClearSessionCookies: requestExecution.clearSessionCookies,
           onShowResponseSearch: { responseState.isSearchPresented = true },
-          onShowCommandPalette: { isCommandPalettePresented = true }
+          onShowCommandPalette: { showCommandPalette(.commands) },
+          onShowRequestPicker: { showCommandPalette(.requests) }
         )
       },
       appLocale: appLocale,
@@ -300,7 +302,6 @@ public struct ContentView: View {
       onURLChanged: syncEndpointURLIfChanged,
       onSelectMethod: selectMethod,
       onSave: { save() },
-      onShowCommands: { isCommandPalettePresented = true },
       onSend: requestExecution.requestSend,
       onStop: requestExecution.stop,
       onCopyAsCurl: requestArtifacts.copyAsCurl,
@@ -339,6 +340,7 @@ public struct ContentView: View {
   private var commandPalette: some View {
     CommandPaletteView(
       requests: workspaceCoordinator.requests,
+      mode: commandPaletteMode,
       hasWorkspace: workspaceCoordinator.workspaceRoot != nil,
       hasSelectedRequest: navigationState.selectedRequest != nil,
       accent: Self.accent,
@@ -355,6 +357,11 @@ public struct ContentView: View {
       onSelectRequest: { request in
         workspaceNavigation.selectRequest(request, flushPendingSave: flushRequestSave)
       })
+  }
+
+  private func showCommandPalette(_ mode: CommandPaletteMode) {
+    commandPaletteMode = mode
+    isCommandPalettePresented = true
   }
 
   private func flushEnvironmentSave() {

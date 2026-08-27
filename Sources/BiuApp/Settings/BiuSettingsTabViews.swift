@@ -231,20 +231,69 @@ struct BiuSettingsAboutTab: View {
         .font(.caption)
         .foregroundStyle(.tertiary)
       Divider().frame(maxWidth: 320)
-      VStack(alignment: .leading, spacing: 8) {
-        shortcut("⌘K", copy.text("Open command palette", "打开命令面板"))
-        shortcut("⌘↩", copy.text("Send current request", "发送当前请求"))
-        shortcut("⌘F", copy.text("Search response", "搜索响应"))
-        shortcut("⌘,", copy.text("Open settings", "打开设置"))
-      }
-      .frame(maxWidth: 320, alignment: .leading)
+      Text(
+        copy.text(
+          "Built for focused, local-first API work on macOS.",
+          "为 macOS 上专注、本地优先的 API 工作而生。")
+      )
+      .foregroundStyle(.secondary)
+      .multilineTextAlignment(.center)
+      .frame(maxWidth: 320)
       Spacer()
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .padding(.top, 18)
   }
+}
 
-  private func shortcut(_ key: String, _ title: String) -> some View {
+struct BiuSettingsShortcutsTab: View {
+  let copy: BiuSettingsCopy
+
+  var body: some View {
+    Form {
+      Section {
+        BiuSettingsShortcutRow(
+          key: "⌘K",
+          title: copy.text("Open command palette", "打开命令面板"))
+        BiuSettingsShortcutRow(
+          key: "⌘P",
+          title: copy.text("Quick-open requests", "快速打开请求"))
+        BiuSettingsShortcutRow(
+          key: "⌘↩",
+          title: copy.text("Send or stop current request", "发送或停止当前请求"))
+        BiuSettingsShortcutRow(
+          key: "⌘S",
+          title: copy.text("Save current request", "保存当前请求"))
+        BiuSettingsShortcutRow(
+          key: "⌘F",
+          title: copy.text("Find in response", "搜索响应"))
+        BiuSettingsShortcutRow(
+          key: "⌘⇧F",
+          title: copy.text("Search commands and requests", "搜索命令和请求"))
+        BiuSettingsShortcutRow(
+          key: "Esc",
+          title: copy.text("Close temporary UI or cancel an operation", "关闭临时界面或取消操作"))
+        BiuSettingsShortcutRow(
+          key: "⌘,",
+          title: copy.text("Open settings", "打开设置"))
+      } header: {
+        Label(copy.text("Keyboard Shortcuts", "键盘快捷键"), systemImage: "command")
+      } footer: {
+        Text(
+          copy.text(
+            "Some shortcuts are available only when a request is selected. ⌘, is provided by macOS.",
+            "部分快捷键仅在选中请求时可用；⌘, 由 macOS 提供。"))
+      }
+    }
+    .formStyle(.grouped)
+  }
+}
+
+private struct BiuSettingsShortcutRow: View {
+  let key: String
+  let title: String
+
+  var body: some View {
     HStack {
       Text(key)
         .font(.system(.caption, design: .monospaced).weight(.semibold))
@@ -253,6 +302,8 @@ struct BiuSettingsAboutTab: View {
         .background(.quaternary)
         .clipShape(.rect(cornerRadius: 5))
       Text(title).foregroundStyle(.secondary)
+      Spacer()
     }
+    .accessibilityElement(children: .combine)
   }
 }

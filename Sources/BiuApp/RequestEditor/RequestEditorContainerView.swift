@@ -16,7 +16,6 @@ struct RequestEditorActions {
   let onURLChanged: () -> Void
   let onSelectMethod: (HTTPMethod) -> Void
   let onSave: () -> Void
-  let onShowCommands: () -> Void
   let onSend: () -> Void
   let onStop: () -> Void
   let onCopyAsCurl: () -> Void
@@ -131,7 +130,6 @@ struct RequestEditorContainerView: View {
       onURLChanged: actions.onURLChanged,
       onSelectMethod: actions.onSelectMethod,
       onSave: actions.onSave,
-      onShowCommands: actions.onShowCommands,
       onSend: actions.onSend,
       onStop: actions.onStop,
       onCopyAsCurl: actions.onCopyAsCurl,

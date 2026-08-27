@@ -64,7 +64,6 @@ struct RequestEditorWorkspaceView: View {
   let onURLChanged: () -> Void
   let onSelectMethod: (HTTPMethod) -> Void
   let onSave: () -> Void
-  let onShowCommands: () -> Void
   let onSend: () -> Void
   let onStop: () -> Void
   let onCopyAsCurl: () -> Void
@@ -139,7 +138,6 @@ struct RequestEditorWorkspaceView: View {
       onURLChanged: onURLChanged,
       onSelectMethod: onSelectMethod,
       onSave: onSave,
-      onShowCommands: onShowCommands,
       onSend: onSend,
       onStop: onStop,
       onCopyAsCurl: onCopyAsCurl)

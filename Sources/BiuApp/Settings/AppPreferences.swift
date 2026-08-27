@@ -128,6 +128,8 @@ struct BiuSettingsView: View {
         onClearCookies: onClearCookies
       )
       .tabItem { Label(copy.text("Workspace", "工作区"), systemImage: "folder") }
+      BiuSettingsShortcutsTab(copy: copy)
+        .tabItem { Label(copy.text("Shortcuts", "快捷键"), systemImage: "command") }
       BiuSettingsAboutTab(copy: copy)
         .tabItem { Label(copy.text("About", "关于"), systemImage: "info.circle") }
     }

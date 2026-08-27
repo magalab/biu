@@ -165,6 +165,12 @@
 "Conflict comparison" = "冲突对比";
 "Keep Mine" = "保留我的修改";
 "Command palette" = "命令面板";
+"Quick-open requests" = "快速打开请求";
+"Search commands and requests" = "搜索命令和请求";
+"Search requests" = "搜索请求";
+"Actions" = "操作";
+"Save current request" = "保存当前请求";
+"Send current request" = "发送当前请求";
 "No headers" = "没有请求头";
 "PRODUCTION" = "生产环境";
 "Header" = "请求头";

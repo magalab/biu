@@ -165,6 +165,12 @@
 "Conflict comparison" = "Conflict comparison";
 "Keep Mine" = "Keep Mine";
 "Command palette" = "Command palette";
+"Quick-open requests" = "Quick-open requests";
+"Search commands and requests" = "Search commands and requests";
+"Search requests" = "Search requests";
+"Actions" = "Actions";
+"Save current request" = "Save current request";
+"Send current request" = "Send current request";
 "No headers" = "No headers";
 "PRODUCTION" = "PRODUCTION";
 "Header" = "Header";

@@ -23,7 +23,6 @@ struct RequestToolbarView: View {
   let onURLChanged: () -> Void
   let onSelectMethod: (HTTPMethod) -> Void
   let onSave: () -> Void
-  let onShowCommands: () -> Void
   let onSend: () -> Void
   let onStop: () -> Void
   let onCopyAsCurl: () -> Void
@@ -150,10 +149,6 @@ struct RequestToolbarView: View {
     Group {
       Button("") { onSave() }
         .keyboardShortcut("s", modifiers: [.command])
-      Button("") { onShowCommands() }
-        .keyboardShortcut("k", modifiers: [.command])
-      Button("") { onShowCommands() }
-        .keyboardShortcut("p", modifiers: [.command])
     }
     .frame(width: 0, height: 0)
     .opacity(0)

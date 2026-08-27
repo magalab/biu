@@ -69,6 +69,7 @@ struct ContentViewPresentationLayer<Content: View, CommandPalette: View>: View {
   let onClearSessionCookies: () -> Void
   let onShowResponseSearch: () -> Void
   let onShowCommandPalette: () -> Void
+  let onShowRequestPicker: () -> Void
 
   @SwiftUI.Environment(\.scenePhase) private var scenePhase
 
@@ -131,7 +132,8 @@ struct ContentViewPresentationLayer<Content: View, CommandPalette: View>: View {
     onSceneBackground: @escaping () -> Void,
     onClearSessionCookies: @escaping () -> Void,
     onShowResponseSearch: @escaping () -> Void,
-    onShowCommandPalette: @escaping () -> Void
+    onShowCommandPalette: @escaping () -> Void,
+    onShowRequestPicker: @escaping () -> Void
   ) {
     self.content = content()
     self._isImporterPresented = isImporterPresented
@@ -192,11 +194,20 @@ struct ContentViewPresentationLayer<Content: View, CommandPalette: View>: View {
     self.onClearSessionCookies = onClearSessionCookies
     self.onShowResponseSearch = onShowResponseSearch
     self.onShowCommandPalette = onShowCommandPalette
+    self.onShowRequestPicker = onShowRequestPicker
   }
 
   var body: some View {
     observedContent
       .background {
+        Button("", action: onShowCommandPalette)
+          .keyboardShortcut("k", modifiers: [.command])
+          .frame(width: 0, height: 0)
+          .opacity(0)
+        Button("", action: onShowRequestPicker)
+          .keyboardShortcut("p", modifiers: [.command])
+          .frame(width: 0, height: 0)
+          .opacity(0)
         Button("", action: onShowResponseSearch)
           .keyboardShortcut("f", modifiers: [.command])
           .frame(width: 0, height: 0)
