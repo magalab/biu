@@ -42,7 +42,6 @@ struct ResponsePanelView: View {
   let workspaceAvailable: Bool
   let canSaveFullResponse: Bool
   let onSaveFullResponse: () -> Void
-  @State private var hoveredResponseTab: ResponseTab?
   @State private var isBodyModeHovered = false
   @State private var isSearchHovered = false
   @State private var isCaptureHovered = false
@@ -71,8 +70,20 @@ struct ResponsePanelView: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      summary
-      tabs
+      ResponsePanelHeader(
+        surface: surface,
+        surfaceRaised: surfaceRaised,
+        accent: accent,
+        status: status,
+        isSending: isSending,
+        statusCode: statusCode,
+        duration: duration,
+        byteCount: byteCount,
+        headerRows: headerRows,
+        cookieRows: cookieRows,
+        assertionEvaluations: assertionEvaluations,
+        responseTab: $responseTab
+      )
       toolbar
       content
     }
@@ -81,101 +92,6 @@ struct ResponsePanelView: View {
       isSearchPresented = false
       searchText = ""
     }
-  }
-
-  private var summary: some View {
-    HStack(spacing: 10) {
-      Text("Response")
-        .font(.headline)
-      Spacer()
-      if let statusCode {
-        Text("HTTP \(statusCode)")
-          .font(.headline.weight(.semibold))
-          .foregroundStyle(.white)
-          .padding(.horizontal, 12)
-          .padding(.vertical, 7)
-          .background(statusCode >= 200 && statusCode < 400 ? .green : .red)
-          .clipShape(.rect(cornerRadius: 5))
-        if !duration.isEmpty { metric(duration) }
-        metric("\(byteCount) B")
-      } else {
-        Text(isSending ? "Sending…" : status)
-          .font(.callout)
-          .foregroundStyle(.secondary)
-          .lineLimit(1)
-      }
-    }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 12)
-    .background(surfaceRaised)
-  }
-
-  private func metric(_ value: String) -> some View {
-    Text(value)
-      .font(.system(.callout, design: .monospaced))
-      .foregroundStyle(.secondary)
-      .padding(.horizontal, 10)
-      .padding(.vertical, 7)
-      .background(surface)
-      .clipShape(.rect(cornerRadius: 5))
-  }
-
-  private var tabs: some View {
-    HStack(spacing: 0) {
-      ForEach(ResponseTab.allCases, id: \.self) { tab in
-        Button {
-          responseTab = tab
-        } label: {
-          HStack(spacing: 7) {
-            Text(LocalizedStringKey(tab.rawValue))
-            tabBadge(tab)
-          }
-          .font(.callout.weight(responseTab == tab ? .semibold : .regular))
-          .foregroundStyle(responseTab == tab ? .primary : .secondary)
-          .padding(.horizontal, 16)
-          .padding(.vertical, 10)
-          .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-              .fill(
-                Color.primary.opacity(
-                  hoveredResponseTab == tab && responseTab != tab ? 0.08 : 0))
-          )
-          .overlay(alignment: .bottom) {
-            if responseTab == tab { Rectangle().fill(accent).frame(height: 2) }
-          }
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered in
-          hoveredResponseTab = isHovered ? tab : nil
-        }
-      }
-      Spacer()
-    }
-    .background(surface)
-  }
-
-  @ViewBuilder
-  private func tabBadge(_ tab: ResponseTab) -> some View {
-    switch tab {
-    case .headers where !headerRows.isEmpty:
-      countBadge(headerRows.count)
-    case .cookies where !cookieRows.isEmpty:
-      countBadge(cookieRows.count)
-    case .tests where !assertionEvaluations.isEmpty:
-      countBadge(assertionEvaluations.count)
-    default:
-      EmptyView()
-    }
-  }
-
-  private func countBadge(_ count: Int) -> some View {
-    Text("\(count)")
-      .font(.caption2)
-      .padding(.horizontal, 6)
-      .padding(.vertical, 2)
-      .background(surfaceRaised)
-      .clipShape(Capsule())
   }
 
   private var toolbar: some View {
@@ -293,64 +209,20 @@ struct ResponsePanelView: View {
 
   @ViewBuilder
   private var previewContent: some View {
-    if responseIsTruncated && (isImage || isAudio || isVideo) {
-      emptyState(
-        title: "Media preview unavailable",
-        message: "The response is truncated. Enable Capture full and send again to preview it.",
-        systemImage: "exclamationmark.triangle")
-    } else if isImage, let image = previewImage {
-      ScrollView {
-        Image(nsImage: image)
-          .resizable()
-          .scaledToFit()
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
-          .padding(24)
-      }
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-    } else if isAudio, let mediaPreviewURL, !responseIsTruncated {
-      AudioResponsePreviewView(url: mediaPreviewURL)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(16)
-    } else if isVideo, let mediaPreviewURL, !responseIsTruncated {
-      VideoResponsePreviewView(url: mediaPreviewURL)
-        .frame(minWidth: 240, minHeight: 180)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(16)
-    } else if effectiveBodyMode == .tree && !responseTree.isEmpty {
-      ScrollView {
-        JSONResponseTree(nodes: responseTree)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(16)
-      }
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-    } else {
-      let displayedContent =
-        effectiveBodyMode == .pretty && !prettyResponse.isEmpty
-        ? prettyResponse
-        : (response.isEmpty ? "Response will appear here" : response)
-      ScrollView {
-        if isJSON && effectiveBodyMode == .pretty && searchText.isEmpty {
-          JSONSyntaxText(text: displayedContent, accent: accent)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-          Text(ResponseTextSearch().filter(displayedContent, query: searchText))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .foregroundStyle(response.isEmpty ? .secondary : .primary)
-        }
-      }
-      .font(.system(.body, design: .monospaced))
-      .textSelection(.enabled)
-      .padding(16)
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-  }
-
-  private var previewImage: NSImage? {
-    if let mediaPreviewURL, let image = NSImage(contentsOf: mediaPreviewURL) {
-      return image
-    }
-    if !responseIsTruncated, let bodyData { return NSImage(data: bodyData) }
-    return nil
+    ResponsePreviewView(
+      accent: accent,
+      response: response,
+      bodyData: bodyData,
+      prettyResponse: prettyResponse,
+      responseTree: responseTree,
+      responseIsTruncated: responseIsTruncated,
+      mediaPreviewURL: mediaPreviewURL,
+      isJSON: isJSON,
+      isImage: isImage,
+      isAudio: isAudio,
+      isVideo: isVideo,
+      bodyMode: effectiveBodyMode,
+      searchText: searchText)
   }
 
   private var effectiveBodyMode: ResponseBodyMode {
@@ -373,22 +245,4 @@ struct ResponsePanelView: View {
     }
   }
 
-  private func emptyState(
-    title: LocalizedStringKey, message: LocalizedStringKey, systemImage: String
-  )
-    -> some View
-  {
-    VStack(spacing: 10) {
-      Image(systemName: systemImage)
-        .font(.title2)
-        .foregroundStyle(.secondary)
-      Text(title).font(.headline)
-      Text(message)
-        .font(.callout)
-        .foregroundStyle(.secondary)
-        .multilineTextAlignment(.center)
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .padding(24)
-  }
 }

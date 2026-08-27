@@ -3,9 +3,16 @@ import SwiftUI
 
 @main
 struct BiuApplication: App {
+  init() {
+    ResponseStorage.cleanupStaleSpools()
+  }
+
   var body: some Scene {
     WindowGroup("Biu") { ContentView() }
-      .defaultSize(width: 1_420, height: 900)
+      .defaultSize(
+        width: BiuProductInfo.defaultWindowSize.width,
+        height: BiuProductInfo.defaultWindowSize.height
+      )
       .windowToolbarStyle(.unifiedCompact)
 
     Settings {

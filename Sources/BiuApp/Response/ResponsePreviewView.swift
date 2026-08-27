@@ -1,0 +1,100 @@
+import AppKit
+import BiuCore
+import SwiftUI
+
+/// Displays the response body in the selected raw, pretty, tree, or media representation.
+struct ResponsePreviewView: View {
+  let accent: Color
+  let response: String
+  let bodyData: Data?
+  let prettyResponse: String
+  let responseTree: [JSONTreeNode]
+  let responseIsTruncated: Bool
+  let mediaPreviewURL: URL?
+  let isJSON: Bool
+  let isImage: Bool
+  let isAudio: Bool
+  let isVideo: Bool
+  let bodyMode: ResponseBodyMode
+  let searchText: String
+
+  private var previewImage: NSImage? {
+    if let mediaPreviewURL, let image = NSImage(contentsOf: mediaPreviewURL) {
+      return image
+    }
+    if !responseIsTruncated, let bodyData { return NSImage(data: bodyData) }
+    return nil
+  }
+
+  var body: some View {
+    if responseIsTruncated && (isImage || isAudio || isVideo) {
+      emptyState(
+        title: "Media preview unavailable",
+        message: "The response is truncated. Enable Capture full and send again to preview it.",
+        systemImage: "exclamationmark.triangle")
+    } else if isImage, let image = previewImage {
+      ScrollView {
+        Image(nsImage: image)
+          .resizable()
+          .scaledToFit()
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .padding(24)
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+    } else if isAudio, let mediaPreviewURL, !responseIsTruncated {
+      AudioResponsePreviewView(url: mediaPreviewURL)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(16)
+    } else if isVideo, let mediaPreviewURL, !responseIsTruncated {
+      VideoResponsePreviewView(url: mediaPreviewURL)
+        .frame(minWidth: 240, minHeight: 180)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(16)
+    } else if bodyMode == .tree && !responseTree.isEmpty {
+      ScrollView {
+        JSONResponseTree(nodes: responseTree)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(16)
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+    } else {
+      let displayedContent =
+        bodyMode == .pretty && !prettyResponse.isEmpty
+        ? prettyResponse
+        : (response.isEmpty ? "Response will appear here" : response)
+      ScrollView {
+        if isJSON && bodyMode == .pretty && searchText.isEmpty {
+          JSONSyntaxText(text: displayedContent, accent: accent)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+          Text(ResponseTextSearch().filter(displayedContent, query: searchText))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .foregroundStyle(response.isEmpty ? .secondary : .primary)
+        }
+      }
+      .font(.system(.body, design: .monospaced))
+      .textSelection(.enabled)
+      .padding(16)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+  }
+
+  private func emptyState(
+    title: LocalizedStringKey, message: LocalizedStringKey, systemImage: String
+  )
+    -> some View
+  {
+    VStack(spacing: 10) {
+      Image(systemName: systemImage)
+        .font(.title2)
+        .foregroundStyle(.secondary)
+      Text(title).font(.headline)
+      Text(message)
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .multilineTextAlignment(.center)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .padding(24)
+  }
+}

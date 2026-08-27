@@ -19,7 +19,7 @@ struct RequestEditorWorkspaceView: View {
   @Binding var bodyText: String
   @Binding var formFields: [FormField]
   @Binding var multipartParts: [MultipartPart]
-  @Binding var status: String
+  let onEditorMessage: (String) -> Void
   @Binding var responseTab: ResponseTab
   @Binding var responseBodyMode: ResponseBodyMode
   @Binding var isResponseSearchPresented: Bool
@@ -30,6 +30,7 @@ struct RequestEditorWorkspaceView: View {
   let method: HTTPMethod
   let environmentName: String
   let isSending: Bool
+  let sessionStatus: String
   let sseSession: SSESessionService
   let webSocketSession: WebSocketSessionService
   let automaticContentType: String?
@@ -210,82 +211,17 @@ struct RequestEditorWorkspaceView: View {
 
   @ViewBuilder
   private var requestTabContent: some View {
-    switch requestTab {
-    case .params:
-      paramsEditor
-    case .body:
-      if requestProtocol == .sse {
-        sseBodyDisabledView
-      } else if requestProtocol == .websocket {
-        webSocketBodyDisabledView
-      } else if !isBodyTabEnabled {
-        getBodyDisabledView
-      } else {
-        requestBodyEditor
-      }
-    case .auth:
-      authEditor
-    case .headers:
-      headersEditor
-    case .variables:
-      variablesEditor
-    case .tests:
-      assertionsEditor
-    }
-  }
-
-  private var headersEditor: some View {
-    RequestHeadersEditor(
+    RequestEditorTabContentView(
+      requestTab: requestTab,
+      requestProtocol: requestProtocol,
+      method: method,
       headers: $headers,
-      automaticAccept: requestProtocol == .http ? RequestHeaderDefaults.acceptValue : nil,
-      automaticContentType: automaticContentType,
-      accent: accent,
-      surface: surfaceRaised,
-      inputSurface: inputSurface,
-      dividerColor: dividerColor,
-      onDeleteAll: onDeleteAllHeaders)
-  }
-
-  private var assertionsEditor: some View {
-    RequestAssertionsEditor(assertions: $requestAssertions)
-  }
-
-  private var variablesEditor: some View {
-    RequestVariablesEditor(
-      requestVariables: $requestVariableRows,
-      accent: accent,
-      surface: surface,
-      surfaceRaised: surfaceRaised,
-      inputSurface: inputSurface,
-      dividerColor: dividerColor)
-  }
-
-  private var paramsEditor: some View {
-    RequestParamsEditor(
+      requestAuth: $requestAuth,
+      requestVariableRows: $requestVariableRows,
+      requestAssertions: $requestAssertions,
       url: $url,
       queryDocument: $queryDocument,
-      parameters: $queryParameters,
-      accent: accent,
-      surface: surface,
-      surfaceRaised: surfaceRaised,
-      inputSurface: inputSurface,
-      borderColor: borderColor,
-      dividerColor: dividerColor,
-      onDeleteAll: onDeleteAllQueryParameters)
-  }
-
-  private var authEditor: some View {
-    RequestAuthEditor(
-      auth: $requestAuth,
-      accent: accent,
-      accentSoft: accentSoft,
-      surface: surface,
-      surfaceRaised: surfaceRaised,
-      borderColor: borderColor)
-  }
-
-  private var requestBodyEditor: some View {
-    RequestBodyEditor(
+      queryParameters: $queryParameters,
       bodyMode: $bodyMode,
       jsonEditorMode: $jsonEditorMode,
       jsonBuilderItems: $jsonBuilderItems,
@@ -293,13 +229,17 @@ struct RequestEditorWorkspaceView: View {
       bodyText: $bodyText,
       formFields: $formFields,
       multipartParts: $multipartParts,
-      status: $status,
+      onEditorMessage: onEditorMessage,
+      automaticContentType: automaticContentType,
       accent: accent,
       accentSoft: accentSoft,
       surface: surface,
       surfaceRaised: surfaceRaised,
       inputSurface: inputSurface,
+      borderColor: borderColor,
       dividerColor: dividerColor,
+      onDeleteAllQueryParameters: onDeleteAllQueryParameters,
+      onDeleteAllHeaders: onDeleteAllHeaders,
       onDeleteAllFormFields: onDeleteAllFormFields,
       onDeleteAllMultipartParts: onDeleteAllMultipartParts,
       onChooseMultipartFile: onChooseMultipartFile)
@@ -310,7 +250,7 @@ struct RequestEditorWorkspaceView: View {
       surface: surface,
       surfaceRaised: surfaceRaised,
       accent: accent,
-      status: status,
+      status: sessionStatus,
       isSending: isSending,
       statusCode: responseStatusCode,
       duration: responseDuration,
@@ -335,44 +275,4 @@ struct RequestEditorWorkspaceView: View {
       onSaveFullResponse: onSaveFullResponse)
   }
 
-  private var sseBodyDisabledView: some View {
-    VStack(spacing: 10) {
-      Image(systemName: "dot.radiowaves.left.and.right")
-        .font(.system(size: 28))
-        .foregroundStyle(accent)
-      Text("SSE requests do not have a request body")
-        .font(.headline)
-      Text("SSE uses a GET request and receives events from the server.")
-        .foregroundStyle(.secondary)
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-  }
-
-  private var getBodyDisabledView: some View {
-    VStack(spacing: 10) {
-      Image(systemName: "arrow.right.circle")
-        .font(.system(size: 28))
-        .foregroundStyle(accent)
-      Text("GET requests do not use a request body")
-        .font(.headline)
-      Text("Choose a method that supports a request body to edit body content.")
-        .foregroundStyle(.secondary)
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .padding(24)
-  }
-
-  private var webSocketBodyDisabledView: some View {
-    VStack(spacing: 10) {
-      Image(systemName: "network")
-        .font(.system(size: 28))
-        .foregroundStyle(accent)
-      Text("WebSocket requests do not have a request body")
-        .font(.headline)
-      Text("Messages are sent after the WebSocket connection is established.")
-        .foregroundStyle(.secondary)
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .padding(24)
-  }
 }

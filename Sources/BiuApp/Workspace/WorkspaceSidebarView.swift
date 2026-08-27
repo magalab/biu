@@ -28,24 +28,6 @@ enum SidebarVisibleRow: Identifiable {
 }
 
 struct WorkspaceSidebarView: View {
-  private enum SidebarListItem: Identifiable {
-    case workspace(RecentWorkspace)
-    case content(SidebarVisibleRow)
-    case environment(String)
-    case emptyRequests
-    case emptyWorkspaces
-
-    var id: String {
-      switch self {
-      case .workspace(let workspace): "workspace:\(workspace.id)"
-      case .content(let row): "content:\(row.id)"
-      case .environment(let path): "environment:\(path)"
-      case .emptyRequests: "empty-requests"
-      case .emptyWorkspaces: "empty-workspaces"
-      }
-    }
-  }
-
   let recentWorkspaces: [RecentWorkspace]
   let workspaceRoot: URL?
   let visibleRows: [SidebarVisibleRow]
@@ -72,9 +54,6 @@ struct WorkspaceSidebarView: View {
   @State private var requestFilter = ""
   @State private var hoveredWorkspacePath: String?
   @State private var hoveredCollectionURL: URL?
-  @State private var isEnvironmentHovered = false
-  @State private var isEnvironmentMenuPresented = false
-  @State private var hoveredEnvironmentName: String?
 
   let onOpenWorkspace: (URL) -> Void
   let onRemoveRecentWorkspace: (RecentWorkspace) -> Void
@@ -96,6 +75,14 @@ struct WorkspaceSidebarView: View {
 
   private var sidebarControlColor: Color {
     colorScheme == .dark ? .white : .black
+  }
+
+  private var hoverOpacity: Double {
+    colorScheme == .dark ? 0.08 : 0.06
+  }
+
+  private var isFiltering: Bool {
+    !requestFilter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
   var body: some View {
@@ -143,30 +130,15 @@ struct WorkspaceSidebarView: View {
   }
 
   private var workspaceListItems: [SidebarListItem] {
-    let workspaces = filteredWorkspaces
-    guard !workspaces.isEmpty else {
-      return isFiltering && !recentWorkspaces.isEmpty ? [.emptyWorkspaces] : []
-    }
-
-    var items: [SidebarListItem] = []
-    for recent in workspaces {
-      items.append(.workspace(recent))
-      let isCurrent = isCurrentWorkspace(recent)
-      let filteredRows = filteredVisibleRows
-      let shouldExpand =
-        isCurrent
-        && (isWorkspaceExpanded || (isFiltering && !filteredRows.isEmpty))
-      guard shouldExpand else { continue }
-      if filteredRows.isEmpty {
-        if !isFiltering { items.append(.emptyRequests) }
-      } else {
-        items.append(contentsOf: filteredRows.map(SidebarListItem.content))
-      }
-      if !isFiltering {
-        items.append(.environment(recent.path))
-      }
-    }
-    return items
+    WorkspaceSidebarFilter(
+      recentWorkspaces: recentWorkspaces,
+      workspaceRoot: workspaceRoot,
+      visibleRows: visibleRows,
+      allRows: allRows,
+      requestNames: requestNames,
+      query: requestFilter
+    )
+    .listItems(isWorkspaceExpanded: isWorkspaceExpanded)
   }
 
   @ViewBuilder
@@ -264,80 +236,9 @@ struct WorkspaceSidebarView: View {
     .help("Workspace actions")
   }
 
-  private var requestFilterQuery: String {
-    requestFilter.trimmingCharacters(in: .whitespacesAndNewlines)
-  }
-
-  private var isFiltering: Bool {
-    !requestFilterQuery.isEmpty
-  }
-
-  private var filteredWorkspaces: [RecentWorkspace] {
-    guard isFiltering else { return recentWorkspaces }
-    return recentWorkspaces.filter { workspace in
-      workspace.name.localizedCaseInsensitiveContains(requestFilterQuery)
-        || (isCurrentWorkspace(workspace) && !filteredVisibleRows.isEmpty)
-    }
-  }
-
-  private func isCurrentWorkspace(_ workspace: RecentWorkspace) -> Bool {
-    URL(fileURLWithPath: workspace.path).standardizedFileURL
-      == workspaceRoot?.standardizedFileURL
-  }
-
   private var emptyRequestsMessage: LocalizedStringKey {
-    requestFilterQuery.isEmpty ? "No request folders yet" : "No matching requests"
-  }
-
-  private var filteredVisibleRows: [SidebarVisibleRow] {
-    guard isFiltering else { return visibleRows }
-
-    let matchingParents = Set(
-      allRows.compactMap { row -> URL? in
-        guard case .request(let request, let parent, _) = row,
-          requestTitle(for: request).localizedCaseInsensitiveContains(requestFilterQuery)
-        else { return nil }
-        return parent.standardizedFileURL
-      })
-
-    let matchingCollections = Set(
-      allRows.compactMap { row -> URL? in
-        guard case .collection(let collection) = row,
-          collection.name.localizedCaseInsensitiveContains(requestFilterQuery)
-        else { return nil }
-        return collection.url.standardizedFileURL
-      })
-
-    let matchingPaths = matchingParents.union(matchingCollections)
-    guard !matchingPaths.isEmpty else { return [] }
-
-    return allRows.compactMap { row in
-      switch row {
-      case .collection(let collection):
-        let folder = collection.url.standardizedFileURL
-        let isAncestorOfMatch = matchingPaths.contains { match in
-          match == folder || match.path.hasPrefix(folder.path + "/")
-        }
-        let isInsideMatchingCollection = matchingCollections.contains { match in
-          folder == match || folder.path.hasPrefix(match.path + "/")
-        }
-        return isAncestorOfMatch || isInsideMatchingCollection ? row : nil
-      case .request(let request, let parent, _):
-        let titleMatches = requestTitle(for: request)
-          .localizedCaseInsensitiveContains(requestFilterQuery)
-        let isInsideMatchingCollection = matchingCollections.contains { match in
-          parent.standardizedFileURL == match
-            || parent.standardizedFileURL.path.hasPrefix(match.path + "/")
-        }
-        return titleMatches || isInsideMatchingCollection ? row : nil
-      case .emptyCollection(let collection, _):
-        return matchingCollections.contains(collection.standardizedFileURL) ? row : nil
-      }
-    }
-  }
-
-  private func requestTitle(for request: URL) -> String {
-    requestNames[request] ?? request.deletingPathExtension().lastPathComponent
+    requestFilter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      ? "No request folders yet" : "No matching requests"
   }
 
   @ViewBuilder
@@ -409,139 +310,15 @@ struct WorkspaceSidebarView: View {
   }
 
   private var environmentRow: some View {
-    VStack(alignment: .leading, spacing: 5) {
-      HStack(spacing: 6) {
-        Button {
-          selection = .environment(environmentName)
-        } label: {
-          Label("Environment", systemImage: "globe")
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        Spacer(minLength: 4)
-        environmentActionsMenu
-      }
-      if environmentNames.isEmpty {
-        Text("No environment selected")
-          .font(.callout)
-          .foregroundStyle(.secondary)
-          .frame(maxWidth: .infinity, alignment: .leading)
-      } else {
-        environmentPicker
-      }
-    }
-    .padding(.leading, treeIndent + 4)
-    .padding(.trailing, 4)
-    .padding(.vertical, 6)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .contentShape(Rectangle())
-    .background(
-      RoundedRectangle(cornerRadius: 6, style: .continuous)
-        .fill(Color.primary.opacity(isEnvironmentHovered ? hoverOpacity : 0))
+    WorkspaceSidebarEnvironmentSection(
+      environmentName: $environmentName,
+      selection: $selection,
+      environmentNames: environmentNames,
+      accent: accent,
+      treeIndent: treeIndent,
+      onCreateEnvironment: onCreateEnvironment,
+      onDeleteEnvironment: onDeleteEnvironment
     )
-    .onHover { isEnvironmentHovered = $0 }
-    .tag(SidebarSelection.environment(environmentName))
-  }
-
-  private var environmentPicker: some View {
-    Button {
-      isEnvironmentMenuPresented.toggle()
-    } label: {
-      HStack(spacing: 8) {
-        Text(environmentName)
-          .lineLimit(1)
-        Spacer(minLength: 4)
-        Image(systemName: "chevron.down")
-          .font(.caption.weight(.semibold))
-          .foregroundStyle(.secondary)
-      }
-      .font(.body.weight(.medium))
-      .padding(.horizontal, 10)
-      .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
-      .background(environmentControlSurface)
-      .overlay {
-        RoundedRectangle(cornerRadius: 7, style: .continuous)
-          .stroke(Color.primary.opacity(0.14), lineWidth: 1)
-      }
-      .clipShape(.rect(cornerRadius: 7))
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .accessibilityLabel("Environment")
-    .accessibilityValue(environmentName)
-    .popover(isPresented: $isEnvironmentMenuPresented, arrowEdge: .trailing) {
-      VStack(alignment: .leading, spacing: 2) {
-        ForEach(environmentNames, id: \.self) { name in
-          Button {
-            environmentName = name
-            isEnvironmentMenuPresented = false
-          } label: {
-            HStack(spacing: 8) {
-              Text(name)
-                .lineLimit(1)
-              Spacer(minLength: 4)
-              if environmentName == name {
-                Image(systemName: "checkmark")
-                  .font(.caption.weight(.semibold))
-                  .foregroundStyle(accent)
-              }
-            }
-            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
-            .padding(.horizontal, 8)
-            .contentShape(Rectangle())
-            .background(
-              RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Color.primary.opacity(hoveredEnvironmentName == name ? 0.08 : 0)))
-          }
-          .buttonStyle(.plain)
-          .onHover { isHovered in
-            hoveredEnvironmentName = isHovered ? name : nil
-          }
-        }
-      }
-      .padding(8)
-      .frame(width: 190)
-    }
-  }
-
-  private var environmentActionsMenu: some View {
-    Menu {
-      Button {
-        onCreateEnvironment()
-      } label: {
-        Label("New environment", systemImage: "plus")
-      }
-      if !environmentNames.isEmpty {
-        Divider()
-        Button(role: .destructive) {
-          onDeleteEnvironment()
-        } label: {
-          Label("Delete environment", systemImage: "trash")
-        }
-      }
-    } label: {
-      Image(systemName: "ellipsis")
-        .font(.system(size: 12, weight: .semibold))
-        .frame(width: 24, height: 24)
-        .contentShape(Rectangle())
-    }
-    .menuStyle(.borderlessButton)
-    .menuIndicator(.hidden)
-    .tint(sidebarControlColor)
-    .foregroundStyle(sidebarControlColor)
-    .frame(width: 24, height: 24)
-    .help("Environment actions")
-  }
-
-  private var environmentControlSurface: Color {
-    colorScheme == .dark ? Color.white.opacity(0.13) : Color.white
-  }
-
-  private var hoverOpacity: Double {
-    colorScheme == .dark ? 0.08 : 0.06
   }
 
   private func handleRenameKey() -> KeyPress.Result {

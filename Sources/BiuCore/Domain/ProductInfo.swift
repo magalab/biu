@@ -11,4 +11,8 @@ public enum BiuProductInfo {
   }
 
   public static var defaultUserAgent: String { "biu/\(version)" }
+
+  public static var defaultWindowSize: CGSize {
+    CGSize(width: 1_420, height: 900)
+  }
 }

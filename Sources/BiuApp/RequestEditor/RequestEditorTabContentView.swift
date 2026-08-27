@@ -1,0 +1,170 @@
+import BiuCore
+import SwiftUI
+
+/// Renders the selected request-configuration tab.
+///
+/// The workspace editor owns the surrounding split view and tab navigation; this view owns the
+/// controls that edit request data and the protocol-specific body empty states.
+struct RequestEditorTabContentView: View {
+  let requestTab: RequestTab
+  let requestProtocol: RequestProtocol
+  let method: HTTPMethod
+  @Binding var headers: [HeaderField]
+  @Binding var requestAuth: AuthDefinition
+  @Binding var requestVariableRows: [VariableRow]
+  @Binding var requestAssertions: [Assertion]
+  @Binding var url: String
+  @Binding var queryDocument: URLQueryDocument
+  @Binding var queryParameters: [QueryParameter]
+  @Binding var bodyMode: BodyMode
+  @Binding var jsonEditorMode: JSONEditorMode
+  @Binding var jsonBuilderItems: [JSONBuilderItem]
+  @Binding var jsonBuilderSupported: Bool
+  @Binding var bodyText: String
+  @Binding var formFields: [FormField]
+  @Binding var multipartParts: [MultipartPart]
+  let onEditorMessage: (String) -> Void
+
+  let automaticContentType: String?
+  let accent: Color
+  let accentSoft: Color
+  let surface: Color
+  let surfaceRaised: Color
+  let inputSurface: Color
+  let borderColor: Color
+  let dividerColor: Color
+  let onDeleteAllQueryParameters: () -> Void
+  let onDeleteAllHeaders: () -> Void
+  let onDeleteAllFormFields: () -> Void
+  let onDeleteAllMultipartParts: () -> Void
+  let onChooseMultipartFile: (UUID) -> Void
+
+  private var isBodyTabEnabled: Bool {
+    requestProtocol == .http && method != .get
+  }
+
+  @ViewBuilder
+  var body: some View {
+    switch requestTab {
+    case .params:
+      paramsEditor
+    case .body:
+      if requestProtocol == .sse {
+        disabledBodyView(
+          icon: "dot.radiowaves.left.and.right",
+          title: "SSE requests do not have a request body",
+          message: "SSE uses a GET request and receives events from the server.",
+          padding: 0)
+      } else if requestProtocol == .websocket {
+        disabledBodyView(
+          icon: "network",
+          title: "WebSocket requests do not have a request body",
+          message: "Messages are sent after the WebSocket connection is established.",
+          padding: 24)
+      } else if !isBodyTabEnabled {
+        disabledBodyView(
+          icon: "arrow.right.circle",
+          title: "GET requests do not use a request body",
+          message: "Choose a method that supports a request body to edit body content.",
+          padding: 24)
+      } else {
+        requestBodyEditor
+      }
+    case .auth:
+      authEditor
+    case .headers:
+      headersEditor
+    case .variables:
+      variablesEditor
+    case .tests:
+      assertionsEditor
+    }
+  }
+
+  private var headersEditor: some View {
+    RequestHeadersEditor(
+      headers: $headers,
+      automaticAccept: requestProtocol == .http ? RequestHeaderDefaults.acceptValue : nil,
+      automaticContentType: automaticContentType,
+      accent: accent,
+      surface: surfaceRaised,
+      inputSurface: inputSurface,
+      dividerColor: dividerColor,
+      onDeleteAll: onDeleteAllHeaders)
+  }
+
+  private var assertionsEditor: some View {
+    RequestAssertionsEditor(assertions: $requestAssertions)
+  }
+
+  private var variablesEditor: some View {
+    RequestVariablesEditor(
+      requestVariables: $requestVariableRows,
+      accent: accent,
+      surface: surface,
+      surfaceRaised: surfaceRaised,
+      inputSurface: inputSurface,
+      dividerColor: dividerColor)
+  }
+
+  private var paramsEditor: some View {
+    RequestParamsEditor(
+      url: $url,
+      queryDocument: $queryDocument,
+      parameters: $queryParameters,
+      accent: accent,
+      surface: surface,
+      surfaceRaised: surfaceRaised,
+      inputSurface: inputSurface,
+      borderColor: borderColor,
+      dividerColor: dividerColor,
+      onDeleteAll: onDeleteAllQueryParameters)
+  }
+
+  private var authEditor: some View {
+    RequestAuthEditor(
+      auth: $requestAuth,
+      accent: accent,
+      accentSoft: accentSoft,
+      surface: surface,
+      surfaceRaised: surfaceRaised,
+      borderColor: borderColor)
+  }
+
+  private var requestBodyEditor: some View {
+    RequestBodyEditor(
+      bodyMode: $bodyMode,
+      jsonEditorMode: $jsonEditorMode,
+      jsonBuilderItems: $jsonBuilderItems,
+      jsonBuilderSupported: $jsonBuilderSupported,
+      bodyText: $bodyText,
+      formFields: $formFields,
+      multipartParts: $multipartParts,
+      onMessage: onEditorMessage,
+      accent: accent,
+      accentSoft: accentSoft,
+      surface: surface,
+      surfaceRaised: surfaceRaised,
+      inputSurface: inputSurface,
+      dividerColor: dividerColor,
+      onDeleteAllFormFields: onDeleteAllFormFields,
+      onDeleteAllMultipartParts: onDeleteAllMultipartParts,
+      onChooseMultipartFile: onChooseMultipartFile)
+  }
+
+  private func disabledBodyView(
+    icon: String, title: String, message: String, padding: CGFloat
+  ) -> some View {
+    VStack(spacing: 10) {
+      Image(systemName: icon)
+        .font(.system(size: 28))
+        .foregroundStyle(accent)
+      Text(title)
+        .font(.headline)
+      Text(message)
+        .foregroundStyle(.secondary)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .padding(padding)
+  }
+}

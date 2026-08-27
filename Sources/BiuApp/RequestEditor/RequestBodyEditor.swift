@@ -31,7 +31,7 @@ struct RequestBodyEditor: View {
   @Binding var bodyText: String
   @Binding var formFields: [FormField]
   @Binding var multipartParts: [MultipartPart]
-  @Binding var status: String
+  let onMessage: (String) -> Void
 
   let accent: Color
   let accentSoft: Color
@@ -309,7 +309,7 @@ struct RequestBodyEditor: View {
       guard let parsed = JSONBodyBuilder().parse(bodyText) else {
         jsonEditorMode = .raw
         jsonBuilderSupported = false
-        status = "Nested JSON stays in Raw mode"
+        onMessage("Nested JSON stays in Raw mode")
         return
       }
       jsonBuilderItems = parsed
@@ -324,7 +324,7 @@ struct RequestBodyEditor: View {
         withJSONObject: object, options: [.prettyPrinted, .sortedKeys]),
       let text = String(data: formatted, encoding: .utf8)
     else {
-      status = "Invalid JSON; nothing to format"
+      onMessage("Invalid JSON; nothing to format")
       return
     }
     bodyText = text
