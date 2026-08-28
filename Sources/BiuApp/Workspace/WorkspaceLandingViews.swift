@@ -33,7 +33,7 @@ struct WelcomeView: View {
   }
 
   private var logoImage: Image {
-    if let url = Bundle.module.url(forResource: "AppIcon", withExtension: "icns"),
+    if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
       let logo = NSImage(contentsOf: url)
     {
       return Image(nsImage: logo)

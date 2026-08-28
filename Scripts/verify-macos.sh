@@ -23,6 +23,10 @@ fi
 
 [[ -d "$APP_PATH" ]] || { echo "Error: app not found: $APP_PATH" >&2; exit 1; }
 [[ -f "$DMG_PATH" ]] || { echo "Error: DMG not found: $DMG_PATH" >&2; exit 1; }
+[[ -f "$APP_PATH/Contents/Resources/AppIcon.icns" ]] || {
+  echo "Error: app is missing its icon resource: $APP_PATH/Contents/Resources/AppIcon.icns" >&2
+  exit 1
+}
 
 echo "Verifying app signature: $APP_PATH"
 codesign --verify --deep --strict --verbose=2 "$APP_PATH"
@@ -40,6 +44,10 @@ trap detach EXIT HUP INT TERM
 hdiutil attach -readonly -nobrowse -mountpoint "$MOUNT_DIR" "$DMG_PATH" >/dev/null
 [[ -d "$MOUNT_DIR/Biu.app" ]] || { echo "Error: DMG does not contain Biu.app" >&2; exit 1; }
 [[ -f "$MOUNT_DIR/README.txt" ]] || { echo "Error: DMG does not contain README.txt" >&2; exit 1; }
+[[ -f "$MOUNT_DIR/Biu.app/Contents/Resources/AppIcon.icns" ]] || {
+  echo "Error: DMG app is missing its icon resource: Contents/Resources/AppIcon.icns" >&2
+  exit 1
+}
 
 while IFS= read -r entry; do
   case "$(basename "$entry")" in

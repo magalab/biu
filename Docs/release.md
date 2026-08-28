@@ -15,8 +15,8 @@ After packaging, verify the app and the DMG contents with:
 Scripts/verify-macos.sh dist/Biu.app dist/Biu_0.1.0_arm64.dmg
 ```
 
-The verifier checks the ad-hoc signature, DMG metadata, and that the mounted volume contains
-only `Biu.app` and `README.txt`.
+The verifier checks the ad-hoc signature, the app icon resource, DMG metadata, and that the
+mounted volume contains only `Biu.app` and `README.txt`.
 
 The packaging script follows the repository's architecture-aware release convention. Set
 `VERSION`, `BUILD_NUMBER`, `TARGET`, `BUNDLE_ID`, or `SIGN_IDENTITY` when a release needs
@@ -46,4 +46,7 @@ copied directly into `Biu.app/Contents/Resources/`. `Scripts/build-dmg.sh` never
 the icon and therefore does not require Xcode or `actool`. When the logo changes, a
 maintainer can run `Scripts/create-icon.sh`, which uses macOS `sips` and `iconutil` to
 generate the ICNS file, then review and commit the updated `AppIcon.icns`.
-The welcome screen loads the packaged `AppIcon.icns` resource.
+The welcome screen loads the packaged `AppIcon.icns` resource through `Bundle.main`. The
+packaging script places the icon and localization resources in the standard
+`Biu.app/Contents/Resources` directory so the app remains a normally code-signable macOS
+application bundle.
