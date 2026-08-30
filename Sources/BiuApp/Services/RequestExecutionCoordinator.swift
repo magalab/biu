@@ -34,9 +34,18 @@ final class RequestExecutionCoordinator {
 
   func requestSend() {
     let environmentName = artifacts.environment.name
+    let request = draft.currentRequest()
+    if request.requestProtocol == .grpc,
+      let callType = request.grpc?.callType,
+      callType != .unary && callType != .serverStreaming
+    {
+      navigation.reportStatus(
+        "This gRPC call type is not supported. Unary and server-streaming calls are supported.")
+      return
+    }
     if confirmsProductionRequests,
       EnvironmentSafety().requiresConfirmation(
-        environmentName: environmentName, method: draft.method)
+        environmentName: environmentName, request: request)
     {
       isProductionConfirmationPresented = true
     } else {
@@ -80,7 +89,8 @@ final class RequestExecutionCoordinator {
       proxy: workspace.proxyConfiguration,
       timeout: requestTimeout,
       maxResponseBytes: maxResponseBytes,
-      captureFullResponse: session.responseState.captureFullResponse)
+      captureFullResponse: draft.requestProtocol == .grpc
+        ? false : session.responseState.captureFullResponse)
   }
 
   private var confirmsProductionRequests: Bool {

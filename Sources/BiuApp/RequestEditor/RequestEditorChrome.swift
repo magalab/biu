@@ -12,11 +12,12 @@ enum RequestTab: String, CaseIterable {
 
 struct RequestToolbarView: View {
   @Binding var endpointURL: String
-  let isFixedGET: Bool
+  let isFixedProtocol: Bool
   let fixedProtocolName: String?
   let method: HTTPMethod
   let environmentName: String
   let isSending: Bool
+  let canSend: Bool
   let isConnected: Bool
   let surface: Color
   let inputSurface: Color
@@ -71,14 +72,17 @@ struct RequestToolbarView: View {
 
   @ViewBuilder
   private var methodButton: some View {
-    if isFixedGET {
-      methodLabel(showChevron: false)
-        .accessibilityLabel("\(fixedProtocolName ?? "Streaming") requests use GET")
+    if isFixedProtocol {
+      methodLabel(
+        title: fixedProtocolDisplayName,
+        showChevron: false
+      )
+      .accessibilityLabel("\(fixedProtocolName ?? "Streaming") request")
     } else {
       Button {
         isMethodMenuPresented.toggle()
       } label: {
-        methodLabel(showChevron: true)
+        methodLabel(title: method.rawValue, showChevron: true)
       }
       .buttonStyle(.plain)
       .contentShape(Rectangle())
@@ -125,9 +129,13 @@ struct RequestToolbarView: View {
     }
   }
 
-  private func methodLabel(showChevron: Bool) -> some View {
+  private var fixedProtocolDisplayName: String {
+    fixedProtocolName == "WebSocket" ? "WS" : (fixedProtocolName ?? method.rawValue)
+  }
+
+  private func methodLabel(title: String, showChevron: Bool) -> some View {
     HStack(spacing: 8) {
-      Text(verbatim: method.rawValue)
+      Text(verbatim: title)
         .font(.system(.headline, design: .monospaced).weight(.semibold))
         .lineLimit(1)
       if showChevron {
@@ -136,7 +144,7 @@ struct RequestToolbarView: View {
     }
     .foregroundStyle(.white)
     .padding(.horizontal, 12)
-    .frame(width: isFixedGET ? 76 : 112, height: 38)
+    .frame(width: isFixedProtocol ? 76 : 112, height: 38)
     .background(method.presentationColor.opacity(0.72))
     .overlay {
       RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -176,6 +184,8 @@ struct RequestToolbarView: View {
       }
       .keyboardShortcut(.return, modifiers: [.command])
       .buttonStyle(.plain)
+      .disabled(!isSending && !canSend)
+      .help(canSend ? "" : "This gRPC call type is not supported")
       .contentShape(Rectangle())
       .onHover { isSendHovered = $0 }
     } else {
@@ -234,6 +244,7 @@ struct RequestToolbarView: View {
   }
 
   private var primaryActionLabel: LocalizedStringKey {
+    if fixedProtocolName == "gRPC" { return isSending ? "Stop" : "Send" }
     guard fixedProtocolName != nil else { return isSending ? "Stop" : "Send" }
     if isConnected { return "Disconnect" }
     if isSending { return "Connecting…" }
@@ -268,6 +279,7 @@ struct RequestToolbarView: View {
 struct RequestTabsView: View {
   @Binding var selection: RequestTab
   let visibleTabs: [RequestTab]
+  let requestProtocol: RequestProtocol
   let hasAuthentication: Bool
   let headerCount: Int
   let variableCount: Int
@@ -285,7 +297,7 @@ struct RequestTabsView: View {
           selection = tab
         } label: {
           HStack(spacing: 7) {
-            Text(LocalizedStringKey(tab.rawValue))
+            Text(LocalizedStringKey(tab.title(for: requestProtocol)))
             badge(for: tab)
           }
           .foregroundStyle(selection == tab ? .primary : .secondary)
@@ -333,5 +345,31 @@ struct RequestTabsView: View {
       .padding(.vertical, 2)
       .background(surfaceRaised)
       .clipShape(Capsule())
+  }
+}
+
+extension RequestTab {
+  static func visibleTabs(for requestProtocol: RequestProtocol) -> [RequestTab] {
+    allCases.filter { tab in
+      if tab == .auth && requestProtocol != .http {
+        return false
+      }
+      if (requestProtocol == .sse || requestProtocol == .websocket)
+        && (tab == .body || tab == .tests)
+      {
+        return false
+      }
+      return true
+    }
+  }
+
+  fileprivate func title(for requestProtocol: RequestProtocol) -> String {
+    guard requestProtocol == .grpc else { return rawValue }
+    switch self {
+    case .params: return "RPC"
+    case .body: return "Message"
+    case .headers: return "Metadata"
+    default: return rawValue
+    }
   }
 }

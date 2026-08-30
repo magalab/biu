@@ -4,7 +4,11 @@ import SwiftUI
 struct RequestEditorWorkspaceView: View {
   @Binding var endpointURL: String
   @Binding var webSocketSubprotocolsText: String
+  @Binding var grpc: GRPCRequestConfiguration
   @Binding var requestTab: RequestTab
+  let request: RequestDocument
+  let environment: BiuCore.Environment?
+  let manifest: WorkspaceManifest?
   @Binding var headers: [HeaderField]
   @Binding var requestAuth: AuthDefinition
   @Binding var requestVariableRows: [VariableRow]
@@ -39,6 +43,7 @@ struct RequestEditorWorkspaceView: View {
   let assertionCount: Int
   let hasAuthentication: Bool
   let assertionEvaluations: [AssertionEvaluation]
+  let responseProtocolName: String
   let responseStatusCode: Int?
   let responseDuration: String
   let responseByteCount: Int
@@ -51,6 +56,9 @@ struct RequestEditorWorkspaceView: View {
   let responseTree: [JSONTreeNode]
   let responseIsTruncated: Bool
   let responsePreviewURL: URL?
+  let workspaceRoot: URL?
+  let proxyConfigured: Bool
+  let securityScopedResourceAccess: GRPCSecurityScopedResourceAccess
   let workspaceAvailable: Bool
   let canSaveFullResponse: Bool
   let editorBackground: Color
@@ -76,6 +84,13 @@ struct RequestEditorWorkspaceView: View {
 
   private var isStreaming: Bool {
     requestProtocol == .sse || requestProtocol == .websocket
+  }
+
+  private var isGRPC: Bool { requestProtocol == .grpc }
+
+  private var canSendGRPC: Bool {
+    guard isGRPC, let callType = grpc.callType else { return true }
+    return callType == .unary || callType == .serverStreaming
   }
 
   private var isSendingOrConnected: Bool {
@@ -116,22 +131,30 @@ struct RequestEditorWorkspaceView: View {
       }
     }
     .background(editorBackground)
-    .onChange(of: requestProtocol) { _, protocolValue in
-      if (protocolValue == .sse || protocolValue == .websocket) && requestTab == .tests {
+    .onChange(of: requestProtocol) { _, _ in
+      if !visibleRequestTabs.contains(requestTab) {
         requestTab = .params
       }
+      if requestProtocol == .grpc {
+        captureFullResponse = false
+      }
+    }
+    .onDisappear {
+      securityScopedResourceAccess.releaseAll()
     }
   }
 
   private var requestToolbar: some View {
     RequestToolbarView(
       endpointURL: $endpointURL,
-      isFixedGET: isStreaming,
+      isFixedProtocol: isStreaming || isGRPC,
       fixedProtocolName: requestProtocol == .sse
-        ? "SSE" : requestProtocol == .websocket ? "WebSocket" : nil,
+        ? "SSE"
+        : requestProtocol == .websocket ? "WebSocket" : isGRPC ? "gRPC" : nil,
       method: method,
       environmentName: environmentName,
       isSending: isSendingOrConnected,
+      canSend: canSendGRPC,
       isConnected: sseSession.state == .connected || webSocketSession.state == .connected,
       surface: surface,
       inputSurface: inputSurface,
@@ -147,6 +170,7 @@ struct RequestEditorWorkspaceView: View {
     RequestTabsView(
       selection: $requestTab,
       visibleTabs: visibleRequestTabs,
+      requestProtocol: requestProtocol,
       hasAuthentication: hasAuthentication,
       headerCount: headerCount,
       variableCount: variableCount,
@@ -158,10 +182,7 @@ struct RequestEditorWorkspaceView: View {
   }
 
   private var visibleRequestTabs: [RequestTab] {
-    if isStreaming {
-      return RequestTab.allCases.filter { $0 != .body && $0 != .tests }
-    }
-    return Array(RequestTab.allCases)
+    RequestTab.visibleTabs(for: requestProtocol)
   }
 
   private var webSocketConfigurationNotice: some View {
@@ -204,7 +225,7 @@ struct RequestEditorWorkspaceView: View {
   }
 
   private var isBodyTabEnabled: Bool {
-    requestProtocol == .http && method != .get
+    requestProtocol == .grpc || (requestProtocol == .http && method != .get)
   }
 
   @ViewBuilder
@@ -213,6 +234,14 @@ struct RequestEditorWorkspaceView: View {
       requestTab: requestTab,
       requestProtocol: requestProtocol,
       method: method,
+      grpc: $grpc,
+      request: request,
+      environment: environment,
+      manifest: manifest,
+      environmentName: environmentName,
+      workspaceRoot: workspaceRoot,
+      proxyConfigured: proxyConfigured,
+      securityScopedResourceAccess: securityScopedResourceAccess,
       headers: $headers,
       requestAuth: $requestAuth,
       requestVariableRows: $requestVariableRows,
@@ -250,6 +279,7 @@ struct RequestEditorWorkspaceView: View {
       accent: accent,
       status: sessionStatus,
       isSending: isSending,
+      protocolName: responseProtocolName,
       statusCode: responseStatusCode,
       duration: responseDuration,
       byteCount: responseByteCount,
@@ -262,6 +292,7 @@ struct RequestEditorWorkspaceView: View {
       responseTree: responseTree,
       responseIsTruncated: responseIsTruncated,
       mediaPreviewURL: responsePreviewURL,
+      fullResponseCaptureSupported: !isGRPC,
       assertionEvaluations: assertionEvaluations,
       responseTab: $responseTab,
       bodyMode: $responseBodyMode,

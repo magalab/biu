@@ -22,6 +22,7 @@ struct RequestEditorSnapshot {
   let jsonBuilderItems: [JSONBuilderItem]
   let jsonBuilderSupported: Bool
   let webSocketSubprotocols: [String]
+  let grpc: GRPCRequestConfiguration?
 }
 
 enum RequestDocumentMapper {
@@ -40,25 +41,29 @@ enum RequestDocumentMapper {
     if request.requestProtocol == .http {
       headers.removeAll { RequestHeaderDefaults.isAccept($0.name) }
     }
-    if !headers.contains(where: {
-      RequestHeaderDefaults.isUserAgent($0.name)
-    }) {
+    if request.requestProtocol != .grpc
+      && !headers.contains(where: {
+        RequestHeaderDefaults.isUserAgent($0.name)
+      })
+    {
       headers.insert(
         HeaderField(name: RequestHeaderDefaults.userAgentName, value: defaultUserAgent), at: 0)
     }
 
     let body = bodySnapshot(request.body)
+    let auth = request.requestProtocol == .http ? request.auth : AuthDefinition()
     return RequestEditorSnapshot(
       id: request.id, name: request.name, protocolName: request.protocolName,
       method: request.method, url: request.url,
       queryDocument: queryDocument, queryParameters: queryParameters,
-      auth: request.auth, variables: request.variables, assertions: request.assertions,
+      auth: auth, variables: request.variables, assertions: request.assertions,
       headers: headers, bodyMode: body.mode, bodyText: body.text,
       bodyContentType: body.contentType, formFields: body.formFields,
       multipartParts: body.multipartParts, jsonEditorMode: body.jsonEditorMode,
       jsonBuilderItems: body.jsonBuilderItems,
       jsonBuilderSupported: body.jsonBuilderSupported,
-      webSocketSubprotocols: request.webSocketSubprotocols)
+      webSocketSubprotocols: request.webSocketSubprotocols,
+      grpc: request.grpc)
   }
 
   static func document(
@@ -79,7 +84,7 @@ enum RequestDocumentMapper {
     jsonBuilderItems: [JSONBuilderItem],
     jsonBuilderSupported: Bool,
     variables: [String: String], assertions: [Assertion],
-    webSocketSubprotocols: [String]
+    webSocketSubprotocols: [String], grpc: GRPCRequestConfiguration?
   ) -> RequestDocument {
     let body: RequestBody
     switch bodyMode {
@@ -101,11 +106,13 @@ enum RequestDocumentMapper {
       protocolName.lowercased() == RequestProtocol.http.rawValue
       ? headers.filter { !RequestHeaderDefaults.isAccept($0.name) }
       : headers
+    let persistedAuth =
+      protocolName.lowercased() == RequestProtocol.http.rawValue ? auth : AuthDefinition()
     return RequestDocument(
       id: id, name: name, protocolName: protocolName, method: method, url: url,
-      queryParameters: queryParameters, headers: persistedHeaders, auth: auth, body: body,
+      queryParameters: queryParameters, headers: persistedHeaders, auth: persistedAuth, body: body,
       variables: variables, assertions: assertions,
-      webSocketSubprotocols: webSocketSubprotocols)
+      webSocketSubprotocols: webSocketSubprotocols, grpc: grpc)
   }
 
   private static func bodySnapshot(_ body: RequestBody) -> (

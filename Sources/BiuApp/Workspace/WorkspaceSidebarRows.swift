@@ -339,6 +339,7 @@ struct SidebarMethodBadge: View {
     case .http: return method.sidebarLabel
     case .sse: return "SSE"
     case .websocket: return "WS"
+    case .grpc: return "gRPC"
     }
   }
 
@@ -347,6 +348,7 @@ struct SidebarMethodBadge: View {
     case .http: return method.presentationColor
     case .sse: return Color(red: 0.86, green: 0.34, blue: 0.68)
     case .websocket: return Color(red: 0.16, green: 0.64, blue: 0.58)
+    case .grpc: return Color(red: 0.20, green: 0.48, blue: 0.88)
     }
   }
 
@@ -355,6 +357,7 @@ struct SidebarMethodBadge: View {
     case .http: return method.rawValue
     case .sse: return "SSE stream"
     case .websocket: return "WebSocket"
+    case .grpc: return "gRPC"
     }
   }
 }

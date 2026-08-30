@@ -26,6 +26,7 @@ public struct SnapshotFactory: Sendable {
     } else {
       environmentHash = nil
     }
+    let snapshotMethod = request.requestProtocol == .grpc ? .get : request.method
     let resolvedRequest = preparedRequest.map {
       let redactor = Redactor()
       let headers = Dictionary(
@@ -47,8 +48,12 @@ public struct SnapshotFactory: Sendable {
     return ExecutionSnapshot(
       requestID: request.id,
       requestHash: digest,
-      method: request.method,
+      protocolName: request.protocolName,
+      method: snapshotMethod,
       url: Self.sanitizeURL(request.url, secretValues: secretValues),
+      rpcService: request.grpc?.service,
+      rpcMethod: request.grpc?.method,
+      schemaFingerprint: request.grpc?.schemaFingerprint,
       environment: environmentName,
       environmentHash: environmentHash,
       resolvedRequest: resolvedRequest,

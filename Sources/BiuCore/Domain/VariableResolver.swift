@@ -62,7 +62,8 @@ public struct RequestPreparer: Sendable {
     }
     var prepared = try prepare(
       request, environment: environment, workspaceDefaults: workspaceDefaults,
-      runtimeOverrides: runtimeOverrides, secretLookup: secretLookup, fileBaseURL: fileBaseURL)
+      runtimeOverrides: runtimeOverrides, secretLookup: secretLookup, fileBaseURL: fileBaseURL,
+      includeAuthentication: false)
     guard let scheme = prepared.url.scheme?.lowercased(), scheme == "http" || scheme == "https"
     else {
       throw BiuError.validation("SSE URL must use http:// or https://")
@@ -73,6 +74,68 @@ public struct RequestPreparer: Sendable {
       prepared.headers["Accept"] = "text/event-stream"
     }
     return prepared
+  }
+
+  public func prepareGRPC(
+    _ request: RequestDocument, environment: Environment? = nil,
+    workspaceDefaults: [String: String] = [:], runtimeOverrides: [String: String] = [:],
+    secretLookup: @escaping VariableResolver.SecretLookup = { _ in nil }
+  ) throws -> PreparedGRPCRequest {
+    guard request.requestProtocol == .grpc, let configuration = request.grpc else {
+      throw BiuError.validation("Request does not contain a gRPC configuration")
+    }
+    let resolver = VariableResolver()
+    let scopes = [
+      runtimeOverrides, request.variables, environment?.values ?? [:], workspaceDefaults,
+    ]
+    let endpointValue = try resolver.resolve(
+      configuration.endpoint, scopes: scopes, secretLookup: secretLookup)
+    guard let endpoint = URL(string: endpointValue), let scheme = endpoint.scheme?.lowercased(),
+      ["http", "https"].contains(scheme), endpoint.host != nil
+    else {
+      throw BiuError.invalidURL(endpointValue)
+    }
+    let requestJSON = try resolver.resolve(
+      configuration.requestJSON, scopes: scopes, secretLookup: secretLookup)
+    var metadata = try configuration.metadata.filter(\.enabled).map { field in
+      var resolved = field
+      resolved.name = try resolver.resolve(field.name, scopes: scopes, secretLookup: secretLookup)
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .lowercased()
+      resolved.value = try resolver.resolve(field.value, scopes: scopes, secretLookup: secretLookup)
+      try GRPCRequestConfiguration.validateMetadataName(
+        resolved.name, isBinary: resolved.isBinary)
+      guard !resolved.value.contains("\r"), !resolved.value.contains("\n") else {
+        throw BiuError.validation("gRPC metadata values cannot contain newlines")
+      }
+      return resolved
+    }
+    for header in request.headers where header.enabled {
+      let name = header.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      guard HTTPHeaderValidation.isValidName(name) else {
+        throw BiuError.validation("Invalid gRPC metadata name")
+      }
+      try GRPCRequestConfiguration.validateMetadataName(name, isBinary: name.hasSuffix("-bin"))
+      let value = try resolver.resolve(
+        header.value, scopes: scopes, secretLookup: secretLookup)
+      guard HTTPHeaderValidation.isValidValue(value) else {
+        throw BiuError.validation("Invalid gRPC metadata value for '\(name)'")
+      }
+      metadata.append(
+        GRPCMetadataField(name: name, value: value, isBinary: name.hasSuffix("-bin")))
+    }
+    let service = try configuration.service.map {
+      try resolver.resolve($0, scopes: scopes, secretLookup: secretLookup)
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    let method = try configuration.method.map {
+      try resolver.resolve($0, scopes: scopes, secretLookup: secretLookup)
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    return PreparedGRPCRequest(
+      endpoint: endpoint, service: service, method: method,
+      requestJSON: requestJSON, metadata: metadata,
+      deadlineMilliseconds: configuration.deadlineMilliseconds)
   }
 
   public func prepareWebSocket(
@@ -92,7 +155,8 @@ public struct RequestPreparer: Sendable {
     }
     var prepared = try prepare(
       request, environment: environment, workspaceDefaults: workspaceDefaults,
-      runtimeOverrides: runtimeOverrides, secretLookup: secretLookup, fileBaseURL: fileBaseURL)
+      runtimeOverrides: runtimeOverrides, secretLookup: secretLookup, fileBaseURL: fileBaseURL,
+      includeAuthentication: false)
     guard let scheme = prepared.url.scheme?.lowercased(), scheme == "ws" || scheme == "wss" else {
       throw BiuError.validation("WebSocket URL must use ws:// or wss://")
     }
@@ -122,6 +186,18 @@ public struct RequestPreparer: Sendable {
     workspaceDefaults: [String: String] = [:], runtimeOverrides: [String: String] = [:],
     secretLookup: @escaping VariableResolver.SecretLookup = { _ in nil },
     fileBaseURL: URL? = nil
+  ) throws -> PreparedRequest {
+    try prepare(
+      request, environment: environment, workspaceDefaults: workspaceDefaults,
+      runtimeOverrides: runtimeOverrides, secretLookup: secretLookup, fileBaseURL: fileBaseURL,
+      includeAuthentication: true)
+  }
+
+  private func prepare(
+    _ request: RequestDocument, environment: Environment? = nil,
+    workspaceDefaults: [String: String] = [:], runtimeOverrides: [String: String] = [:],
+    secretLookup: @escaping VariableResolver.SecretLookup = { _ in nil },
+    fileBaseURL: URL? = nil, includeAuthentication: Bool
   ) throws -> PreparedRequest {
     let resolver = VariableResolver()
     let scopes = [
@@ -247,7 +323,7 @@ public struct RequestPreparer: Sendable {
       body = data
       contentType = "multipart/form-data; boundary=\(boundary)"
     }
-    if request.auth.enabled {
+    if includeAuthentication && request.auth.enabled {
       switch request.auth.kind.lowercased() {
       case "bearer":
         if let token = request.auth.token {
@@ -310,4 +386,5 @@ public struct RequestPreparer: Sendable {
   private static func isValidMultipartHeaderValue(_ value: String) -> Bool {
     !value.contains("\r") && !value.contains("\n") && !value.contains("\"")
   }
+
 }

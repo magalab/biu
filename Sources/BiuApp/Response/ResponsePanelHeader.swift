@@ -8,6 +8,7 @@ struct ResponsePanelHeader: View {
   let accent: Color
   let status: String
   let isSending: Bool
+  let protocolName: String
   let statusCode: Int?
   let duration: String
   let byteCount: Int
@@ -30,12 +31,12 @@ struct ResponsePanelHeader: View {
         .font(.headline)
       Spacer()
       if let statusCode {
-        Text("HTTP \(statusCode)")
+        Text("\(protocolName) \(statusCode)")
           .font(.headline.weight(.semibold))
           .foregroundStyle(.white)
           .padding(.horizontal, 12)
           .padding(.vertical, 7)
-          .background(statusCode >= 200 && statusCode < 400 ? .green : .red)
+          .background(isSuccess(statusCode) ? .green : .red)
           .clipShape(.rect(cornerRadius: 5))
         if !duration.isEmpty { metric(duration) }
         metric("\(byteCount) B")
@@ -59,6 +60,12 @@ struct ResponsePanelHeader: View {
       .padding(.vertical, 7)
       .background(surface)
       .clipShape(.rect(cornerRadius: 5))
+  }
+
+  private func isSuccess(_ statusCode: Int) -> Bool {
+    protocolName.caseInsensitiveCompare("gRPC") == .orderedSame
+      ? statusCode == 0
+      : statusCode >= 200 && statusCode < 400
   }
 
   private var tabs: some View {

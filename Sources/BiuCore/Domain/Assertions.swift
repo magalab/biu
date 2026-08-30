@@ -12,6 +12,11 @@ public struct AssertionEvaluation: Identifiable, Sendable, Equatable {
     self.passed = passed
     self.message = message
   }
+
+  public func redacted(using redactor: Redactor, secrets: [String] = []) -> AssertionEvaluation {
+    AssertionEvaluation(
+      assertion: assertion, passed: passed, message: redactor.redact(message, secrets: secrets))
+  }
 }
 
 public struct AssertionEvaluator: Sendable {

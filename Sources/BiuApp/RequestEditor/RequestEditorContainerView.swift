@@ -39,7 +39,12 @@ struct RequestEditorContainerView: View {
   @Bindable var session: RequestSessionCoordinator
   @Binding var requestTab: RequestTab
 
+  let request: RequestDocument
+  let environment: BiuCore.Environment?
+  let manifest: WorkspaceManifest?
   let environmentName: String
+  let workspaceRoot: URL?
+  let proxyConfigured: Bool
   let workspaceAvailable: Bool
   let canSaveFullResponse: Bool
   let style: RequestEditorStyle
@@ -50,7 +55,12 @@ struct RequestEditorContainerView: View {
     response: ResponseState,
     session: RequestSessionCoordinator,
     requestTab: Binding<RequestTab>,
+    request: RequestDocument,
+    environment: BiuCore.Environment?,
+    manifest: WorkspaceManifest?,
     environmentName: String,
+    workspaceRoot: URL?,
+    proxyConfigured: Bool,
     workspaceAvailable: Bool,
     canSaveFullResponse: Bool,
     style: RequestEditorStyle,
@@ -60,7 +70,12 @@ struct RequestEditorContainerView: View {
     self._response = Bindable(wrappedValue: response)
     self._session = Bindable(wrappedValue: session)
     self._requestTab = requestTab
+    self.request = request
+    self.environment = environment
+    self.manifest = manifest
     self.environmentName = environmentName
+    self.workspaceRoot = workspaceRoot
+    self.proxyConfigured = proxyConfigured
     self.workspaceAvailable = workspaceAvailable
     self.canSaveFullResponse = canSaveFullResponse
     self.style = style
@@ -71,7 +86,11 @@ struct RequestEditorContainerView: View {
     RequestEditorWorkspaceView(
       endpointURL: $draft.endpointURL,
       webSocketSubprotocolsText: $draft.webSocketSubprotocolsText,
+      grpc: $draft.grpc,
       requestTab: $requestTab,
+      request: request,
+      environment: environment,
+      manifest: manifest,
       headers: $draft.headers,
       requestAuth: $draft.requestAuth,
       requestVariableRows: $draft.requestVariableRows,
@@ -105,6 +124,7 @@ struct RequestEditorContainerView: View {
       assertionCount: draft.requestAssertions.count,
       hasAuthentication: draft.requestAuth.kind != "none",
       assertionEvaluations: response.assertionEvaluations,
+      responseProtocolName: response.protocolName,
       responseStatusCode: response.statusCode,
       responseDuration: response.duration,
       responseByteCount: response.byteCount,
@@ -117,6 +137,9 @@ struct RequestEditorContainerView: View {
       responseTree: response.tree,
       responseIsTruncated: response.isTruncated,
       responsePreviewURL: response.previewURL,
+      workspaceRoot: workspaceRoot,
+      proxyConfigured: proxyConfigured,
+      securityScopedResourceAccess: draft.grpcSecurityScopedResourceAccess,
       workspaceAvailable: workspaceAvailable,
       canSaveFullResponse: canSaveFullResponse && !session.isSending,
       editorBackground: style.editorBackground,
@@ -142,7 +165,10 @@ struct RequestEditorContainerView: View {
   }
 
   private var headerCount: Int {
-    draft.headers.filter(\.enabled).count
+    if draft.requestProtocol == .grpc {
+      return draft.grpc.metadata.filter(\.enabled).count
+    }
+    return draft.headers.filter(\.enabled).count
       + (draft.requestProtocol == .http ? 1 : 0)
       + (draft.automaticContentType == nil ? 0 : 1)
   }

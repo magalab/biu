@@ -54,7 +54,7 @@ final class WorkspaceNavigationCoordinator {
       try draft.apply(request, defaultUserAgent: configuredDefaultUserAgent)
       requestTab = .params
       reportStatus("Loaded \(request.name)")
-      session.cleanupForNewRequest()
+      session.cleanupForNewRequest(protocolName: request.requestProtocol?.displayName ?? "HTTP")
     } catch {
       reportStatus(error.localizedDescription)
     }

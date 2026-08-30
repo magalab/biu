@@ -9,6 +9,14 @@ struct RequestEditorTabContentView: View {
   let requestTab: RequestTab
   let requestProtocol: RequestProtocol
   let method: HTTPMethod
+  @Binding var grpc: GRPCRequestConfiguration
+  let request: RequestDocument
+  let environment: BiuCore.Environment?
+  let manifest: WorkspaceManifest?
+  let environmentName: String
+  let workspaceRoot: URL?
+  let proxyConfigured: Bool
+  let securityScopedResourceAccess: GRPCSecurityScopedResourceAccess
   @Binding var headers: [HeaderField]
   @Binding var requestAuth: AuthDefinition
   @Binding var requestVariableRows: [VariableRow]
@@ -40,14 +48,18 @@ struct RequestEditorTabContentView: View {
   let onChooseMultipartFile: (UUID) -> Void
 
   private var isBodyTabEnabled: Bool {
-    requestProtocol == .http && method != .get
+    requestProtocol == .grpc || (requestProtocol == .http && method != .get)
   }
 
   @ViewBuilder
   var body: some View {
     switch requestTab {
     case .params:
-      paramsEditor
+      if requestProtocol == .grpc {
+        grpcConfigurationEditor
+      } else {
+        paramsEditor
+      }
     case .body:
       if requestProtocol == .sse {
         disabledBodyView(
@@ -61,6 +73,8 @@ struct RequestEditorTabContentView: View {
           title: "WebSocket requests do not have a request body",
           message: "Messages are sent after the WebSocket connection is established.",
           padding: 24)
+      } else if requestProtocol == .grpc {
+        grpcMessageEditor
       } else if !isBodyTabEnabled {
         disabledBodyView(
           icon: "arrow.right.circle",
@@ -81,20 +95,30 @@ struct RequestEditorTabContentView: View {
     }
   }
 
+  @ViewBuilder
   private var headersEditor: some View {
-    RequestHeadersEditor(
-      headers: $headers,
-      automaticAccept: requestProtocol == .http ? RequestHeaderDefaults.acceptValue : nil,
-      automaticContentType: automaticContentType,
-      accent: accent,
-      surface: surfaceRaised,
-      inputSurface: inputSurface,
-      dividerColor: dividerColor,
-      onDeleteAll: onDeleteAllHeaders)
+    if requestProtocol == .grpc {
+      GRPCMetadataEditorView(
+        metadata: $grpc.metadata,
+        accent: accent,
+        surfaceRaised: surfaceRaised)
+    } else {
+      RequestHeadersEditor(
+        headers: $headers,
+        automaticAccept: requestProtocol == .http ? RequestHeaderDefaults.acceptValue : nil,
+        automaticContentType: automaticContentType,
+        accent: accent,
+        surface: surfaceRaised,
+        inputSurface: inputSurface,
+        dividerColor: dividerColor,
+        onDeleteAll: onDeleteAllHeaders)
+    }
   }
 
   private var assertionsEditor: some View {
-    RequestAssertionsEditor(assertions: $requestAssertions)
+    RequestAssertionsEditor(
+      assertions: $requestAssertions,
+      defaultStatusCode: RequestAssertionsEditor.defaultStatusCode(for: requestProtocol))
   }
 
   private var variablesEditor: some View {
@@ -119,6 +143,28 @@ struct RequestEditorTabContentView: View {
       borderColor: borderColor,
       dividerColor: dividerColor,
       onDeleteAll: onDeleteAllQueryParameters)
+  }
+
+  private var grpcConfigurationEditor: some View {
+    GRPCRequestEditorView(
+      configuration: $grpc,
+      request: request,
+      environment: environment,
+      manifest: manifest,
+      environmentName: environmentName,
+      workspaceRoot: workspaceRoot,
+      proxyConfigured: proxyConfigured,
+      securityScopedResourceAccess: securityScopedResourceAccess,
+      accent: accent,
+      surface: surface,
+      surfaceRaised: surfaceRaised,
+      inputSurface: inputSurface,
+      dividerColor: dividerColor,
+      onMessage: onEditorMessage)
+  }
+
+  private var grpcMessageEditor: some View {
+    GRPCMessageEditorView(configuration: $grpc, accent: accent, surfaceRaised: surfaceRaised)
   }
 
   private var authEditor: some View {

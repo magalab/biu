@@ -48,10 +48,9 @@ struct RequestAuthEditor: View {
       .onHover { isTypeButtonHovered = $0 }
       .popover(isPresented: $isTypeMenuPresented, arrowEdge: .bottom) {
         VStack(alignment: .leading, spacing: 2) {
-          authTypeOption("None", kind: "none")
-          authTypeOption("Basic", kind: "basic")
-          authTypeOption("Bearer Token", kind: "bearer")
-          authTypeOption("API Key", kind: "api-key")
+          ForEach(authTypeOptions) { option in
+            authTypeOption(option.title, kind: option.kind)
+          }
         }
         .padding(8)
         .frame(width: 154)
@@ -149,6 +148,15 @@ struct RequestAuthEditor: View {
     }
   }
 
+  private var authTypeOptions: [AuthTypeOption] {
+    [
+      AuthTypeOption(title: "None", kind: "none"),
+      AuthTypeOption(title: "Basic", kind: "basic"),
+      AuthTypeOption(title: "Bearer Token", kind: "bearer"),
+      AuthTypeOption(title: "API Key", kind: "api-key"),
+    ]
+  }
+
   private func authTypeOption(_ title: String, kind: String) -> some View {
     Button {
       auth.kind = kind
@@ -210,4 +218,11 @@ struct RequestAuthEditor: View {
       get: { auth.location ?? "header" },
       set: { auth.location = $0 })
   }
+}
+
+private struct AuthTypeOption: Identifiable {
+  let title: String
+  let kind: String
+
+  var id: String { kind }
 }

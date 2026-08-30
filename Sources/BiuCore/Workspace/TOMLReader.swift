@@ -66,25 +66,51 @@ struct TOMLReader: Sendable {
   func uuid(_ key: String) -> UUID? { values[key].flatMap(UUID.init(uuidString:)) }
 
   func stringArray(_ key: String) -> [String] {
-    values[key].map { value in
-      value.split(separator: ",").map { item in
-        String(item).trimmingCharacters(in: CharacterSet(charactersIn: " []\""))
-      }
-    } ?? []
+    Self.parseArray(values[key])
   }
 
   func table(_ name: String) -> [String: String] { sections[name] ?? [:] }
   func arrayTables(_ name: String) -> [[String: String]] { arrays[name] ?? [] }
 
+  func tableString(_ tableName: String, _ key: String) -> String? {
+    sections[tableName]?[key]
+  }
+
+  func tableInt(_ tableName: String, _ key: String) -> Int? {
+    tableString(tableName, key).flatMap(Int.init)
+  }
+
+  func tableStringArray(_ tableName: String, _ key: String) -> [String] {
+    Self.parseArray(tableString(tableName, key))
+  }
+
   private static func parseScalar(_ raw: String) -> String {
     let trimmed = raw.trimmingCharacters(in: .whitespaces)
     if trimmed.hasPrefix("\"") && trimmed.hasSuffix("\"") {
-      return String(trimmed.dropFirst().dropLast())
-        .replacingOccurrences(of: "\\n", with: "\n")
-        .replacingOccurrences(of: "\\r", with: "\r")
-        .replacingOccurrences(of: "\\t", with: "\t")
-        .replacingOccurrences(of: "\\\"", with: "\"")
-        .replacingOccurrences(of: "\\\\", with: "\\")
+      let contents = trimmed.dropFirst().dropLast()
+      var result = ""
+      var isEscaped = false
+      for character in contents {
+        if isEscaped {
+          switch character {
+          case "n": result.append("\n")
+          case "r": result.append("\r")
+          case "t": result.append("\t")
+          case "\"": result.append("\"")
+          case "\\": result.append("\\")
+          default:
+            result.append("\\")
+            result.append(character)
+          }
+          isEscaped = false
+        } else if character == "\\" {
+          isEscaped = true
+        } else {
+          result.append(character)
+        }
+      }
+      if isEscaped { result.append("\\") }
+      return result
     }
     if trimmed.hasPrefix("[") { return String(trimmed.dropFirst().dropLast()) }
     return trimmed
@@ -94,5 +120,47 @@ struct TOMLReader: Sendable {
     let trimmed = raw.trimmingCharacters(in: .whitespaces)
     guard trimmed.hasPrefix("\""), trimmed.hasSuffix("\"") else { return trimmed }
     return parseScalar(trimmed)
+  }
+
+  private static func parseArray(_ raw: String?) -> [String] {
+    guard let raw else { return [] }
+    let trimmed = raw.trimmingCharacters(in: .whitespaces)
+    let content: Substring
+    if trimmed.hasPrefix("[") && trimmed.hasSuffix("]") {
+      content = trimmed.dropFirst().dropLast()
+    } else {
+      content = trimmed[...]
+    }
+
+    var items = [String]()
+    var current = ""
+    var inQuotes = false
+    var isEscaped = false
+    for character in content {
+      if inQuotes {
+        current.append(character)
+        if isEscaped {
+          isEscaped = false
+        } else if character == "\\" {
+          isEscaped = true
+        } else if character == "\"" {
+          inQuotes = false
+        }
+      } else if character == "\"" {
+        inQuotes = true
+        current.append(character)
+      } else if character == "," {
+        items.append(current)
+        current = ""
+      } else {
+        current.append(character)
+      }
+    }
+    items.append(current)
+
+    return items.compactMap { item in
+      let value = parseScalar(item)
+      return value.isEmpty ? nil : value
+    }
   }
 }

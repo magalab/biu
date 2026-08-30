@@ -68,8 +68,12 @@ public struct ExecutionSnapshot: Codable, Hashable, Sendable {
   public var attemptID: UUID
   public var requestID: UUID
   public var requestHash: String
+  public var protocolName: String
   public var method: HTTPMethod
   public var url: String
+  public var rpcService: String?
+  public var rpcMethod: String?
+  public var schemaFingerprint: String?
   public var environment: String?
   public var environmentHash: String?
   public var resolvedRequest: ResolvedRequestSnapshot?
@@ -81,7 +85,9 @@ public struct ExecutionSnapshot: Codable, Hashable, Sendable {
 
   public init(
     runID: UUID = BiuID.uuidv7(), attemptID: UUID = BiuID.uuidv7(), requestID: UUID,
-    requestHash: String, method: HTTPMethod, url: String, environment: String?,
+    requestHash: String, protocolName: String = "http", method: HTTPMethod, url: String,
+    rpcService: String? = nil, rpcMethod: String? = nil, schemaFingerprint: String? = nil,
+    environment: String?,
     environmentHash: String? = nil, resolvedRequest: ResolvedRequestSnapshot? = nil,
     cookieNames: [String] = [], transport: SnapshotTransportSettings = .init(),
     appVersion: String = BiuProductInfo.version, responseIsTruncated: Bool = false,
@@ -91,8 +97,12 @@ public struct ExecutionSnapshot: Codable, Hashable, Sendable {
     self.attemptID = attemptID
     self.requestID = requestID
     self.requestHash = requestHash
+    self.protocolName = protocolName
     self.method = method
     self.url = url
+    self.rpcService = rpcService
+    self.rpcMethod = rpcMethod
+    self.schemaFingerprint = schemaFingerprint
     self.environment = environment
     self.environmentHash = environmentHash
     self.resolvedRequest = resolvedRequest
@@ -104,7 +114,8 @@ public struct ExecutionSnapshot: Codable, Hashable, Sendable {
   }
 
   private enum CodingKeys: String, CodingKey {
-    case runID, attemptID, requestID, requestHash, method, url, environment, environmentHash
+    case runID, attemptID, requestID, requestHash, protocolName, method, url, rpcService, rpcMethod,
+      schemaFingerprint, environment, environmentHash
     case resolvedRequest, cookieNames, transport, appVersion, responseIsTruncated, startedAt
   }
 
@@ -114,8 +125,12 @@ public struct ExecutionSnapshot: Codable, Hashable, Sendable {
     attemptID = try container.decodeIfPresent(UUID.self, forKey: .attemptID) ?? BiuID.uuidv7()
     requestID = try container.decode(UUID.self, forKey: .requestID)
     requestHash = try container.decode(String.self, forKey: .requestHash)
+    protocolName = try container.decodeIfPresent(String.self, forKey: .protocolName) ?? "http"
     method = try container.decode(HTTPMethod.self, forKey: .method)
     url = try container.decode(String.self, forKey: .url)
+    rpcService = try container.decodeIfPresent(String.self, forKey: .rpcService)
+    rpcMethod = try container.decodeIfPresent(String.self, forKey: .rpcMethod)
+    schemaFingerprint = try container.decodeIfPresent(String.self, forKey: .schemaFingerprint)
     environment = try container.decodeIfPresent(String.self, forKey: .environment)
     environmentHash = try container.decodeIfPresent(String.self, forKey: .environmentHash)
     resolvedRequest = try container.decodeIfPresent(

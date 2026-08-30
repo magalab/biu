@@ -70,6 +70,40 @@ final class WorkspaceTests: XCTestCase {
     XCTAssertEqual(loaded.webSocketSubprotocols, ["chat", "superchat"])
   }
 
+  func testGRPCRequestRoundTripPreservesSchemaAndMetadata() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let url = root.appendingPathComponent("greeter.toml")
+    let configuration = GRPCRequestConfiguration(
+      endpoint: "https://grpc.example.test:443",
+      protoFiles: ["proto/hello,world.proto"],
+      importPaths: ["proto/imports,shared", "vendor/protos"],
+      service: "demo.Greeter",
+      method: "SayHello",
+      requestJSON: "{\n  \"path\": \"C:\\\\tmp\\\\proto\",\n  \"message\": \"line\\nnext\"\n}",
+      deadlineMilliseconds: 2500,
+      metadata: [
+        GRPCMetadataField(name: "authorization", value: "{{secret:token}}"),
+        GRPCMetadataField(name: "trace-bin", value: "AQI=", isBinary: true),
+      ],
+      callType: .unary,
+      schemaFingerprint: "fingerprint")
+    let request = RequestDocument(
+      name: "Greeter", protocolName: "grpc", url: configuration.endpoint,
+      grpc: configuration)
+    let store = WorkspaceStore()
+
+    try store.writeRequest(request, to: url)
+    let loaded = try store.loadRequest(from: url)
+
+    XCTAssertEqual(loaded.requestProtocol, .grpc)
+    XCTAssertEqual(loaded.grpc, configuration)
+    let redacted = store.renderRequest(request, redacted: true)
+    XCTAssertFalse(redacted.contains("{{secret:token}}"))
+    XCTAssertFalse(redacted.contains("AQI="))
+    XCTAssertTrue(redacted.contains("<redacted>"))
+  }
+
   func testUnknownRequestProtocolIsRejectedWhenLoading() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -78,7 +112,7 @@ final class WorkspaceTests: XCTestCase {
     let text = """
       id = "00000000-0000-7000-8000-000000000001"
       name = "Future"
-      protocol = "grpc"
+      protocol = "future"
       method = "GET"
       url = "https://example.com"
       """

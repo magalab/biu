@@ -21,6 +21,7 @@ struct ResponsePanelView: View {
   let accent: Color
   let status: String
   let isSending: Bool
+  let protocolName: String
   let statusCode: Int?
   let duration: String
   let byteCount: Int
@@ -33,6 +34,7 @@ struct ResponsePanelView: View {
   let responseTree: [JSONTreeNode]
   let responseIsTruncated: Bool
   let mediaPreviewURL: URL?
+  let fullResponseCaptureSupported: Bool
   let assertionEvaluations: [AssertionEvaluation]
   @Binding var responseTab: ResponseTab
   @Binding var bodyMode: ResponseBodyMode
@@ -76,6 +78,7 @@ struct ResponsePanelView: View {
         accent: accent,
         status: status,
         isSending: isSending,
+        protocolName: protocolName,
         statusCode: statusCode,
         duration: duration,
         byteCount: byteCount,
@@ -143,7 +146,7 @@ struct ResponsePanelView: View {
         .onHover { isSearchHovered = $0 }
         .help("Find in response (⌘F)")
       }
-      if responseTab == .preview && workspaceAvailable {
+      if responseTab == .preview && workspaceAvailable && fullResponseCaptureSupported {
         Toggle("Capture full", isOn: $captureFullResponse)
           .toggleStyle(.checkbox)
           .font(.caption)

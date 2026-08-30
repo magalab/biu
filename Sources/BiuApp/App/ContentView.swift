@@ -118,8 +118,24 @@ public struct ContentView: View {
     requestDraft.method
   }
 
+  private var requestProtocol: RequestProtocol {
+    requestDraft.requestProtocol
+  }
+
+  private var rpcMethodPath: String? {
+    requestDraft.grpc.methodPath
+  }
+
   private var environmentName: String {
     environmentState.name
+  }
+
+  private var activeEnvironmentForRequestEditor: BiuCore.Environment? {
+    guard !environmentName.isEmpty, environmentState.loadedFor == environmentName else {
+      return nil
+    }
+    return BiuCore.Environment(
+      name: environmentName, values: environmentState.values(from: environmentState.rows))
   }
 
   private var responseState: ResponseState {
@@ -165,6 +181,8 @@ public struct ContentView: View {
           comparisonText: requestArtifacts.comparisonText,
           method: method,
           requestEditorSignature: requestEditorSignature,
+          requestProtocol: requestProtocol,
+          rpcMethodPath: rpcMethodPath,
           commandPalette: { commandPalette },
           accent: Self.accent,
           surfaceRaised: surfaceRaised,
@@ -330,7 +348,12 @@ public struct ContentView: View {
       response: sessionCoordinator.responseState,
       session: sessionCoordinator,
       requestTab: $container.workspaceNavigation.requestTab,
+      request: requestDraft.currentRequest(),
+      environment: activeEnvironmentForRequestEditor,
+      manifest: workspaceCoordinator.manifest,
       environmentName: environmentName,
+      workspaceRoot: workspaceCoordinator.workspaceRoot,
+      proxyConfigured: workspaceCoordinator.proxyConfiguration != nil,
       workspaceAvailable: workspaceCoordinator.workspaceRoot != nil,
       canSaveFullResponse: requestArtifacts.canSaveCapturedResponse,
       style: requestEditorStyle,

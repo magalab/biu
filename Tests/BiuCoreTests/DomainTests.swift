@@ -79,9 +79,113 @@ final class DomainTests: XCTestCase {
   }
 
   func testUnknownRequestProtocolIsNotSilentlyMappedToHTTP() {
-    let request = RequestDocument(name: "Future", protocolName: "grpc", url: "https://example.com")
+    let request = RequestDocument(
+      name: "Future", protocolName: "future", url: "https://example.com")
 
     XCTAssertNil(request.requestProtocol)
+  }
+
+  func testGRPCPreparationResolvesEndpointAndMetadataSecrets() throws {
+    let request = RequestDocument(
+      name: "Greeter", protocolName: "grpc", url: "http://unused",
+      grpc: GRPCRequestConfiguration(
+        endpoint: "https://{{host}}:443",
+        requestJSON: "{\"name\":\"{{name}}\"}",
+        deadlineMilliseconds: 5000,
+        metadata: [GRPCMetadataField(name: "authorization", value: "Bearer {{secret:token}}")]))
+
+    let prepared = try RequestPreparer().prepareGRPC(
+      request,
+      environment: Environment(
+        name: "dev", values: ["host": "grpc.example.test", "name": "Biu"]),
+      secretLookup: { name in name == "token" ? "secret-value" : nil })
+
+    XCTAssertEqual(prepared.endpoint.absoluteString, "https://grpc.example.test:443")
+    XCTAssertEqual(prepared.requestJSON, "{\"name\":\"Biu\"}")
+    XCTAssertEqual(prepared.metadata.first?.value, "Bearer secret-value")
+    XCTAssertEqual(prepared.deadlineMilliseconds, 5000)
+  }
+
+  func testGRPCPreparationMapsHeadersAndRPCIdentity() throws {
+    let request = RequestDocument(
+      name: "Greeter", protocolName: "grpc", url: "http://unused",
+      headers: [HeaderField(name: "x-trace-id", value: "{{trace}}")],
+      auth: AuthDefinition(kind: "bearer", token: "{{secret:token}}"),
+      grpc: GRPCRequestConfiguration(
+        endpoint: "https://grpc.example.test:443",
+        service: "{{service}}", method: "{{method}}",
+        metadata: [GRPCMetadataField(name: "x-request-id", value: "{{request}}")]))
+
+    let prepared = try RequestPreparer().prepareGRPC(
+      request,
+      environment: Environment(
+        name: "dev",
+        values: [
+          "trace": "trace-123", "request": "request-456", "service": "demo.Greeter",
+          "method": "SayHello",
+        ]),
+      secretLookup: { name in name == "token" ? "secret-value" : nil })
+
+    XCTAssertEqual(prepared.service, "demo.Greeter")
+    XCTAssertEqual(prepared.method, "SayHello")
+    XCTAssertEqual(
+      prepared.metadata.map { "\($0.name)=\($0.value)" },
+      [
+        "x-request-id=request-456",
+        "x-trace-id=trace-123",
+      ])
+  }
+
+  func testGRPCMetadataValidationRejectsTransportOwnedNames() {
+    for name in ["host", "content-type", "connection", "te", "transfer-encoding", "upgrade"] {
+      XCTAssertThrowsError(
+        try GRPCRequestConfiguration.validateMetadataName(name),
+        "Expected \(name) to be rejected as transport-owned metadata")
+    }
+    XCTAssertNoThrow(try GRPCRequestConfiguration.validateMetadataName("authorization"))
+  }
+
+  func testGRPCPreparationRejectsTransportOwnedLegacyHeaders() {
+    let request = RequestDocument(
+      name: "Reserved metadata", protocolName: "grpc", url: "http://localhost:50051",
+      headers: [HeaderField(name: "content-type", value: "application/grpc")],
+      grpc: GRPCRequestConfiguration(endpoint: "http://localhost:50051"))
+
+    XCTAssertThrowsError(try RequestPreparer().prepareGRPC(request))
+  }
+
+  func testStreamingPreparationUsesExplicitHeadersInsteadOfAuthDefinition() throws {
+    let auth = AuthDefinition(kind: "bearer", token: "should-not-be-used")
+    let sseRequest = RequestDocument(
+      name: "Events", protocolName: "sse", url: "https://example.com/events",
+      headers: [HeaderField(name: "Authorization", value: "manual")], auth: auth)
+    let ssePrepared = try RequestPreparer().prepareSSE(sseRequest)
+
+    XCTAssertEqual(ssePrepared.headers["Authorization"], "manual")
+    XCTAssertEqual(ssePrepared.headers["Accept"], "text/event-stream")
+
+    let webSocketRequest = RequestDocument(
+      name: "Socket", protocolName: "websocket", url: "wss://example.com/socket",
+      headers: [HeaderField(name: "Authorization", value: "manual")], auth: auth)
+    let webSocketPrepared = try RequestPreparer().prepareWebSocket(webSocketRequest)
+
+    XCTAssertEqual(webSocketPrepared.headers["Authorization"], "manual")
+  }
+
+  func testGRPCSnapshotCapturesRPCIdentityAndSchemaFingerprint() throws {
+    let request = RequestDocument(
+      name: "Greeter", protocolName: "grpc", method: .post, url: "http://localhost:50051",
+      grpc: GRPCRequestConfiguration(
+        endpoint: "http://localhost:50051", service: "demo.Greeter", method: "SayHello",
+        schemaFingerprint: "schema-fingerprint"))
+
+    let snapshot = try SnapshotFactory().make(for: request, environment: "dev")
+
+    XCTAssertEqual(snapshot.protocolName, "grpc")
+    XCTAssertEqual(snapshot.rpcService, "demo.Greeter")
+    XCTAssertEqual(snapshot.rpcMethod, "SayHello")
+    XCTAssertEqual(snapshot.schemaFingerprint, "schema-fingerprint")
+    XCTAssertEqual(snapshot.method, .get)
   }
 
   func testSSEEventIDsAreRedactedForDisplayAndHistory() {
@@ -132,6 +236,20 @@ final class DomainTests: XCTestCase {
 
     XCTAssertFalse(result[0].passed)
     XCTAssertTrue(result[0].message.contains("truncated"))
+  }
+
+  func testAssertionEvaluationCanBeRedactedBeforePresentation() {
+    let result = AssertionEvaluator().evaluate(
+      [Assertion(target: "json", path: "/token", operatorName: "equals", value: "expected")],
+      statusCode: 200,
+      headers: [:],
+      body: Data(#"{"token":"secret-value"}"#.utf8))
+
+    let redacted = result[0].redacted(using: Redactor(), secrets: ["secret-value"])
+
+    XCTAssertFalse(redacted.passed)
+    XCTAssertFalse(redacted.message.contains("secret-value"))
+    XCTAssertTrue(redacted.message.contains("<redacted>"))
   }
 
   func testRequestPreparerUsesRuntimeOverrideAndWorkspaceFileBase() throws {
@@ -326,5 +444,26 @@ final class DomainTests: XCTestCase {
     XCTAssertTrue(guardrail.requiresConfirmation(environmentName: "production", method: .post))
     XCTAssertFalse(guardrail.requiresConfirmation(environmentName: "production", method: .get))
     XCTAssertFalse(guardrail.requiresConfirmation(environmentName: "staging", method: .delete))
+  }
+
+  func testProductionEnvironmentGuardUsesProtocolSemanticsForRPCRequests() {
+    let guardrail = EnvironmentSafety()
+    let grpcRequest = RequestDocument(
+      name: "Update user", protocolName: "grpc", url: "http://localhost:50051",
+      grpc: GRPCRequestConfiguration(
+        endpoint: "http://localhost:50051", service: "users.UserService", method: "UpdateUser"))
+    let sseRequest = RequestDocument(
+      name: "Events", protocolName: "sse", url: "https://example.com/events")
+    let httpRequest = RequestDocument(
+      name: "Read", protocolName: "http", method: .get, url: "https://example.com")
+
+    XCTAssertTrue(
+      guardrail.requiresConfirmation(environmentName: "production", request: grpcRequest))
+    XCTAssertFalse(
+      guardrail.requiresConfirmation(environmentName: "production", request: sseRequest))
+    XCTAssertFalse(
+      guardrail.requiresConfirmation(environmentName: "production", request: httpRequest))
+    XCTAssertFalse(
+      guardrail.requiresConfirmation(environmentName: "staging", request: grpcRequest))
   }
 }

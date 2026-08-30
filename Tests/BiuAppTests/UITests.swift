@@ -1,3 +1,4 @@
+import BiuCoreGRPC
 import Foundation
 import SwiftUI
 import XCTest
@@ -10,6 +11,33 @@ final class UITests: XCTestCase {
   func testMainRequestEditorCanBeConstructed() {
     let view = ContentView()
     _ = view.body
+  }
+
+  func testRequestTabsMatchProtocolCapabilities() {
+    XCTAssertEqual(RequestTab.visibleTabs(for: .http), RequestTab.allCases)
+    XCTAssertEqual(
+      RequestTab.visibleTabs(for: .sse), [.params, .headers, .variables])
+    XCTAssertEqual(
+      RequestTab.visibleTabs(for: .websocket), [.params, .headers, .variables])
+    XCTAssertEqual(
+      RequestTab.visibleTabs(for: .grpc), [.params, .body, .headers, .variables, .tests])
+  }
+
+  func testAssertionDefaultStatusMatchesProtocol() {
+    XCTAssertEqual(RequestAssertionsEditor.defaultStatusCode(for: .http), 200)
+    XCTAssertEqual(RequestAssertionsEditor.defaultStatusCode(for: .grpc), 0)
+  }
+
+  func testNonHTTPRequestAuthIsNotKeptInDraft() throws {
+    let request = RequestDocument(
+      name: "Events", protocolName: "sse", url: "https://example.com/events",
+      auth: AuthDefinition(kind: "bearer", token: "should-not-be-kept"))
+    let draft = RequestDraftState()
+
+    try draft.apply(request, defaultUserAgent: BiuProductInfo.defaultUserAgent)
+
+    XCTAssertEqual(draft.requestAuth, AuthDefinition())
+    XCTAssertEqual(draft.currentRequest().auth, AuthDefinition())
   }
 
   func testResponseSearchReturnsOnlyMatchingLines() {
@@ -85,6 +113,103 @@ final class UITests: XCTestCase {
     session.cleanupForNewRequest()
 
     XCTAssertEqual(session.status, "Ready")
+  }
+
+  func testGRPCResponseStateKeepsProtocolNameWhenResettingAndFailing() {
+    let response = ResponseState()
+
+    response.resetForSend(protocolName: "gRPC")
+    response.clearAfterFailure(protocolName: "gRPC")
+
+    XCTAssertEqual(response.protocolName, "gRPC")
+    XCTAssertNil(response.statusCode)
+  }
+
+  func testLoadingGRPCRequestClearsHTTPBodyState() throws {
+    let request = RequestDocument(
+      name: "Greeter", protocolName: "grpc", method: .post, url: "http://localhost:50051",
+      body: .json("{\"stale\":true}"),
+      grpc: GRPCRequestConfiguration(endpoint: "http://localhost:50051"))
+    let draft = RequestDraftState()
+
+    try draft.apply(request, defaultUserAgent: BiuProductInfo.defaultUserAgent)
+
+    XCTAssertEqual(draft.method, .get)
+    XCTAssertEqual(draft.bodyMode, .none)
+    XCTAssertEqual(draft.currentRequest().body, .none)
+  }
+
+  func testGRPCMessageJSONCanBeFormatted() {
+    XCTAssertEqual(
+      GRPCMessageEditorView.formatJSON("{\"z\":1,\"nested\":{\"a\":true}}"),
+      "{\n  \"nested\" : {\n    \"a\" : true\n  },\n  \"z\" : 1\n}")
+    XCTAssertNil(GRPCMessageEditorView.formatJSON("{invalid"))
+  }
+
+  func testGRPCStreamingJSONAssertionsEvaluateEveryResponseMessage() {
+    let assertion = Assertion(
+      target: "json", path: "/value", operatorName: "equals", value: "ok")
+    let evaluations = GRPCRequestExecutionService.evaluateAssertions(
+      [assertion],
+      statusCode: 0,
+      headers: [:],
+      body: Data(),
+      streamingMessageBodies: [
+        Data(#"{"value":"ok"}"#.utf8),
+        Data(#"{"value":"ok"}"#.utf8),
+      ])
+
+    XCTAssertEqual(evaluations.count, 1)
+    XCTAssertTrue(evaluations[0].passed)
+    XCTAssertTrue(evaluations[0].message.contains("all 2 response messages"))
+  }
+
+  func testGRPCRequestUsesEndpointInsteadOfHTTPQueryState() throws {
+    let request = RequestDocument(
+      name: "Greeter", protocolName: "grpc", method: .post,
+      url: "http://localhost:50051?stale=true",
+      queryParameters: [QueryParameter(name: "stale", value: "true")],
+      grpc: GRPCRequestConfiguration(endpoint: "http://localhost:50051"))
+    let draft = RequestDraftState()
+
+    try draft.apply(request, defaultUserAgent: BiuProductInfo.defaultUserAgent)
+
+    XCTAssertEqual(draft.endpointURL, "http://localhost:50051")
+    XCTAssertEqual(draft.currentRequest().url, "http://localhost:50051")
+    XCTAssertTrue(draft.currentRequest().queryParameters.isEmpty)
+  }
+
+  func testLoadingGRPCRequestMigratesLegacyHeadersToMetadata() throws {
+    let request = RequestDocument(
+      name: "Greeter", protocolName: "grpc", url: "http://localhost:50051",
+      headers: [
+        HeaderField(name: "User-Agent", value: BiuProductInfo.defaultUserAgent),
+        HeaderField(name: "X-Trace-ID", value: "trace-123"),
+      ],
+      grpc: GRPCRequestConfiguration(endpoint: "http://localhost:50051"))
+    let draft = RequestDraftState()
+
+    try draft.apply(request, defaultUserAgent: BiuProductInfo.defaultUserAgent)
+
+    XCTAssertTrue(draft.headers.isEmpty)
+    XCTAssertEqual(draft.grpc.metadata.map(\.name), ["X-Trace-ID"])
+    XCTAssertEqual(draft.currentRequest().grpc?.metadata.map(\.name), ["X-Trace-ID"])
+  }
+
+  func testGRPCTimeoutCancelsTheInFlightOperation() async {
+    do {
+      _ = try await GRPCRequestExecutionService.withTimeout(seconds: 0.01) {
+        try await Task.sleep(for: .seconds(1))
+        return true
+      }
+      XCTFail("Expected the gRPC timeout to be raised")
+    } catch let error as GRPCClientError {
+      guard case .timeout = error else {
+        return XCTFail("Unexpected gRPC error: \(error)")
+      }
+    } catch {
+      XCTFail("Unexpected error: \(error)")
+    }
   }
 
   func testDeletingSelectedCollectionStopsRequestSession() throws {

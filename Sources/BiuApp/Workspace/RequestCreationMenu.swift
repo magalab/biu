@@ -48,10 +48,10 @@ struct RequestCreationActions: View {
       }
 
       Button {
+        onCreate(.grpc)
       } label: {
         Label("gRPC", systemImage: "shippingbox")
       }
-      .disabled(true)
     }
   }
 }

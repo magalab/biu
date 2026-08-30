@@ -10,6 +10,7 @@ final class RequestDraftState {
   var queryParameters: [QueryParameter] = []
   var queryDocument = URLQueryDocument(baseURL: "https://example.com")
   var requestProtocol: RequestProtocol = .http
+  var grpc = GRPCRequestConfiguration()
   var webSocketSubprotocolsText = ""
   var method = HTTPMethod.get
   var requestID = BiuID.uuidv7()
@@ -27,6 +28,9 @@ final class RequestDraftState {
   var requestVariableRows: [VariableRow] = []
   var requestAssertions: [Assertion] = []
   var persistedSignature = ""
+
+  @ObservationIgnored let grpcSecurityScopedResourceAccess =
+    GRPCSecurityScopedResourceAccess()
 
   var automaticContentType: String? {
     guard
@@ -84,31 +88,69 @@ final class RequestDraftState {
     jsonBuilderItems = snapshot.jsonBuilderItems
     jsonBuilderSupported = snapshot.jsonBuilderSupported
     webSocketSubprotocolsText = snapshot.webSocketSubprotocols.joined(separator: ", ")
+    grpc = snapshot.grpc ?? GRPCRequestConfiguration(endpoint: snapshot.url)
+    if loadedProtocol == .grpc {
+      let legacyMetadata = snapshot.headers.filter { header in
+        !(RequestHeaderDefaults.isUserAgent(header.name) && header.value == defaultUserAgent)
+      }.map { header in
+        GRPCMetadataField(
+          id: header.id,
+          name: header.name,
+          value: header.value,
+          enabled: header.enabled,
+          isBinary: header.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased().hasSuffix("-bin"))
+      }
+      grpc.metadata = legacyMetadata + grpc.metadata
+      headers = []
+      endpointURL = grpc.endpoint
+      url = grpc.endpoint
+      queryDocument = URLQueryDocument(baseURL: grpc.endpoint)
+      queryParameters = []
+    }
 
-    if requestProtocol == .sse || requestProtocol == .websocket {
+    if requestProtocol == .grpc {
       method = .get
       bodyMode = .none
       bodyText = ""
+      bodyContentType = ""
+      formFields = []
+      multipartParts = []
+      jsonEditorMode = .raw
+      jsonBuilderItems = []
+      jsonBuilderSupported = false
+    } else if requestProtocol == .sse || requestProtocol == .websocket {
+      method = .get
+      bodyMode = .none
+      bodyText = ""
+      bodyContentType = ""
       formFields = []
       multipartParts = []
     }
+    grpcSecurityScopedResourceAccess.reconcile(
+      paths: requestProtocol == .grpc
+        ? grpc.protoFiles + grpc.importPaths : [])
     persistedSignature = signature(for: currentRequest())
   }
 
   func currentRequest() -> RequestDocument {
     var requestURLDocument = queryDocument
     requestURLDocument.parameters = queryParameters
-    let requestURL = URLQueryEditor().render(requestURLDocument)
+    let requestURL =
+      requestProtocol == .grpc
+      ? endpointURL
+      : URLQueryEditor().render(requestURLDocument)
     return RequestDocumentMapper.document(
       id: requestID, name: requestName, protocolName: requestProtocol.rawValue,
       method: method, url: requestURL,
-      queryParameters: queryParameters, headers: headers,
+      queryParameters: requestProtocol == .grpc ? [] : queryParameters, headers: headers,
       auth: requestAuth, bodyMode: bodyMode, bodyText: bodyText,
       bodyContentType: bodyContentType, formFields: formFields,
       multipartParts: multipartParts, jsonEditorMode: jsonEditorMode,
       jsonBuilderItems: jsonBuilderItems, jsonBuilderSupported: jsonBuilderSupported,
       variables: variableValues(from: requestVariableRows), assertions: requestAssertions,
-      webSocketSubprotocols: parsedWebSocketSubprotocols)
+      webSocketSubprotocols: parsedWebSocketSubprotocols,
+      grpc: requestProtocol == .grpc ? grpcForCurrentRequest() : nil)
   }
 
   func signature(for request: RequestDocument) -> String {
@@ -119,6 +161,13 @@ final class RequestDraftState {
   }
 
   func syncEndpointURL() {
+    if requestProtocol == .grpc {
+      grpc.endpoint = endpointURL
+      url = endpointURL
+      queryDocument = URLQueryDocument(baseURL: endpointURL)
+      queryParameters = []
+      return
+    }
     let parsed = URLQueryEditor().parse(endpointURL)
     let currentSignature = queryParameters.map {
       "\($0.name)\u{1f}\($0.value)\u{1f}\($0.enabled)"
@@ -139,6 +188,12 @@ final class RequestDraftState {
     guard requestProtocol == .http || newMethod == .get else { return false }
     method = newMethod
     return true
+  }
+
+  private func grpcForCurrentRequest() -> GRPCRequestConfiguration {
+    var configuration = grpc
+    configuration.endpoint = endpointURL
+    return configuration
   }
 
   private func variableValues(from rows: [VariableRow]) -> [String: String] {

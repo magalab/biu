@@ -58,8 +58,8 @@ struct BiuSettingsGeneralTab: View {
         VStack(alignment: .leading, spacing: 4) {
           Text(
             copy.text(
-              "Production confirmation only applies to mutating HTTP methods.",
-              "生产环境确认仅适用于会修改数据的 HTTP 方法。"))
+              "Production confirmation applies to mutating HTTP requests and gRPC calls.",
+              "生产环境确认适用于会修改数据的 HTTP 请求以及 gRPC 调用。"))
           Text(
             copy.text(
               "Captured responses are raw bytes and may include cookies, tokens, or other sensitive data.",

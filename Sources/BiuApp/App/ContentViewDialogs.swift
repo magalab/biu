@@ -29,6 +29,8 @@ struct ContentViewDialogs<Content: View, CommandPalette: View>: View {
 
   let comparisonText: String
   let method: HTTPMethod
+  let requestProtocol: RequestProtocol
+  let rpcMethodPath: String?
   let commandPalette: CommandPalette
   let accent: Color
   let surfaceRaised: Color
@@ -79,6 +81,8 @@ struct ContentViewDialogs<Content: View, CommandPalette: View>: View {
     deleteRequestPresented: Binding<Bool>,
     comparisonText: String,
     method: HTTPMethod,
+    requestProtocol: RequestProtocol,
+    rpcMethodPath: String?,
     @ViewBuilder commandPalette: () -> CommandPalette,
     accent: Color,
     surfaceRaised: Color,
@@ -127,6 +131,8 @@ struct ContentViewDialogs<Content: View, CommandPalette: View>: View {
     self._deleteRequestPresented = deleteRequestPresented
     self.comparisonText = comparisonText
     self.method = method
+    self.requestProtocol = requestProtocol
+    self.rpcMethodPath = rpcMethodPath
     self.commandPalette = commandPalette()
     self.accent = accent
     self.surfaceRaised = surfaceRaised
@@ -172,13 +178,27 @@ struct ContentViewDialogs<Content: View, CommandPalette: View>: View {
         Button("Delete Request", role: .destructive, action: onDeleteRequest)
         Button("Cancel", role: .cancel, action: onCancelDeleteRequest)
       }
-      .alert("Send request to production?", isPresented: $isProductionConfirmationPresented) {
+      .alert(
+        requestProtocol == .grpc
+          ? "Send gRPC call to production?" : "Send request to production?",
+        isPresented: $isProductionConfirmationPresented
+      ) {
         Button("Send", role: .destructive, action: onStartSend)
         Button("Cancel", role: .cancel) {}
       } message: {
-        Text(
-          "This is a mutating \(method.rawValue) request targeting the Production environment."
-        )
+        if requestProtocol == .grpc {
+          VStack(alignment: .leading, spacing: 4) {
+            Text("This gRPC call may modify data in the Production environment.")
+            if let rpcMethodPath, !rpcMethodPath.isEmpty {
+              Text(rpcMethodPath)
+                .font(.system(.body, design: .monospaced))
+            }
+          }
+        } else {
+          Text(
+            "This is a mutating \(method.rawValue) request targeting the Production environment."
+          )
+        }
       }
       .confirmationDialog(
         "Delete all fields?", isPresented: $deleteAllPresented, titleVisibility: .visible

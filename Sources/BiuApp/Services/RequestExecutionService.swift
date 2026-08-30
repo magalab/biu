@@ -2,6 +2,7 @@ import BiuCore
 import Foundation
 
 struct RequestExecutionOutput {
+  let protocolName: String
   let status: String
   let statusCode: Int
   let duration: String
@@ -119,7 +120,9 @@ struct RequestExecutionService {
       from: result.headerFields, url: prepared.url)
     let evaluations = AssertionEvaluator().evaluate(
       request.assertions, statusCode: result.statusCode, headers: result.headers,
-      body: result.body, bodyIsTruncated: result.isTruncated)
+      body: result.body, bodyIsTruncated: result.isTruncated
+    )
+    .map { $0.redacted(using: redactor, secrets: secretValues.values) }
     let failures = evaluations.filter { !$0.passed }
     if !failures.isEmpty {
       response +=
@@ -135,6 +138,7 @@ struct RequestExecutionService {
     let truncated = result.isTruncated ? " · response truncated" : ""
     let assertionStatus = failures.isEmpty ? "" : " · \(failures.count) assertion failure(s)"
     return RequestExecutionOutput(
+      protocolName: "HTTP",
       status:
         "\(statusLabel) \(result.statusCode) · \(result.totalBytes) bytes · \(duration)\(truncated)\(assertionStatus)",
       statusCode: result.statusCode,

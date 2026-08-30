@@ -5,6 +5,7 @@ import Observation
 @MainActor
 @Observable
 final class ResponseState {
+  var protocolName = "HTTP"
   var body = ""
   var prettyBody = ""
   var tree: [JSONTreeNode] = []
@@ -26,7 +27,8 @@ final class ResponseState {
   var searchText = ""
   var isSearchPresented = false
 
-  func resetForNewRequest() {
+  func resetForNewRequest(protocolName: String = "HTTP") {
+    self.protocolName = protocolName
     body = ""
     prettyBody = ""
     tree = []
@@ -43,11 +45,12 @@ final class ResponseState {
     bodyMode = .raw
   }
 
-  func resetForSend() {
-    resetForNewRequest()
+  func resetForSend(protocolName: String = "HTTP") {
+    resetForNewRequest(protocolName: protocolName)
   }
 
   func apply(_ output: RequestExecutionOutput) {
+    protocolName = output.protocolName
     statusCode = output.statusCode
     duration = output.duration
     byteCount = output.byteCount
@@ -65,7 +68,8 @@ final class ResponseState {
     tab = .preview
   }
 
-  func clearAfterFailure() {
+  func clearAfterFailure(protocolName: String = "HTTP") {
+    self.protocolName = protocolName
     body = ""
     prettyBody = ""
     tree = []

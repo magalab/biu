@@ -1,4 +1,5 @@
 import BiuCore
+import BiuCoreGRPC
 import Foundation
 import Observation
 
@@ -123,6 +124,8 @@ final class RequestSessionCoordinator {
       startSSE(request: request, context: context)
     case .websocket:
       startWebSocket(request: request, context: context)
+    case .grpc:
+      startGRPC(request: request, context: context)
     }
   }
 
@@ -164,10 +167,10 @@ final class RequestSessionCoordinator {
     responseStorage.cleanupFullResponseSpool(responseState)
   }
 
-  func cleanupForNewRequest() {
+  func cleanupForNewRequest(protocolName: String = "HTTP") {
     responseStorage.cleanupResponsePreview(responseState)
     responseStorage.cleanupFullResponseSpool(responseState)
-    responseState.resetForNewRequest()
+    responseState.resetForNewRequest(protocolName: protocolName)
     reportStatus("Ready")
   }
 
@@ -294,6 +297,59 @@ final class RequestSessionCoordinator {
       webSocketSession.state == .failed
         ? webSocketSession.statusMessage : "WebSocket session started"
     )
+  }
+
+  private func startGRPC(request: RequestDocument, context: RequestSessionContext) {
+    let generation = UUID()
+    requestGeneration = generation
+    isSending = true
+    reportStatus("Loading schema…")
+    responseState.resetForSend(protocolName: "gRPC")
+    responseStorage.cleanupResponsePreview(responseState)
+    responseStorage.cleanupFullResponseSpool(responseState)
+    sendTask = Task { @MainActor [weak self] in
+      guard let self else { return }
+      await self.executeGRPC(request: request, context: context, generation: generation)
+    }
+  }
+
+  private func executeGRPC(
+    request: RequestDocument, context: RequestSessionContext, generation: UUID
+  ) async {
+    defer {
+      if requestGeneration == generation {
+        isSending = false
+        sendTask = nil
+      }
+    }
+
+    do {
+      reportStatus("Sending gRPC…")
+      let output = try await GRPCRequestExecutionService().execute(
+        request: request,
+        environment: context.environment,
+        environmentName: context.environmentName,
+        manifest: context.manifest,
+        workspaceRoot: context.workspaceRoot,
+        proxy: context.proxy,
+        timeout: context.timeout,
+        maxResponseBytes: context.maxResponseBytes)
+      guard requestGeneration == generation else { return }
+      reportStatus(output.status)
+      responseState.apply(output)
+    } catch is CancellationError {
+      guard requestGeneration == generation else { return }
+      reportStatus("Cancelled")
+      responseState.body = "gRPC request cancelled."
+      responseState.statusCode = nil
+    } catch {
+      guard requestGeneration == generation else { return }
+      reportStatus("gRPC failed")
+      responseState.clearAfterFailure(protocolName: "gRPC")
+      responseState.body = error.localizedDescription
+      responseStorage.cleanupResponsePreview(responseState)
+      responseStorage.cleanupFullResponseSpool(responseState)
+    }
   }
 
   private func cookieJar(for context: RequestSessionContext) -> CookieJar {

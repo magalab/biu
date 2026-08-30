@@ -3,6 +3,11 @@ import SwiftUI
 
 struct RequestAssertionsEditor: View {
   @Binding var assertions: [Assertion]
+  let defaultStatusCode: Int
+
+  static func defaultStatusCode(for requestProtocol: RequestProtocol) -> Int {
+    requestProtocol == .grpc ? 0 : 200
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
@@ -15,7 +20,8 @@ struct RequestAssertionsEditor: View {
         }
         Spacer()
         Button {
-          assertions.append(Assertion(target: "status", operatorName: "equals", value: "200"))
+          assertions.append(
+            Assertion(target: "status", operatorName: "equals", value: String(defaultStatusCode)))
         } label: {
           Label("Add assertion", systemImage: "plus")
         }

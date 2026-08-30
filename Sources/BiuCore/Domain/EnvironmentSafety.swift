@@ -19,4 +19,30 @@ public struct EnvironmentSafety: Sendable {
   ) -> Bool {
     isProduction(environmentName) && method != .get && method != .head && method != .options
   }
+
+  /// Returns whether a request should be confirmed before it runs in a production environment.
+  ///
+  /// HTTP methods are meaningful only for HTTP requests. gRPC calls use an RPC service and method;
+  /// their HTTP/2 transport details must not decide whether the user gets a production warning.
+  public func requiresConfirmation(
+    environmentName: String?, request: RequestDocument
+  ) -> Bool {
+    guard isProduction(environmentName) else { return false }
+    switch request.requestProtocol {
+    case .http:
+      return requiresConfirmation(environmentName: environmentName, method: request.method)
+    case .sse:
+      return false
+    case .grpc:
+      // RPC names do not reliably encode whether a call mutates server state. Default to the safe
+      // behavior until the request model has an explicit read-only/mutating classification.
+      return true
+    case .websocket:
+      // The request send action opens the connection; individual messages are sent later from the
+      // session panel and need a separate, message-level confirmation policy.
+      return false
+    case nil:
+      return requiresConfirmation(environmentName: environmentName, method: request.method)
+    }
+  }
 }

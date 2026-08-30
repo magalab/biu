@@ -31,6 +31,8 @@ struct ContentViewPresentationLayer<Content: View, CommandPalette: View>: View {
   let deleteRequestPresented: Binding<Bool>
   let comparisonText: String
   let method: HTTPMethod
+  let requestProtocol: RequestProtocol
+  let rpcMethodPath: String?
   let requestEditorSignature: String
   let commandPalette: CommandPalette
   let accent: Color
@@ -97,6 +99,8 @@ struct ContentViewPresentationLayer<Content: View, CommandPalette: View>: View {
     comparisonText: String,
     method: HTTPMethod,
     requestEditorSignature: String,
+    requestProtocol: RequestProtocol,
+    rpcMethodPath: String?,
     @ViewBuilder commandPalette: () -> CommandPalette,
     accent: Color,
     surfaceRaised: Color,
@@ -157,6 +161,8 @@ struct ContentViewPresentationLayer<Content: View, CommandPalette: View>: View {
     self.deleteRequestPresented = deleteRequestPresented
     self.comparisonText = comparisonText
     self.method = method
+    self.requestProtocol = requestProtocol
+    self.rpcMethodPath = rpcMethodPath
     self.requestEditorSignature = requestEditorSignature
     self.commandPalette = commandPalette()
     self.accent = accent
@@ -242,6 +248,8 @@ struct ContentViewPresentationLayer<Content: View, CommandPalette: View>: View {
       deleteRequestPresented: deleteRequestPresented,
       comparisonText: comparisonText,
       method: method,
+      requestProtocol: requestProtocol,
+      rpcMethodPath: rpcMethodPath,
       commandPalette: { commandPalette },
       accent: accent,
       surfaceRaised: surfaceRaised,

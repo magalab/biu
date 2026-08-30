@@ -14,12 +14,14 @@ public enum RequestProtocol: String, Codable, CaseIterable, Hashable, Sendable {
   case http
   case sse
   case websocket
+  case grpc
 
   public var displayName: String {
     switch self {
     case .http: return "HTTP"
     case .sse: return "SSE"
     case .websocket: return "WebSocket"
+    case .grpc: return "gRPC"
     }
   }
 
@@ -335,6 +337,7 @@ public struct RequestDocument: Codable, Hashable, Sendable {
   public var variables: [String: String]
   public var assertions: [Assertion]
   public var webSocketSubprotocols: [String]
+  public var grpc: GRPCRequestConfiguration?
 
   public var requestProtocol: RequestProtocol? {
     RequestProtocol(rawValue: protocolName.lowercased())
@@ -346,7 +349,7 @@ public struct RequestDocument: Codable, Hashable, Sendable {
     queryParameters: [QueryParameter] = [], headers: [HeaderField] = [],
     auth: AuthDefinition = .init(), body: RequestBody = .none,
     variables: [String: String] = [:], assertions: [Assertion] = [],
-    webSocketSubprotocols: [String] = []
+    webSocketSubprotocols: [String] = [], grpc: GRPCRequestConfiguration? = nil
   ) {
     self.id = id
     self.name = name
@@ -360,11 +363,12 @@ public struct RequestDocument: Codable, Hashable, Sendable {
     self.variables = variables
     self.assertions = assertions
     self.webSocketSubprotocols = webSocketSubprotocols
+    self.grpc = grpc
   }
 
   private enum CodingKeys: String, CodingKey {
     case id, name, protocolName, method, url, queryParameters, headers, auth, body, variables,
-      assertions, webSocketSubprotocols
+      assertions, webSocketSubprotocols, grpc
   }
 
   public init(from decoder: Decoder) throws {
@@ -382,6 +386,7 @@ public struct RequestDocument: Codable, Hashable, Sendable {
     assertions = try container.decode([Assertion].self, forKey: .assertions)
     webSocketSubprotocols =
       try container.decodeIfPresent([String].self, forKey: .webSocketSubprotocols) ?? []
+    grpc = try container.decodeIfPresent(GRPCRequestConfiguration.self, forKey: .grpc)
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -398,5 +403,6 @@ public struct RequestDocument: Codable, Hashable, Sendable {
     try container.encode(variables, forKey: .variables)
     try container.encode(assertions, forKey: .assertions)
     try container.encode(webSocketSubprotocols, forKey: .webSocketSubprotocols)
+    try container.encodeIfPresent(grpc, forKey: .grpc)
   }
 }

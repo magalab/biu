@@ -74,13 +74,23 @@ public struct WorkspaceStore: Sendable {
       index += 1
       destination = collectionURL.appendingPathComponent("\(baseName)-\(index).toml")
     }
-    let requestURL =
-      requestProtocol == .websocket && url == "https://example.com"
-      ? "wss://example.com" : url
+    let requestURL: String
+    switch requestProtocol {
+    case .websocket where url == "https://example.com":
+      requestURL = "wss://example.com"
+    case .grpc where url == "https://example.com":
+      requestURL = "http://localhost:50051"
+    default:
+      requestURL = url
+    }
+    let grpc =
+      requestProtocol == .grpc
+      ? GRPCRequestConfiguration(endpoint: requestURL)
+      : nil
     try writeRequest(
       RequestDocument(
         name: name, protocolName: requestProtocol.rawValue, url: requestURL,
-        headers: [HeaderField(name: "User-Agent", value: defaultUserAgent)]),
+        headers: [HeaderField(name: "User-Agent", value: defaultUserAgent)], grpc: grpc),
       to: destination)
     return destination
   }
@@ -416,13 +426,41 @@ public struct WorkspaceStore: Sendable {
       body = .multipart(parts)
     default: body = .none
     }
+    let grpc: GRPCRequestConfiguration?
+    if protocolName == RequestProtocol.grpc.rawValue {
+      let grpcTable = reader.table("grpc")
+      let metadata = reader.arrayTables("grpc.metadata").compactMap { table -> GRPCMetadataField? in
+        guard let name = table["name"] else { return nil }
+        return GRPCMetadataField(
+          id: table["id"].flatMap(UUID.init(uuidString:)) ?? BiuID.uuidv7(),
+          name: name,
+          value: table["value"] ?? "",
+          enabled: table["enabled"].flatMap(Bool.init) ?? true,
+          isBinary: table["is_binary"].flatMap(Bool.init) ?? name.hasSuffix("-bin"))
+      }
+      grpc = GRPCRequestConfiguration(
+        endpoint: grpcTable["endpoint"] ?? urlString,
+        schemaKind: grpcTable["schema_kind"].flatMap(GRPCSchemaKind.init(rawValue:)) ?? .localProto,
+        protoFiles: reader.tableStringArray("grpc", "proto_files"),
+        importPaths: reader.tableStringArray("grpc", "import_paths"),
+        descriptorSetPath: grpcTable["descriptor_set_path"],
+        service: grpcTable["service"],
+        method: grpcTable["method"],
+        requestJSON: grpcTable["request_json"] ?? "{}",
+        deadlineMilliseconds: grpcTable["deadline_ms"].flatMap(Int.init) ?? 10_000,
+        metadata: metadata,
+        callType: grpcTable["call_type"].flatMap(GRPCCallType.init(rawValue:)),
+        schemaFingerprint: grpcTable["schema_fingerprint"])
+    } else {
+      grpc = nil
+    }
     return RequestDocument(
       id: reader.uuid("id") ?? BiuID.uuidv7(), name: name,
       protocolName: protocolName, method: method, url: urlString,
       queryParameters: queryParameters, headers: headers, auth: auth, body: body,
       variables: reader.table("variables"),
       assertions: assertions,
-      webSocketSubprotocols: reader.stringArray("websocket_subprotocols")
+      webSocketSubprotocols: reader.stringArray("websocket_subprotocols"), grpc: grpc
     )
   }
 
@@ -458,6 +496,44 @@ public struct WorkspaceStore: Sendable {
       let protocols = request.webSocketSubprotocols.map { "\"\(escape($0))\"" }
         .joined(separator: ", ")
       lines.insert("websocket_subprotocols = [\(protocols)]", at: lines.count - 1)
+    }
+    if request.requestProtocol == .grpc, let grpc = request.grpc {
+      lines += [
+        "[grpc]",
+        "endpoint = \"\(escape(grpc.endpoint))\"",
+        "schema_kind = \"\(grpc.schemaKind.rawValue)\"",
+      ]
+      if !grpc.protoFiles.isEmpty {
+        let protoFiles = grpc.protoFiles.map { "\"\(escape($0))\"" }.joined(separator: ", ")
+        lines.append("proto_files = [\(protoFiles)]")
+      }
+      if !grpc.importPaths.isEmpty {
+        let importPaths = grpc.importPaths.map { "\"\(escape($0))\"" }.joined(separator: ", ")
+        lines.append("import_paths = [\(importPaths)]")
+      }
+      if let descriptorSetPath = grpc.descriptorSetPath {
+        lines.append("descriptor_set_path = \"\(escape(descriptorSetPath))\"")
+      }
+      if let service = grpc.service { lines.append("service = \"\(escape(service))\"") }
+      if let method = grpc.method { lines.append("method = \"\(escape(method))\"") }
+      lines.append("request_json = \"\(escape(grpc.requestJSON))\"")
+      if let deadlineMilliseconds = grpc.deadlineMilliseconds {
+        lines.append("deadline_ms = \(deadlineMilliseconds)")
+      }
+      if let callType = grpc.callType { lines.append("call_type = \"\(callType.rawValue)\"") }
+      if let fingerprint = grpc.schemaFingerprint {
+        lines.append("schema_fingerprint = \"\(escape(fingerprint))\"")
+      }
+      lines.append("")
+      for metadata in grpc.metadata {
+        lines += [
+          "[[grpc.metadata]]", "id = \"\(metadata.id.uuidString.lowercased())\"",
+          "name = \"\(escape(metadata.name))\"", "value = \"\(escape(metadata.value))\"",
+          "enabled = \(metadata.enabled)",
+        ]
+        if metadata.isBinary { lines.append("is_binary = true") }
+        lines.append("")
+      }
     }
     for parameter in request.queryParameters {
       lines += [
@@ -571,6 +647,19 @@ public struct WorkspaceStore: Sendable {
       return assertion
     }
     redacted.webSocketSubprotocols = request.webSocketSubprotocols.map { _ in "<redacted>" }
+    redacted.grpc = request.grpc.map { grpc in
+      var grpc = grpc
+      grpc.endpoint = Redactor().redactURL(grpc.endpoint)
+      grpc.requestJSON = "<redacted>"
+      grpc.metadata = grpc.metadata.map { metadata in
+        var metadata = metadata
+        if metadata.isBinary || Self.isSensitiveFieldName(metadata.name) {
+          metadata.value = "<redacted>"
+        }
+        return metadata
+      }
+      return grpc
+    }
     return redacted
   }
 
