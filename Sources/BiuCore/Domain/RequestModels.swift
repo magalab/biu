@@ -64,10 +64,10 @@ public struct HeaderField: Identifiable, Codable, Hashable, Sendable {
 
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
-    id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? BiuID.uuidv7()
+    id = try container.decode(UUID.self, forKey: .id)
     name = try container.decode(String.self, forKey: .name)
     value = try container.decode(String.self, forKey: .value)
-    enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+    enabled = try container.decode(Bool.self, forKey: .enabled)
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -114,10 +114,10 @@ public struct FormField: Identifiable, Codable, Hashable, Sendable {
 
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
-    id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? BiuID.uuidv7()
+    id = try container.decode(UUID.self, forKey: .id)
     name = try container.decode(String.self, forKey: .name)
-    value = try container.decodeIfPresent(String.self, forKey: .value) ?? ""
-    enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+    value = try container.decode(String.self, forKey: .value)
+    enabled = try container.decode(Bool.self, forKey: .enabled)
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -131,32 +131,19 @@ public struct FormField: Identifiable, Codable, Hashable, Sendable {
 
 public enum RequestBody: Codable, Hashable, Sendable {
   case none
-  case text(String, contentType: String?)
   case json(String)
   case form([FormField])
   case multipart([MultipartPart])
 
-  private enum CodingKeys: String, CodingKey { case kind, value, contentType, fields, parts }
-  private enum Kind: String, Codable { case none, text, json, form, multipart }
+  private enum CodingKeys: String, CodingKey { case kind, value, fields, parts }
+  private enum Kind: String, Codable { case none, json, form, multipart }
 
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     switch try c.decode(Kind.self, forKey: .kind) {
     case .none: self = .none
-    case .text:
-      self = .text(
-        try c.decode(String.self, forKey: .value),
-        contentType: try c.decodeIfPresent(String.self, forKey: .contentType))
     case .json: self = .json(try c.decode(String.self, forKey: .value))
-    case .form:
-      if let fields = try? c.decode([FormField].self, forKey: .fields) {
-        self = .form(fields)
-      } else {
-        let legacy = try c.decode([String: String].self, forKey: .fields)
-        self = .form(
-          legacy.map { FormField(name: $0.key, value: $0.value) }
-            .sorted { $0.name < $1.name })
-      }
+    case .form: self = .form(try c.decode([FormField].self, forKey: .fields))
     case .multipart: self = .multipart(try c.decode([MultipartPart].self, forKey: .parts))
     }
   }
@@ -165,10 +152,6 @@ public enum RequestBody: Codable, Hashable, Sendable {
     var c = encoder.container(keyedBy: CodingKeys.self)
     switch self {
     case .none: try c.encode(Kind.none, forKey: .kind)
-    case .text(let value, let contentType):
-      try c.encode(Kind.text, forKey: .kind)
-      try c.encode(value, forKey: .value)
-      try c.encodeIfPresent(contentType, forKey: .contentType)
     case .json(let value):
       try c.encode(Kind.json, forKey: .kind)
       try c.encode(value, forKey: .value)
@@ -211,13 +194,13 @@ public struct MultipartPart: Identifiable, Codable, Hashable, Sendable {
 
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
-    id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? BiuID.uuidv7()
+    id = try container.decode(UUID.self, forKey: .id)
     name = try container.decode(String.self, forKey: .name)
     value = try container.decodeIfPresent(String.self, forKey: .value)
     filePath = try container.decodeIfPresent(String.self, forKey: .filePath)
     contentType = try container.decodeIfPresent(String.self, forKey: .contentType)
     valueKind = try container.decodeIfPresent(String.self, forKey: .valueKind)
-    enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+    enabled = try container.decode(Bool.self, forKey: .enabled)
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -246,6 +229,8 @@ public struct AuthDefinition: Codable, Hashable, Sendable {
   public var location: String?
   public var enabled: Bool
 
+  public static let supportedKinds: Set<String> = ["none", "bearer", "basic", "api-key"]
+
   public init(
     kind: String = "none", token: String? = nil, username: String? = nil, password: String? = nil,
     key: String? = nil, value: String? = nil, location: String? = nil, enabled: Bool = true
@@ -262,14 +247,20 @@ public struct AuthDefinition: Codable, Hashable, Sendable {
 
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
-    kind = try container.decodeIfPresent(String.self, forKey: .kind) ?? "none"
+    kind = try container.decode(String.self, forKey: .kind)
     token = try container.decodeIfPresent(String.self, forKey: .token)
     username = try container.decodeIfPresent(String.self, forKey: .username)
     password = try container.decodeIfPresent(String.self, forKey: .password)
     key = try container.decodeIfPresent(String.self, forKey: .key)
     value = try container.decodeIfPresent(String.self, forKey: .value)
     location = try container.decodeIfPresent(String.self, forKey: .location)
-    enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+    enabled = try container.decode(Bool.self, forKey: .enabled)
+  }
+
+  public func validate() throws {
+    guard Self.supportedKinds.contains(kind.lowercased()) else {
+      throw BiuError.unsupported("Unsupported authorization type '\(kind)'")
+    }
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -307,7 +298,7 @@ public struct Assertion: Codable, Hashable, Identifiable, Sendable {
 
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
-    id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? BiuID.uuidv7()
+    id = try container.decode(UUID.self, forKey: .id)
     target = try container.decode(String.self, forKey: .target)
     path = try container.decodeIfPresent(String.self, forKey: .path)
     operatorName = try container.decode(String.self, forKey: .operatorName)
@@ -384,8 +375,7 @@ public struct RequestDocument: Codable, Hashable, Sendable {
     body = try container.decode(RequestBody.self, forKey: .body)
     variables = try container.decode([String: String].self, forKey: .variables)
     assertions = try container.decode([Assertion].self, forKey: .assertions)
-    webSocketSubprotocols =
-      try container.decodeIfPresent([String].self, forKey: .webSocketSubprotocols) ?? []
+    webSocketSubprotocols = try container.decode([String].self, forKey: .webSocketSubprotocols)
     grpc = try container.decodeIfPresent(GRPCRequestConfiguration.self, forKey: .grpc)
   }
 

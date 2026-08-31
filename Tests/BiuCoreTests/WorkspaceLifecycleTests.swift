@@ -24,6 +24,18 @@ final class WorkspaceLifecycleTests: XCTestCase {
     XCTAssertEqual(try store.loadManifest(from: root).requestOrder, manifest.requestOrder)
   }
 
+  func testManifestRequiresSchemaVersionAndID() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let manifestURL = root.appendingPathComponent("workspace.toml")
+    try Data("name = \"Demo\"\n".utf8).write(to: manifestURL)
+
+    XCTAssertThrowsError(try WorkspaceStore().loadManifest(from: root)) { error in
+      XCTAssertTrue(String(describing: error).contains("schema_version"))
+    }
+  }
+
   func testCreateWorkspaceRejectsExistingWorkspace() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }

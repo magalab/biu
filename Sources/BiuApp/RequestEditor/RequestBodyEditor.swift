@@ -5,7 +5,6 @@ import SwiftUI
 enum BodyMode: String, CaseIterable {
   case none = "No Body"
   case json = "JSON"
-  case text = "Text"
   case form = "Form"
   case multipart = "Form Data"
 }
@@ -118,12 +117,6 @@ struct RequestBodyEditor: View {
           .buttonStyle(.plain)
           .frame(maxWidth: .infinity)
         }
-        if bodyMode == .text {
-          Divider().padding(.vertical, 4)
-          Text("Legacy Text body")
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 10)
-        }
       }
       .padding(8)
       .frame(width: 180)
@@ -169,14 +162,6 @@ struct RequestBodyEditor: View {
         dividerColor: dividerColor,
         onDeleteAll: onDeleteAllMultipartParts,
         onChooseFile: onChooseMultipartFile)
-    case .text:
-      TextEditor(text: $bodyText)
-        .font(.system(.body, design: .monospaced))
-        .autocorrectionDisabled(true)
-        .scrollContentBackground(.hidden)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(8)
-        .background(surfaceRaised)
     }
   }
 

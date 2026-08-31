@@ -102,10 +102,6 @@ struct RequestEditorWorkspaceView: View {
       VStack(spacing: 0) {
         requestToolbar
         Divider()
-        if requestProtocol == .websocket {
-          webSocketConfigurationNotice
-          Divider()
-        }
         requestTabs
         Divider()
         requestTabContent
@@ -137,6 +133,11 @@ struct RequestEditorWorkspaceView: View {
       }
       if requestProtocol == .grpc {
         captureFullResponse = false
+      }
+    }
+    .onChange(of: method) { _, _ in
+      if !visibleRequestTabs.contains(requestTab) {
+        requestTab = .params
       }
     }
     .onDisappear {
@@ -175,57 +176,13 @@ struct RequestEditorWorkspaceView: View {
       headerCount: headerCount,
       variableCount: variableCount,
       assertionCount: assertionCount,
-      bodyEnabled: isBodyTabEnabled,
       surface: surface,
       surfaceRaised: surfaceRaised,
       accent: accent)
   }
 
   private var visibleRequestTabs: [RequestTab] {
-    RequestTab.visibleTabs(for: requestProtocol)
-  }
-
-  private var webSocketConfigurationNotice: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      HStack(spacing: 10) {
-        Image(systemName: "network")
-          .foregroundStyle(Color(red: 0.16, green: 0.64, blue: 0.58))
-        VStack(alignment: .leading, spacing: 2) {
-          Text("WebSocket connection")
-            .font(.subheadline.weight(.semibold))
-          Text("Configure the handshake here. Send messages in the Session panel.")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-        }
-        Spacer()
-        Text("GET")
-          .font(.system(.caption, design: .monospaced).weight(.bold))
-          .foregroundStyle(.secondary)
-          .padding(.horizontal, 8)
-          .padding(.vertical, 4)
-          .background(surfaceRaised)
-          .clipShape(.rect(cornerRadius: 5))
-      }
-      HStack(spacing: 10) {
-        Text("Subprotocols")
-          .font(.caption.weight(.semibold))
-          .foregroundStyle(.secondary)
-          .frame(width: 92, alignment: .leading)
-        TextField("Optional, comma-separated, e.g. chat", text: $webSocketSubprotocolsText)
-          .textFieldStyle(.roundedBorder)
-          .autocorrectionDisabled(true)
-        Text("Sent during handshake")
-          .font(.caption)
-          .foregroundStyle(.tertiary)
-      }
-    }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 10)
-    .background(surface)
-  }
-
-  private var isBodyTabEnabled: Bool {
-    requestProtocol == .grpc || (requestProtocol == .http && method != .get)
+    RequestTab.visibleTabs(for: requestProtocol, method: method)
   }
 
   @ViewBuilder
@@ -235,6 +192,7 @@ struct RequestEditorWorkspaceView: View {
       requestProtocol: requestProtocol,
       method: method,
       grpc: $grpc,
+      webSocketSubprotocolsText: $webSocketSubprotocolsText,
       request: request,
       environment: environment,
       manifest: manifest,

@@ -70,12 +70,12 @@ struct ResponsePanelHeader: View {
 
   private var tabs: some View {
     HStack(spacing: 0) {
-      ForEach(ResponseTab.allCases, id: \.self) { tab in
+      ForEach(ResponseTab.visibleTabs(for: protocolName), id: \.self) { tab in
         Button {
           responseTab = tab
         } label: {
           HStack(spacing: 7) {
-            Text(LocalizedStringKey(tab.rawValue))
+            Text(LocalizedStringKey(tab.title(for: protocolName)))
             tabBadge(tab)
           }
           .font(.callout.weight(responseTab == tab ? .semibold : .regular))

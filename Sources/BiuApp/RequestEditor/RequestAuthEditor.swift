@@ -135,8 +135,28 @@ struct RequestAuthEditor: View {
       default:
         EmptyView()
       }
+      if showsHeaderPrecedenceNote {
+        Label(
+          "Generated authentication values take precedence over a matching header.",
+          systemImage: "info.circle"
+        )
+        .font(.caption)
+        .foregroundStyle(.secondary)
+      }
     }
     .padding(18)
+  }
+
+  private var showsHeaderPrecedenceNote: Bool {
+    guard auth.enabled else { return false }
+    switch auth.kind {
+    case "bearer", "basic":
+      return true
+    case "api-key":
+      return (auth.location ?? "header") == "header"
+    default:
+      return false
+    }
   }
 
   private var authTypeTitle: String {

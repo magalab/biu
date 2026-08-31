@@ -19,6 +19,7 @@ struct VariableRow: Identifiable, Hashable, Sendable {
 
 struct RequestVariablesEditor: View {
   @Binding var requestVariables: [VariableRow]
+  let note: LocalizedStringKey
   let accent: Color
   let surface: Color
   let surfaceRaised: Color
@@ -29,7 +30,7 @@ struct RequestVariablesEditor: View {
     VariableRowsEditor(
       rows: $requestVariables,
       title: "Request variables",
-      note: "Saved with this request. Use {{name}} in the URL, headers, or body.",
+      note: note,
       accent: accent,
       surface: surface,
       surfaceRaised: surfaceRaised,

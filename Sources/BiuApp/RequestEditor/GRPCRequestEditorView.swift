@@ -111,38 +111,32 @@ struct GRPCRequestEditorView: View {
       HStack {
         sectionTitle("Schema source", systemImage: "doc.text.magnifyingglass")
         Spacer()
-        if configuration.schemaKind != .descriptorSet {
-          Button {
-            refreshSchema()
-          } label: {
-            if isSchemaLoading {
-              Label("Loading schema...", systemImage: "arrow.triangle.2.circlepath")
-            } else if configuration.schemaKind == .serverReflection {
-              Label("Discover services", systemImage: "arrow.clockwise")
-            } else {
-              Label("Refresh schema", systemImage: "arrow.clockwise")
-            }
+        Button {
+          refreshSchema()
+        } label: {
+          if isSchemaLoading {
+            Label("Loading schema...", systemImage: "arrow.triangle.2.circlepath")
+          } else if configuration.schemaKind == .serverReflection {
+            Label("Discover services", systemImage: "arrow.clockwise")
+          } else {
+            Label("Refresh schema", systemImage: "arrow.clockwise")
           }
-          .buttonStyle(.borderless)
-          .disabled(isSchemaLoading || !canLoadSchema)
         }
+        .buttonStyle(.borderless)
+        .disabled(isSchemaLoading || !canLoadSchema)
       }
 
-      if configuration.schemaKind != .descriptorSet {
-        Picker("Schema source", selection: $configuration.schemaKind) {
-          ForEach(GRPCSchemaKind.allCases, id: \.self) { kind in
-            Text(LocalizedStringKey(kind.displayName)).tag(kind)
-          }
+      Picker("Schema source", selection: $configuration.schemaKind) {
+        ForEach(GRPCSchemaKind.allCases, id: \.self) { kind in
+          Text(LocalizedStringKey(kind.displayName)).tag(kind)
         }
-        .pickerStyle(.segmented)
-        .accessibilityLabel("gRPC schema source")
       }
+      .pickerStyle(.segmented)
+      .accessibilityLabel("gRPC schema source")
 
       switch configuration.schemaKind {
       case .localProto:
         localProtoSource
-      case .descriptorSet:
-        legacyDescriptorSource
       case .serverReflection:
         reflectionSource
       }
@@ -251,27 +245,6 @@ struct GRPCRequestEditorView: View {
     )
     .font(.callout)
     .foregroundStyle(proxyConfigured ? .orange : .secondary)
-  }
-
-  private var legacyDescriptorSource: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Label(
-        "This request uses the legacy Descriptor set source.",
-        systemImage: "info.circle"
-      )
-      .font(.callout)
-      .foregroundStyle(.secondary)
-      Text("Choose Proto files or Server Reflection to use the current request-panel workflow.")
-        .font(.caption)
-        .foregroundStyle(.secondary)
-      Button("Switch to Proto files") {
-        configuration.schemaKind = .localProto
-        configuration.descriptorSetPath = nil
-        schemaCatalog = nil
-        schemaError = nil
-      }
-      .buttonStyle(.borderless)
-    }
   }
 
   private var methodSection: some View {
@@ -542,8 +515,6 @@ struct GRPCRequestEditorView: View {
     switch configuration.schemaKind {
     case .localProto:
       return !configuration.protoFiles.isEmpty
-    case .descriptorSet:
-      return false
     case .serverReflection:
       return !proxyConfigured
         && !configuration.endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -753,7 +724,6 @@ struct GRPCRequestEditorView: View {
         configuration.protoFiles = Self.unique(configuration.protoFiles + paths)
         configuration.importPaths = Self.unique(
           configuration.importPaths + parentDirectories.map(\.path))
-        configuration.descriptorSetPath = nil
         configuration.schemaKind = .localProto
       case .importDirectory:
         securityScopedResourceAccess.retain(urls)

@@ -169,7 +169,6 @@ struct RequestEditorContainerView: View {
       return draft.grpc.metadata.filter(\.enabled).count
     }
     return draft.headers.filter(\.enabled).count
-      + (draft.requestProtocol == .http ? 1 : 0)
       + (draft.automaticContentType == nil ? 0 : 1)
   }
 }

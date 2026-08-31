@@ -7,6 +7,19 @@ enum ResponseTab: String, CaseIterable {
   case headers = "Response Headers"
   case cookies = "Cookies"
   case tests = "Tests"
+
+  static func visibleTabs(for protocolName: String) -> [ResponseTab] {
+    protocolName.caseInsensitiveCompare("gRPC") == .orderedSame
+      ? [.preview, .headers, .tests]
+      : allCases
+  }
+
+  func title(for protocolName: String) -> String {
+    if self == .headers && protocolName.caseInsensitiveCompare("gRPC") == .orderedSame {
+      return "Metadata"
+    }
+    return rawValue
+  }
 }
 
 enum ResponseBodyMode: String, CaseIterable {
@@ -94,6 +107,11 @@ struct ResponsePanelView: View {
     .onChange(of: responseTab) { _, _ in
       isSearchPresented = false
       searchText = ""
+    }
+    .onChange(of: protocolName) { _, _ in
+      if !visibleResponseTabs.contains(responseTab) {
+        responseTab = .preview
+      }
     }
   }
 
@@ -230,6 +248,10 @@ struct ResponsePanelView: View {
 
   private var effectiveBodyMode: ResponseBodyMode {
     availableBodyModes.contains(bodyMode) ? bodyMode : .raw
+  }
+
+  private var visibleResponseTabs: [ResponseTab] {
+    ResponseTab.visibleTabs(for: protocolName)
   }
 
   private var filteredHeaderRows: [ResponseHeaderRow] {

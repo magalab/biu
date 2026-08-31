@@ -10,6 +10,7 @@ struct RequestEditorTabContentView: View {
   let requestProtocol: RequestProtocol
   let method: HTTPMethod
   @Binding var grpc: GRPCRequestConfiguration
+  @Binding var webSocketSubprotocolsText: String
   let request: RequestDocument
   let environment: BiuCore.Environment?
   let manifest: WorkspaceManifest?
@@ -105,7 +106,6 @@ struct RequestEditorTabContentView: View {
     } else {
       RequestHeadersEditor(
         headers: $headers,
-        automaticAccept: requestProtocol == .http ? RequestHeaderDefaults.acceptValue : nil,
         automaticContentType: automaticContentType,
         accent: accent,
         surface: surfaceRaised,
@@ -124,6 +124,7 @@ struct RequestEditorTabContentView: View {
   private var variablesEditor: some View {
     RequestVariablesEditor(
       requestVariables: $requestVariableRows,
+      note: variableNote,
       accent: accent,
       surface: surface,
       surfaceRaised: surfaceRaised,
@@ -136,6 +137,8 @@ struct RequestEditorTabContentView: View {
       url: $url,
       queryDocument: $queryDocument,
       parameters: $queryParameters,
+      webSocketSubprotocolsText: $webSocketSubprotocolsText,
+      showsWebSocketSubprotocols: requestProtocol == .websocket,
       accent: accent,
       surface: surface,
       surfaceRaised: surfaceRaised,
@@ -143,6 +146,22 @@ struct RequestEditorTabContentView: View {
       borderColor: borderColor,
       dividerColor: dividerColor,
       onDeleteAll: onDeleteAllQueryParameters)
+  }
+
+  private var variableNote: LocalizedStringKey {
+    switch requestProtocol {
+    case .http:
+      return
+        "Saved with this request. Use {{name}} in the URL, query parameters, headers, or body."
+    case .sse:
+      return "Saved with this request. Use {{name}} in the URL, query parameters, or headers."
+    case .websocket:
+      return
+        "Saved with this request. Use {{name}} in the URL, query parameters, headers, or subprotocols."
+    case .grpc:
+      return
+        "Saved with this request. Use {{name}} in the endpoint, metadata, RPC selection, or message."
+    }
   }
 
   private var grpcConfigurationEditor: some View {

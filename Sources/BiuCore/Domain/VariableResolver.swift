@@ -84,6 +84,9 @@ public struct RequestPreparer: Sendable {
     guard request.requestProtocol == .grpc, let configuration = request.grpc else {
       throw BiuError.validation("Request does not contain a gRPC configuration")
     }
+    guard request.headers.isEmpty else {
+      throw BiuError.validation("gRPC requests use metadata instead of HTTP headers")
+    }
     let resolver = VariableResolver()
     let scopes = [
       runtimeOverrides, request.variables, environment?.values ?? [:], workspaceDefaults,
@@ -97,7 +100,7 @@ public struct RequestPreparer: Sendable {
     }
     let requestJSON = try resolver.resolve(
       configuration.requestJSON, scopes: scopes, secretLookup: secretLookup)
-    var metadata = try configuration.metadata.filter(\.enabled).map { field in
+    let metadata = try configuration.metadata.filter(\.enabled).map { field in
       var resolved = field
       resolved.name = try resolver.resolve(field.name, scopes: scopes, secretLookup: secretLookup)
         .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -109,20 +112,6 @@ public struct RequestPreparer: Sendable {
         throw BiuError.validation("gRPC metadata values cannot contain newlines")
       }
       return resolved
-    }
-    for header in request.headers where header.enabled {
-      let name = header.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-      guard HTTPHeaderValidation.isValidName(name) else {
-        throw BiuError.validation("Invalid gRPC metadata name")
-      }
-      try GRPCRequestConfiguration.validateMetadataName(name, isBinary: name.hasSuffix("-bin"))
-      let value = try resolver.resolve(
-        header.value, scopes: scopes, secretLookup: secretLookup)
-      guard HTTPHeaderValidation.isValidValue(value) else {
-        throw BiuError.validation("Invalid gRPC metadata value for '\(name)'")
-      }
-      metadata.append(
-        GRPCMetadataField(name: name, value: value, isBinary: name.hasSuffix("-bin")))
     }
     let service = try configuration.service.map {
       try resolver.resolve($0, scopes: scopes, secretLookup: secretLookup)
@@ -199,6 +188,9 @@ public struct RequestPreparer: Sendable {
     secretLookup: @escaping VariableResolver.SecretLookup = { _ in nil },
     fileBaseURL: URL? = nil, includeAuthentication: Bool
   ) throws -> PreparedRequest {
+    if includeAuthentication {
+      try request.auth.validate()
+    }
     let resolver = VariableResolver()
     let scopes = [
       runtimeOverrides, request.variables, environment?.values ?? [:], workspaceDefaults,
@@ -245,12 +237,10 @@ public struct RequestPreparer: Sendable {
     }
     var body: Data?
     var contentType: String?
-    switch request.body {
+    let bodyToPrepare: RequestBody =
+      request.requestProtocol == .http && request.method == .get ? .none : request.body
+    switch bodyToPrepare {
     case .none: body = nil
-    case .text(let value, let type):
-      body = try resolver.resolve(value, scopes: scopes, secretLookup: secretLookup).data(
-        using: .utf8)
-      contentType = type
     case .json(let value):
       let resolved = try resolver.resolve(value, scopes: scopes, secretLookup: secretLookup)
       guard let jsonData = resolved.data(using: .utf8),
@@ -327,16 +317,18 @@ public struct RequestPreparer: Sendable {
       switch request.auth.kind.lowercased() {
       case "bearer":
         if let token = request.auth.token {
-          headers["Authorization"] =
-            "Bearer \(try resolver.resolve(token, scopes: scopes, secretLookup: secretLookup))"
+          Self.setHeader(
+            "Bearer \(try resolver.resolve(token, scopes: scopes, secretLookup: secretLookup))",
+            named: "Authorization", in: &headers)
         }
       case "basic":
         let username = try resolver.resolve(
           request.auth.username ?? "", scopes: scopes, secretLookup: secretLookup)
         let password = try resolver.resolve(
           request.auth.password ?? "", scopes: scopes, secretLookup: secretLookup)
-        headers["Authorization"] =
-          "Basic \(Data("\(username):\(password)".utf8).base64EncodedString())"
+        Self.setHeader(
+          "Basic \(Data("\(username):\(password)".utf8).base64EncodedString())",
+          named: "Authorization", in: &headers)
       case "api-key":
         guard let key = request.auth.key, let value = request.auth.value else {
           throw BiuError.validation("API key auth requires key and value")
@@ -357,9 +349,11 @@ public struct RequestPreparer: Sendable {
           guard HTTPHeaderValidation.isValidValue(resolvedValue) else {
             throw BiuError.validation("Invalid API key header value")
           }
-          headers[headerName] = resolvedValue
+          Self.setHeader(resolvedValue, named: headerName, in: &headers)
         }
-      default: break
+      case "none": break
+      default:
+        throw BiuError.unsupported("Unsupported authorization type '\(request.auth.kind)'")
       }
     }
     if let contentType,
@@ -375,6 +369,17 @@ public struct RequestPreparer: Sendable {
     return PreparedRequest(
       id: request.id, method: request.method, url: preparedURL, headers: headers, body: body,
       contentType: contentType)
+  }
+
+  private static func setHeader(
+    _ value: String, named name: String, in headers: inout [String: String]
+  ) {
+    for existingName in headers.keys.filter({
+      $0.caseInsensitiveCompare(name) == .orderedSame
+    }) {
+      headers.removeValue(forKey: existingName)
+    }
+    headers[name] = value
   }
 
   private static func formEncode(_ value: String) -> String {

@@ -15,7 +15,7 @@ final class CurlExporterTests: XCTestCase {
     XCTAssertFalse(command.contains("{{"))
   }
 
-  func testExportsSanitizedCurlForBodyAndSecretReferences() {
+  func testExportsSanitizedCurlForBodyAndSecretReferences() throws {
     let request = RequestDocument(
       name: "Create user", method: .post, url: "https://example.com/users?token=plain-token",
       headers: [
@@ -25,7 +25,7 @@ final class CurlExporterTests: XCTestCase {
       auth: AuthDefinition(kind: "bearer", token: "{{secret:api_token}}"),
       body: .json(#"{"name":"{{secret:display_name}}"}"#))
 
-    let command = CurlExporter().export(request, secretValues: ["actual-secret"])
+    let command = try CurlExporter().export(request, secretValues: ["actual-secret"])
 
     XCTAssertTrue(command.hasPrefix("curl --request 'POST'"))
     XCTAssertTrue(command.contains("'Authorization: <redacted>'"))
@@ -36,7 +36,7 @@ final class CurlExporterTests: XCTestCase {
     XCTAssertFalse(command.contains("{{secret:"))
   }
 
-  func testExportsIndependentQueryParameters() {
+  func testExportsIndependentQueryParameters() throws {
     let request = RequestDocument(
       name: "Query", url: "https://example.com/search?old=remove",
       queryParameters: [
@@ -44,7 +44,7 @@ final class CurlExporterTests: XCTestCase {
         QueryParameter(name: "disabled", value: "yes", enabled: false),
       ])
 
-    let command = CurlExporter().export(request)
+    let command = try CurlExporter().export(request)
 
     XCTAssertTrue(command.contains("https://example.com/search?tag=one"))
     XCTAssertFalse(command.contains("old=remove"))

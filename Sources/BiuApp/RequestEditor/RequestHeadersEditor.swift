@@ -3,7 +3,6 @@ import SwiftUI
 
 struct RequestHeadersEditor: View {
   @Binding var headers: [HeaderField]
-  let automaticAccept: String?
   let automaticContentType: String?
   let accent: Color
   let surface: Color
@@ -38,16 +37,13 @@ struct RequestHeadersEditor: View {
         .padding(.bottom, 14)
 
         columnHeader
-        if let automaticAccept {
-          automaticAcceptRow(automaticAccept)
-        }
         ForEach(headers) { header in
           headerRow(header)
         }
         if let automaticContentType {
           automaticContentTypeRow(automaticContentType)
         }
-        if headers.isEmpty && automaticAccept == nil {
+        if headers.isEmpty && automaticContentType == nil {
           Text("No headers")
             .frame(maxWidth: .infinity, minHeight: 64)
             .foregroundStyle(.secondary)
@@ -156,31 +152,6 @@ struct RequestHeadersEditor: View {
     } isTargeted: { isTargeted in
       headerDropTarget = isTargeted ? header.id : nil
     }
-  }
-
-  private func automaticAcceptRow(_ value: String) -> some View {
-    HStack(spacing: 12) {
-      Image(systemName: "lock.fill")
-        .foregroundStyle(accent)
-        .frame(width: 22)
-      Text(RequestHeaderDefaults.acceptName)
-        .frame(width: headerNameWidth, alignment: .leading)
-      Text(value)
-        .font(.system(.body, design: .monospaced))
-        .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity, alignment: .leading)
-      Text("Fixed")
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .frame(width: 44)
-      Color.clear.frame(width: 28)
-    }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 8)
-    .frame(maxWidth: .infinity)
-    .background(surface)
-    .overlay(alignment: .bottom) { dividerColor.frame(height: 1) }
-    .help("Accept is fixed to */* for HTTP requests")
   }
 
   private func automaticContentTypeRow(_ value: String) -> some View {

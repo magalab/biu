@@ -284,7 +284,6 @@ struct RequestTabsView: View {
   let headerCount: Int
   let variableCount: Int
   let assertionCount: Int
-  let bodyEnabled: Bool
   let surface: Color
   let surfaceRaised: Color
   let accent: Color
@@ -313,8 +312,6 @@ struct RequestTabsView: View {
           }
         }
         .buttonStyle(.plain)
-        .disabled(tab == .body && !bodyEnabled)
-        .opacity(tab == .body && !bodyEnabled ? 0.45 : 1)
         .contentShape(Rectangle())
         .onHover { isHovered in
           hoveredTab = isHovered ? tab : nil
@@ -349,9 +346,14 @@ struct RequestTabsView: View {
 }
 
 extension RequestTab {
-  static func visibleTabs(for requestProtocol: RequestProtocol) -> [RequestTab] {
+  static func visibleTabs(
+    for requestProtocol: RequestProtocol, method: HTTPMethod
+  ) -> [RequestTab] {
     allCases.filter { tab in
       if tab == .auth && requestProtocol != .http {
+        return false
+      }
+      if requestProtocol == .http && method == .get && tab == .body {
         return false
       }
       if (requestProtocol == .sse || requestProtocol == .websocket)
@@ -364,6 +366,7 @@ extension RequestTab {
   }
 
   fileprivate func title(for requestProtocol: RequestProtocol) -> String {
+    if requestProtocol == .websocket, self == .params { return "Connection" }
     guard requestProtocol == .grpc else { return rawValue }
     switch self {
     case .params: return "RPC"

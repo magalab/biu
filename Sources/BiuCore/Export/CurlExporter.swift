@@ -5,7 +5,8 @@ public struct CurlExporter: Sendable {
 
   public func export(
     _ request: RequestDocument, includeSecrets: Bool = false, secretValues: [String] = []
-  ) -> String {
+  ) throws -> String {
+    try request.auth.validate()
     var arguments = ["curl", "--request", shellQuote(request.method.rawValue)]
     var url = documentURL(
       request, includeSecrets: includeSecrets, secretValues: secretValues)
@@ -53,7 +54,9 @@ public struct CurlExporter: Sendable {
             exportedHeaders.append((key, safeValue))
           }
         }
-      default: break
+      case "none": break
+      default:
+        throw BiuError.unsupported("Unsupported authorization type '\(request.auth.kind)'")
       }
     }
 
@@ -113,15 +116,6 @@ public struct CurlExporter: Sendable {
       break
     case .json(let value):
       appendContentTypeIfNeeded("application/json", to: &arguments, headers: headers)
-      arguments += [
-        "--data-raw",
-        shellQuote(
-          sanitizeValue(value, includeSecrets: includeSecrets, secretValues: secretValues)),
-      ]
-    case .text(let value, let contentType):
-      if let contentType {
-        appendContentTypeIfNeeded(contentType, to: &arguments, headers: headers)
-      }
       arguments += [
         "--data-raw",
         shellQuote(

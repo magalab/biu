@@ -4,6 +4,17 @@ import XCTest
 @testable import BiuCore
 
 final class HTTPTests: XCTestCase {
+  func testHTTPTransportDoesNotAttachBodyToGET() throws {
+    let request = PreparedRequest(
+      id: BiuID.uuidv7(), method: .get, url: URL(string: "https://example.com")!,
+      headers: [:], body: Data("stale".utf8))
+
+    let urlRequest = try HTTPTransportSupport.makeURLRequest(
+      from: request, timeout: 30, cookieJar: nil)
+
+    XCTAssertNil(urlRequest.httpBody)
+  }
+
   func testHTTPClientRejectsInvalidDirectHeaderNamesAndValues() async throws {
     let request = PreparedRequest(
       id: BiuID.uuidv7(), method: .get, url: URL(string: "https://example.com")!,

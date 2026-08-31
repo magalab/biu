@@ -35,7 +35,6 @@
 "Multipart" = "Multipart";
 "Form" = "Form";
 "Multiline text" = "Multiline text";
-"Legacy Text body" = "Legacy Text body";
 "Builder" = "Builder";
 "Add field" = "Add field";
 "Format" = "Format";
@@ -90,7 +89,10 @@
 "Request variables" = "Request variables";
 "Environment variables" = "Environment variables";
 "Use {{name}} to substitute values when a request is sent." = "Use {{name}} to substitute values when a request is sent.";
-"Saved with this request. Use {{name}} in the URL, headers, or body." = "Saved with this request. Use {{name}} in the URL, headers, or body.";
+"Saved with this request. Use {{name}} in the URL, query parameters, headers, or body." = "Saved with this request. Use {{name}} in the URL, query parameters, headers, or body.";
+"Saved with this request. Use {{name}} in the URL, query parameters, or headers." = "Saved with this request. Use {{name}} in the URL, query parameters, or headers.";
+"Saved with this request. Use {{name}} in the URL, query parameters, headers, or subprotocols." = "Saved with this request. Use {{name}} in the URL, query parameters, headers, or subprotocols.";
+"Saved with this request. Use {{name}} in the endpoint, metadata, RPC selection, or message." = "Saved with this request. Use {{name}} in the endpoint, metadata, RPC selection, or message.";
 "Values are used by the selected environment when a request is sent." = "Values are used by the selected environment when a request is sent.";
 "No environment selected" = "No environment selected";
 "Choose an environment from the workspace sidebar." = "Choose an environment from the workspace sidebar.";
@@ -155,6 +157,7 @@
 "Accept is fixed to */* for HTTP requests" = "Accept is fixed to */* for HTTP requests";
 "User-Agent cannot be deleted" = "User-Agent cannot be deleted";
 "No authorization" = "No authorization";
+"Generated authentication values take precedence over a matching header." = "Generated authentication values take precedence over a matching header.";
 "Bearer Token" = "Bearer Token";
 "Basic" = "Basic";
 "API Key" = "API Key";
@@ -225,7 +228,6 @@
 "gRPC" = "gRPC";
 "Schema source" = "Schema source";
 "Local proto" = "Local proto";
-"Descriptor set" = "Descriptor set";
 "Server Reflection" = "Server Reflection";
 "Proto files (one relative path per line)" = "Proto files (one relative path per line)";
 "Import paths (optional, one relative directory per line)" = "Import paths (optional, one relative directory per line)";
@@ -239,7 +241,6 @@
 "No import directories selected" = "No import directories selected";
 "Files are referenced in place; changes are picked up on the next send." = "Files are referenced in place; changes are picked up on the next send.";
 "Biu discovers services and methods from the endpoint's Server Reflection service." = "Biu discovers services and methods from the endpoint's Server Reflection service.";
-"This request uses the legacy Descriptor set source." = "This request uses the legacy Descriptor set source.";
 "Choose Proto files or Server Reflection to use the current request-panel workflow." = "Choose Proto files or Server Reflection to use the current request-panel workflow.";
 "Switch to Proto files" = "Switch to Proto files";
 "Loading schema..." = "Loading schema...";
@@ -266,7 +267,6 @@
 "gRPC schema source" = "gRPC schema source";
 "Proto files" = "Proto files";
 "Proto import paths" = "Proto import paths";
-"Descriptor set path" = "Descriptor set path";
 "gRPC service" = "gRPC service";
 "gRPC method" = "gRPC method";
 "gRPC deadline in milliseconds" = "gRPC deadline in milliseconds";
@@ -358,8 +358,10 @@
 "WebSocket connection" = "WebSocket connection";
 "Configure the handshake here. Send messages in the Session panel." = "Configure the handshake here. Send messages in the Session panel.";
 "Subprotocols" = "Subprotocols";
+"WebSocket subprotocols" = "WebSocket subprotocols";
 "Optional, comma-separated, e.g. chat" = "Optional, comma-separated, e.g. chat";
 "Sent during handshake" = "Sent during handshake";
+"The server may select one of these protocols during the connection handshake." = "The server may select one of these protocols during the connection handshake.";
 "Subprotocol" = "Subprotocol";
 "Handshake" = "Handshake";
 "Response headers" = "Response headers";

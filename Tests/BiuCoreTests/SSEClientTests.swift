@@ -70,7 +70,7 @@ final class SSEClientTests: XCTestCase {
 
     let invalid = RequestDocument(
       name: "Invalid", protocolName: "sse", method: .get, url: "https://example.com/events",
-      body: .text("not allowed", contentType: nil))
+      body: .json("{}"))
     XCTAssertThrowsError(try RequestPreparer().prepareSSE(invalid))
   }
 }

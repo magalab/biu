@@ -192,31 +192,6 @@ final class WorkspaceTests: XCTestCase {
     XCTAssertEqual(loaded.body, request.body)
   }
 
-  func testLegacyFormBodyStillLoads() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let url = root.appendingPathComponent("legacy.toml")
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    let text = """
-      id = "00000000-0000-7000-8000-000000000001"
-      name = "Legacy Form"
-      method = "POST"
-      url = "https://example.com"
-      body_kind = "form"
-
-      [body]
-      message = "hello"
-      tag = "swift"
-      """
-    try Data(text.utf8).write(to: url)
-
-    guard case .form(let fields) = try WorkspaceStore().loadRequest(from: url).body else {
-      return XCTFail("Expected legacy form body")
-    }
-    XCTAssertEqual(fields.map(\.name), ["message", "tag"])
-    XCTAssertEqual(fields.map(\.value), ["hello", "swift"])
-  }
-
   func testWorkspaceSettingsRoundTrip() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }

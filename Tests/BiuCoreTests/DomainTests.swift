@@ -35,7 +35,8 @@ final class DomainTests: XCTestCase {
 
     XCTAssertThrowsError(
       try RequestPreparer().prepare(
-        RequestDocument(name: "Invalid JSON", url: "https://example.com", body: .json("{bad")))
+        RequestDocument(
+          name: "Invalid JSON", method: .post, url: "https://example.com", body: .json("{bad")))
     ) { error in
       XCTAssertEqual((error as? BiuError)?.category, .validation)
     }
@@ -68,6 +69,46 @@ final class DomainTests: XCTestCase {
 
     XCTAssertEqual(prepared.headers["Accept"], RequestHeaderDefaults.acceptValue)
     XCTAssertNil(prepared.headers["accept"])
+  }
+
+  func testHTTPGetPreparationDoesNotIncludeRequestBody() throws {
+    let request = RequestDocument(
+      name: "GET body", method: .get, url: "https://example.com", body: .json("{\"stale\":true}"))
+
+    let prepared = try RequestPreparer().prepare(request)
+
+    XCTAssertNil(prepared.body)
+    XCTAssertNil(prepared.contentType)
+  }
+
+  func testBearerAuthOverridesAuthorizationHeaderCaseInsensitively() throws {
+    let request = RequestDocument(
+      name: "Bearer", url: "https://example.com",
+      headers: [HeaderField(name: "authorization", value: "manual")],
+      auth: AuthDefinition(kind: "bearer", token: "generated"))
+
+    let prepared = try RequestPreparer().prepare(request)
+    let authorizationHeaders = prepared.headers.filter {
+      $0.key.caseInsensitiveCompare("authorization") == .orderedSame
+    }
+
+    XCTAssertEqual(authorizationHeaders.count, 1)
+    XCTAssertEqual(prepared.headers["Authorization"], "Bearer generated")
+  }
+
+  func testAPIKeyAuthOverridesHeaderCaseInsensitively() throws {
+    let request = RequestDocument(
+      name: "API key", url: "https://example.com",
+      headers: [HeaderField(name: "x-api-key", value: "manual")],
+      auth: AuthDefinition(kind: "api-key", key: "X-API-Key", value: "generated"))
+
+    let prepared = try RequestPreparer().prepare(request)
+    let apiKeyHeaders = prepared.headers.filter {
+      $0.key.caseInsensitiveCompare("x-api-key") == .orderedSame
+    }
+
+    XCTAssertEqual(apiKeyHeaders.count, 1)
+    XCTAssertEqual(prepared.headers["X-API-Key"], "generated")
   }
 
   func testSSERequestPreparationRejectsNonHTTPURLSchemes() {
@@ -106,15 +147,16 @@ final class DomainTests: XCTestCase {
     XCTAssertEqual(prepared.deadlineMilliseconds, 5000)
   }
 
-  func testGRPCPreparationMapsHeadersAndRPCIdentity() throws {
+  func testGRPCPreparationUsesMetadataAndRPCIdentity() throws {
     let request = RequestDocument(
       name: "Greeter", protocolName: "grpc", url: "http://unused",
-      headers: [HeaderField(name: "x-trace-id", value: "{{trace}}")],
-      auth: AuthDefinition(kind: "bearer", token: "{{secret:token}}"),
       grpc: GRPCRequestConfiguration(
         endpoint: "https://grpc.example.test:443",
         service: "{{service}}", method: "{{method}}",
-        metadata: [GRPCMetadataField(name: "x-request-id", value: "{{request}}")]))
+        metadata: [
+          GRPCMetadataField(name: "x-request-id", value: "{{request}}"),
+          GRPCMetadataField(name: "x-trace-id", value: "{{trace}}"),
+        ]))
 
     let prepared = try RequestPreparer().prepareGRPC(
       request,
@@ -136,6 +178,15 @@ final class DomainTests: XCTestCase {
       ])
   }
 
+  func testGRPCPreparationRejectsTopLevelHTTPHeaders() {
+    let request = RequestDocument(
+      name: "HTTP headers on gRPC", protocolName: "grpc", url: "http://localhost:50051",
+      headers: [HeaderField(name: "x-trace-id", value: "trace-123")],
+      grpc: GRPCRequestConfiguration(endpoint: "http://localhost:50051"))
+
+    XCTAssertThrowsError(try RequestPreparer().prepareGRPC(request))
+  }
+
   func testGRPCMetadataValidationRejectsTransportOwnedNames() {
     for name in ["host", "content-type", "connection", "te", "transfer-encoding", "upgrade"] {
       XCTAssertThrowsError(
@@ -145,11 +196,12 @@ final class DomainTests: XCTestCase {
     XCTAssertNoThrow(try GRPCRequestConfiguration.validateMetadataName("authorization"))
   }
 
-  func testGRPCPreparationRejectsTransportOwnedLegacyHeaders() {
+  func testGRPCPreparationRejectsTransportOwnedMetadata() {
     let request = RequestDocument(
       name: "Reserved metadata", protocolName: "grpc", url: "http://localhost:50051",
-      headers: [HeaderField(name: "content-type", value: "application/grpc")],
-      grpc: GRPCRequestConfiguration(endpoint: "http://localhost:50051"))
+      grpc: GRPCRequestConfiguration(
+        endpoint: "http://localhost:50051",
+        metadata: [GRPCMetadataField(name: "content-type", value: "application/grpc")]))
 
     XCTAssertThrowsError(try RequestPreparer().prepareGRPC(request))
   }
@@ -368,7 +420,7 @@ final class DomainTests: XCTestCase {
     let request = RequestDocument(
       name: "Snapshot", method: .post, url: "https://example.com?token={{secret:token}}",
       headers: [HeaderField(name: "Authorization", value: "{{secret:token}}")],
-      body: .text("payload", contentType: nil))
+      body: .json("{}"))
     let prepared = try RequestPreparer().prepare(
       request, secretLookup: { _ in "super-secret" })
     let snapshot = try SnapshotFactory().make(
@@ -383,7 +435,7 @@ final class DomainTests: XCTestCase {
     XCTAssertEqual(snapshot.environment, "dev")
     XCTAssertEqual(snapshot.cookieNames, ["session"])
     XCTAssertEqual(snapshot.transport.timeout, 12)
-    XCTAssertEqual(snapshot.resolvedRequest?.bodyByteCount, 7)
+    XCTAssertEqual(snapshot.resolvedRequest?.bodyByteCount, 2)
     XCTAssertEqual(snapshot.resolvedRequest?.headers["Authorization"], "<redacted>")
     XCTAssertFalse(snapshot.resolvedRequest?.url.contains("super-secret") == true)
     XCTAssertFalse(snapshot.resolvedRequest?.url.contains("{{secret:") == true)

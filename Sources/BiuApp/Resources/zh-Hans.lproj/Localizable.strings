@@ -35,7 +35,6 @@
 "Multipart" = "多部分";
 "Form" = "表单";
 "Multiline text" = "多行文本";
-"Legacy Text body" = "旧版文本请求体";
 "Builder" = "构建器";
 "Add field" = "添加字段";
 "Format" = "格式化";
@@ -90,7 +89,10 @@
 "Request variables" = "请求变量";
 "Environment variables" = "环境变量";
 "Use {{name}} to substitute values when a request is sent." = "发送请求时，可使用 {{name}} 替换变量值。";
-"Saved with this request. Use {{name}} in the URL, headers, or body." = "随请求一起保存，可在 URL、请求头或请求体中使用 {{name}}。";
+"Saved with this request. Use {{name}} in the URL, query parameters, headers, or body." = "随请求一起保存，可在 URL、查询参数、请求头或请求体中使用 {{name}}。";
+"Saved with this request. Use {{name}} in the URL, query parameters, or headers." = "随请求一起保存，可在 URL、查询参数或请求头中使用 {{name}}。";
+"Saved with this request. Use {{name}} in the URL, query parameters, headers, or subprotocols." = "随请求一起保存，可在 URL、查询参数、请求头或子协议中使用 {{name}}。";
+"Saved with this request. Use {{name}} in the endpoint, metadata, RPC selection, or message." = "随请求一起保存，可在端点、元数据、RPC 选择或消息中使用 {{name}}。";
 "Values are used by the selected environment when a request is sent." = "发送请求时会使用当前环境中的这些变量值。";
 "No environment selected" = "未选择环境";
 "Choose an environment from the workspace sidebar." = "从左侧工作区侧栏选择一个环境。";
@@ -155,6 +157,7 @@
 "Accept is fixed to */* for HTTP requests" = "HTTP 请求的 Accept 固定为 */*";
 "User-Agent cannot be deleted" = "User-Agent 不可删除";
 "No authorization" = "不使用认证";
+"Generated authentication values take precedence over a matching header." = "自动生成的认证值会优先于同名请求头。";
 "Bearer Token" = "Bearer Token";
 "Basic" = "Basic";
 "API Key" = "API Key";
@@ -225,7 +228,6 @@
 "gRPC" = "gRPC";
 "Schema source" = "Schema 来源";
 "Local proto" = "本地 proto";
-"Descriptor set" = "Descriptor 集合";
 "Server Reflection" = "服务端 Reflection";
 "Proto files (one relative path per line)" = "Proto 文件（每行一个相对路径）";
 "Import paths (optional, one relative directory per line)" = "导入路径（可选，每行一个相对目录）";
@@ -239,7 +241,6 @@
 "No import directories selected" = "尚未选择导入目录";
 "Files are referenced in place; changes are picked up on the next send." = "文件会直接引用原位置；下次发送时会读取最新修改。";
 "Biu discovers services and methods from the endpoint's Server Reflection service." = "Biu 会从端点的 Server Reflection 服务发现 service 和 method。";
-"This request uses the legacy Descriptor set source." = "此请求使用旧版 Descriptor set 来源。";
 "Choose Proto files or Server Reflection to use the current request-panel workflow." = "请选择 Proto 文件或服务端 Reflection，以使用当前请求面板流程。";
 "Switch to Proto files" = "切换到 Proto 文件";
 "Loading schema..." = "正在加载 schema…";
@@ -266,7 +267,6 @@
 "gRPC schema source" = "gRPC schema 来源";
 "Proto files" = "Proto 文件";
 "Proto import paths" = "Proto 导入路径";
-"Descriptor set path" = "Descriptor 集合路径";
 "gRPC service" = "gRPC 服务";
 "gRPC method" = "gRPC 方法";
 "gRPC deadline in milliseconds" = "gRPC 截止时间（毫秒）";
@@ -358,8 +358,10 @@
 "WebSocket connection" = "WebSocket 连接";
 "Configure the handshake here. Send messages in the Session panel." = "在这里配置握手，在会话面板中发送消息。";
 "Subprotocols" = "子协议";
+"WebSocket subprotocols" = "WebSocket 子协议";
 "Optional, comma-separated, e.g. chat" = "可选，使用逗号分隔，例如 chat";
 "Sent during handshake" = "在握手阶段发送";
+"The server may select one of these protocols during the connection handshake." = "服务器可能会在连接握手期间从中选择一个协议。";
 "Subprotocol" = "子协议";
 "Handshake" = "握手";
 "Response headers" = "响应头";

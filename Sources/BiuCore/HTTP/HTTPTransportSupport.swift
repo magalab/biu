@@ -49,7 +49,9 @@ enum HTTPTransportSupport {
     {
       urlRequest.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
     }
-    urlRequest.httpBody = request.body
+    if request.method != .get {
+      urlRequest.httpBody = request.body
+    }
     return urlRequest
   }
 

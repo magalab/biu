@@ -22,10 +22,10 @@ public struct QueryParameter: Identifiable, Codable, Hashable, Sendable {
 
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
-    id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? BiuID.uuidv7()
+    id = try container.decode(UUID.self, forKey: .id)
     name = try container.decode(String.self, forKey: .name)
-    value = try container.decodeIfPresent(String.self, forKey: .value) ?? ""
-    enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+    value = try container.decode(String.self, forKey: .value)
+    enabled = try container.decode(Bool.self, forKey: .enabled)
     description = try container.decodeIfPresent(String.self, forKey: .description)
   }
 

@@ -30,7 +30,7 @@ final class WebSocketClientTests: XCTestCase {
 
     let body = RequestDocument(
       name: "Invalid body", protocolName: "websocket", method: .get,
-      url: "wss://example.com/socket", body: .text("hello", contentType: nil))
+      url: "wss://example.com/socket", body: .json("{}"))
     XCTAssertThrowsError(try RequestPreparer().prepareWebSocket(body))
   }
 

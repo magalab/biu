@@ -7,7 +7,6 @@ import SwiftProtobuf
 
 public enum GRPCSchemaInput: Sendable {
   case localProto(files: [URL], importPaths: [URL] = [])
-  case descriptorSet(Data)
   case serverReflection(
     endpoint: URL, metadata: [GRPCMetadataField] = [], deadlineMilliseconds: Int? = nil)
 }
@@ -17,7 +16,6 @@ public enum GRPCSchemaError: Error, LocalizedError, Sendable, Equatable {
   case workspaceRequired
   case pathEscapesWorkspace(String)
   case missingSchemaPath(String)
-  case unsupportedSource(String)
   case parseFailed(path: String, message: String)
   case invalidDescriptor(path: String, message: String)
   case duplicateDescriptor(String)
@@ -37,8 +35,6 @@ public enum GRPCSchemaError: Error, LocalizedError, Sendable, Equatable {
       return "Schema path escapes the workspace: \(path)"
     case .missingSchemaPath(let path):
       return "Schema path does not exist: \(path)"
-    case .unsupportedSource(let source):
-      return "Unsupported gRPC schema source: \(source)"
     case .parseFailed(let path, let message):
       return "Could not parse proto schema '\(path)': \(message)"
     case .invalidDescriptor(let path, let message):
@@ -74,17 +70,6 @@ public struct GRPCSchemaSourceLoader: Sendable {
         try resolveURL($0, workspaceRoot: workspaceRoot)
       }
       return .localProto(files: files, importPaths: importPaths)
-    case .descriptorSet:
-      guard let path = configuration.descriptorSetPath, !path.isEmpty else {
-        throw GRPCSchemaError.missingSchemaPath("descriptor set")
-      }
-      let url = try resolveURL(path, workspaceRoot: workspaceRoot)
-      do {
-        return .descriptorSet(try Data(contentsOf: url))
-      } catch {
-        throw GRPCSchemaError.invalidDescriptor(
-          path: path, message: error.localizedDescription)
-      }
     case .serverReflection:
       guard let endpoint = URL(string: configuration.endpoint) else {
         throw GRPCSchemaError.invalidDescriptor(
@@ -204,13 +189,6 @@ public struct GRPCSchemaResolver: Sendable {
     switch input {
     case .localProto(let files, let importPaths):
       descriptorSet = try parse(files: files, importPaths: importPaths)
-    case .descriptorSet(let data):
-      do {
-        descriptorSet = try Google_Protobuf_FileDescriptorSet(serializedBytes: data)
-      } catch {
-        throw GRPCSchemaError.invalidDescriptor(
-          path: "descriptor set", message: error.localizedDescription)
-      }
     case .serverReflection(let endpoint, let metadata, let deadlineMilliseconds):
       let descriptorSet = try await GRPCReflectionClient().fetchDescriptorSet(
         endpoint: endpoint,

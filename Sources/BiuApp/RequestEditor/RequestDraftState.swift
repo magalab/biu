@@ -18,7 +18,6 @@ final class RequestDraftState {
   var headers: [HeaderField] = []
   var bodyText = ""
   var bodyMode = BodyMode.none
-  var bodyContentType = ""
   var formFields: [FormField] = []
   var multipartParts: [MultipartPart] = []
   var jsonEditorMode = JSONEditorMode.raw
@@ -33,6 +32,7 @@ final class RequestDraftState {
     GRPCSecurityScopedResourceAccess()
 
   var automaticContentType: String? {
+    guard !(requestProtocol == .http && method == .get) else { return nil }
     guard
       !headers.contains(where: { header in
         header.enabled
@@ -48,7 +48,6 @@ final class RequestDraftState {
     case .json: return "application/json"
     case .form: return "application/x-www-form-urlencoded"
     case .multipart: return "multipart/form-data"
-    case .text: return bodyContentType.isEmpty ? nil : bodyContentType
     }
   }
 
@@ -81,27 +80,21 @@ final class RequestDraftState {
     headers = snapshot.headers
     bodyMode = snapshot.bodyMode
     bodyText = snapshot.bodyText
-    bodyContentType = snapshot.bodyContentType
     formFields = snapshot.formFields
     multipartParts = snapshot.multipartParts
     jsonEditorMode = snapshot.jsonEditorMode
     jsonBuilderItems = snapshot.jsonBuilderItems
     jsonBuilderSupported = snapshot.jsonBuilderSupported
     webSocketSubprotocolsText = snapshot.webSocketSubprotocols.joined(separator: ", ")
-    grpc = snapshot.grpc ?? GRPCRequestConfiguration(endpoint: snapshot.url)
+    grpc = snapshot.grpc ?? GRPCRequestConfiguration()
     if loadedProtocol == .grpc {
-      let legacyMetadata = snapshot.headers.filter { header in
-        !(RequestHeaderDefaults.isUserAgent(header.name) && header.value == defaultUserAgent)
-      }.map { header in
-        GRPCMetadataField(
-          id: header.id,
-          name: header.name,
-          value: header.value,
-          enabled: header.enabled,
-          isBinary: header.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased().hasSuffix("-bin"))
+      guard let grpcConfiguration = snapshot.grpc else {
+        throw BiuError.validation("gRPC request must contain a gRPC configuration")
       }
-      grpc.metadata = legacyMetadata + grpc.metadata
+      guard snapshot.headers.isEmpty else {
+        throw BiuError.validation("gRPC requests use metadata instead of HTTP headers")
+      }
+      grpc = grpcConfiguration
       headers = []
       endpointURL = grpc.endpoint
       url = grpc.endpoint
@@ -109,23 +102,12 @@ final class RequestDraftState {
       queryParameters = []
     }
 
-    if requestProtocol == .grpc {
+    if loadedProtocol == .grpc {
       method = .get
-      bodyMode = .none
-      bodyText = ""
-      bodyContentType = ""
-      formFields = []
-      multipartParts = []
-      jsonEditorMode = .raw
-      jsonBuilderItems = []
-      jsonBuilderSupported = false
-    } else if requestProtocol == .sse || requestProtocol == .websocket {
+      clearBody()
+    } else if loadedProtocol == .sse || loadedProtocol == .websocket {
       method = .get
-      bodyMode = .none
-      bodyText = ""
-      bodyContentType = ""
-      formFields = []
-      multipartParts = []
+      clearBody()
     }
     grpcSecurityScopedResourceAccess.reconcile(
       paths: requestProtocol == .grpc
@@ -145,7 +127,7 @@ final class RequestDraftState {
       method: method, url: requestURL,
       queryParameters: requestProtocol == .grpc ? [] : queryParameters, headers: headers,
       auth: requestAuth, bodyMode: bodyMode, bodyText: bodyText,
-      bodyContentType: bodyContentType, formFields: formFields,
+      formFields: formFields,
       multipartParts: multipartParts, jsonEditorMode: jsonEditorMode,
       jsonBuilderItems: jsonBuilderItems, jsonBuilderSupported: jsonBuilderSupported,
       variables: variableValues(from: requestVariableRows), assertions: requestAssertions,
@@ -188,6 +170,16 @@ final class RequestDraftState {
     guard requestProtocol == .http || newMethod == .get else { return false }
     method = newMethod
     return true
+  }
+
+  private func clearBody() {
+    bodyMode = .none
+    bodyText = ""
+    formFields = []
+    multipartParts = []
+    jsonEditorMode = .raw
+    jsonBuilderItems = []
+    jsonBuilderSupported = false
   }
 
   private func grpcForCurrentRequest() -> GRPCRequestConfiguration {

@@ -6,6 +6,8 @@ struct RequestParamsEditor: View {
   @Binding var url: String
   @Binding var queryDocument: URLQueryDocument
   @Binding var parameters: [QueryParameter]
+  @Binding var webSocketSubprotocolsText: String
+  let showsWebSocketSubprotocols: Bool
   let accent: Color
   let surface: Color
   let surfaceRaised: Color
@@ -27,6 +29,9 @@ struct RequestParamsEditor: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 0) {
         urlPreview
+        if showsWebSocketSubprotocols {
+          webSocketSubprotocolSection
+        }
         parameterSection
       }
       .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -76,6 +81,34 @@ struct RequestParamsEditor: View {
     .padding(.horizontal, 10)
     .padding(.top, 18)
     .fixedSize(horizontal: false, vertical: true)
+  }
+
+  private var webSocketSubprotocolSection: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 10) {
+        Label("WebSocket subprotocols", systemImage: "arrow.left.arrow.right")
+          .font(.title3.weight(.semibold))
+        Spacer()
+        Text("Sent during handshake")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+      }
+      TextField("Optional, comma-separated, e.g. chat", text: $webSocketSubprotocolsText)
+        .textFieldStyle(.roundedBorder)
+        .autocorrectionDisabled(true)
+      Text("The server may select one of these protocols during the connection handshake.")
+        .font(.caption)
+        .foregroundStyle(.secondary)
+    }
+    .padding(14)
+    .background(surfaceRaised)
+    .overlay {
+      RoundedRectangle(cornerRadius: 10, style: .continuous)
+        .stroke(borderColor, lineWidth: 1)
+    }
+    .clipShape(.rect(cornerRadius: 10))
+    .padding(.horizontal, 10)
+    .padding(.top, 18)
   }
 
   private var urlPreview: some View {

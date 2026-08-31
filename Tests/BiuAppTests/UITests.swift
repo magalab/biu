@@ -14,18 +14,29 @@ final class UITests: XCTestCase {
   }
 
   func testRequestTabsMatchProtocolCapabilities() {
-    XCTAssertEqual(RequestTab.visibleTabs(for: .http), RequestTab.allCases)
     XCTAssertEqual(
-      RequestTab.visibleTabs(for: .sse), [.params, .headers, .variables])
+      RequestTab.visibleTabs(for: .http, method: .post), RequestTab.allCases)
     XCTAssertEqual(
-      RequestTab.visibleTabs(for: .websocket), [.params, .headers, .variables])
+      RequestTab.visibleTabs(for: .http, method: .get),
+      [.params, .auth, .headers, .variables, .tests])
     XCTAssertEqual(
-      RequestTab.visibleTabs(for: .grpc), [.params, .body, .headers, .variables, .tests])
+      RequestTab.visibleTabs(for: .sse, method: .get), [.params, .headers, .variables])
+    XCTAssertEqual(
+      RequestTab.visibleTabs(for: .websocket, method: .get), [.params, .headers, .variables])
+    XCTAssertEqual(
+      RequestTab.visibleTabs(for: .grpc, method: .post),
+      [.params, .body, .headers, .variables, .tests])
   }
 
-  func testAssertionDefaultStatusMatchesProtocol() {
+  func testHTTPAssertionDefaultStatusIs200() {
     XCTAssertEqual(RequestAssertionsEditor.defaultStatusCode(for: .http), 200)
     XCTAssertEqual(RequestAssertionsEditor.defaultStatusCode(for: .grpc), 0)
+  }
+
+  func testGRPCResponseTabsExposePreviewMetadataAndTests() {
+    XCTAssertEqual(ResponseTab.visibleTabs(for: "gRPC"), [.preview, .headers, .tests])
+    XCTAssertEqual(ResponseTab.headers.title(for: "gRPC"), "Metadata")
+    XCTAssertEqual(ResponseTab.visibleTabs(for: "HTTP"), ResponseTab.allCases)
   }
 
   func testNonHTTPRequestAuthIsNotKeptInDraft() throws {
@@ -139,6 +150,33 @@ final class UITests: XCTestCase {
     XCTAssertEqual(draft.currentRequest().body, .none)
   }
 
+  func testChangingHTTPMethodToGETPreservesBodyState() {
+    let draft = RequestDraftState()
+    draft.requestProtocol = .http
+    draft.method = .post
+    draft.bodyMode = .json
+    draft.bodyText = "{\"stale\":true}"
+
+    XCTAssertTrue(draft.setMethod(.get))
+    XCTAssertEqual(draft.bodyMode, .json)
+    XCTAssertEqual(draft.bodyText, "{\"stale\":true}")
+    XCTAssertNil(draft.automaticContentType)
+    XCTAssertEqual(draft.currentRequest().body, .json("{\"stale\":true}"))
+  }
+
+  func testLoadingHTTPGetPreservesBodyState() throws {
+    let request = RequestDocument(
+      name: "GET body", method: .get, url: "https://example.com",
+      body: .json("{\"stale\":true}"))
+    let draft = RequestDraftState()
+
+    try draft.apply(request, defaultUserAgent: BiuProductInfo.defaultUserAgent)
+
+    XCTAssertEqual(draft.bodyMode, .json)
+    XCTAssertNil(draft.automaticContentType)
+    XCTAssertEqual(draft.currentRequest().body, .json("{\"stale\":true}"))
+  }
+
   func testGRPCMessageJSONCanBeFormatted() {
     XCTAssertEqual(
       GRPCMessageEditorView.formatJSON("{\"z\":1,\"nested\":{\"a\":true}}"),
@@ -177,23 +215,6 @@ final class UITests: XCTestCase {
     XCTAssertEqual(draft.endpointURL, "http://localhost:50051")
     XCTAssertEqual(draft.currentRequest().url, "http://localhost:50051")
     XCTAssertTrue(draft.currentRequest().queryParameters.isEmpty)
-  }
-
-  func testLoadingGRPCRequestMigratesLegacyHeadersToMetadata() throws {
-    let request = RequestDocument(
-      name: "Greeter", protocolName: "grpc", url: "http://localhost:50051",
-      headers: [
-        HeaderField(name: "User-Agent", value: BiuProductInfo.defaultUserAgent),
-        HeaderField(name: "X-Trace-ID", value: "trace-123"),
-      ],
-      grpc: GRPCRequestConfiguration(endpoint: "http://localhost:50051"))
-    let draft = RequestDraftState()
-
-    try draft.apply(request, defaultUserAgent: BiuProductInfo.defaultUserAgent)
-
-    XCTAssertTrue(draft.headers.isEmpty)
-    XCTAssertEqual(draft.grpc.metadata.map(\.name), ["X-Trace-ID"])
-    XCTAssertEqual(draft.currentRequest().grpc?.metadata.map(\.name), ["X-Trace-ID"])
   }
 
   func testGRPCTimeoutCancelsTheInFlightOperation() async {

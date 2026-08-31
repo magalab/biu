@@ -22,7 +22,9 @@ struct WebSocketSessionSummaryView: View {
       HStack(spacing: 8) {
         metric("Received", value: "\(service.metadata.receivedCount)")
         metric("Sent", value: "\(service.metadata.sentCount)")
-        metric("Dropped", value: "\(service.metadata.droppedCount)")
+        if service.metadata.droppedCount > 0 {
+          metric("Dropped", value: "\(service.metadata.droppedCount)")
+        }
         if let subprotocol = service.metadata.negotiatedSubprotocol {
           metric("Subprotocol", value: subprotocol)
         }

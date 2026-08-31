@@ -15,7 +15,6 @@ struct RequestEditorSnapshot {
   let headers: [HeaderField]
   let bodyMode: BodyMode
   let bodyText: String
-  let bodyContentType: String
   let formFields: [FormField]
   let multipartParts: [MultipartPart]
   let jsonEditorMode: JSONEditorMode
@@ -58,7 +57,7 @@ enum RequestDocumentMapper {
       queryDocument: queryDocument, queryParameters: queryParameters,
       auth: auth, variables: request.variables, assertions: request.assertions,
       headers: headers, bodyMode: body.mode, bodyText: body.text,
-      bodyContentType: body.contentType, formFields: body.formFields,
+      formFields: body.formFields,
       multipartParts: body.multipartParts, jsonEditorMode: body.jsonEditorMode,
       jsonBuilderItems: body.jsonBuilderItems,
       jsonBuilderSupported: body.jsonBuilderSupported,
@@ -77,7 +76,6 @@ enum RequestDocumentMapper {
     auth: AuthDefinition,
     bodyMode: BodyMode,
     bodyText: String,
-    bodyContentType: String,
     formFields: [FormField],
     multipartParts: [MultipartPart],
     jsonEditorMode: JSONEditorMode,
@@ -97,8 +95,6 @@ enum RequestDocumentMapper {
       } else {
         body = .json(bodyText)
       }
-    case .text:
-      body = .text(bodyText, contentType: bodyContentType.isEmpty ? nil : bodyContentType)
     case .form: body = .form(formFields)
     case .multipart: body = .multipart(multipartParts)
     }
@@ -116,23 +112,21 @@ enum RequestDocumentMapper {
   }
 
   private static func bodySnapshot(_ body: RequestBody) -> (
-    mode: BodyMode, text: String, contentType: String,
+    mode: BodyMode, text: String,
     formFields: [FormField], multipartParts: [MultipartPart],
     jsonEditorMode: JSONEditorMode, jsonBuilderItems: [JSONBuilderItem],
     jsonBuilderSupported: Bool
   ) {
     switch body {
     case .none:
-      return (.none, "", "", [], [], .raw, [], false)
+      return (.none, "", [], [], .raw, [], false)
     case .json(let value):
       let parsed = JSONBodyBuilder().parse(value)
-      return (.json, value, "", [], [], .raw, parsed ?? [], parsed != nil)
-    case .text(let value, let contentType):
-      return (.text, value, contentType ?? "", [], [], .raw, [], false)
+      return (.json, value, [], [], .raw, parsed ?? [], parsed != nil)
     case .form(let fields):
-      return (.form, "", "", fields, [], .raw, [], false)
+      return (.form, "", fields, [], .raw, [], false)
     case .multipart(let parts):
-      return (.multipart, "", "", [], parts, .raw, [], false)
+      return (.multipart, "", [], parts, .raw, [], false)
     }
   }
 }

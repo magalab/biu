@@ -87,10 +87,14 @@ public struct WorkspaceStore: Sendable {
       requestProtocol == .grpc
       ? GRPCRequestConfiguration(endpoint: requestURL)
       : nil
+    let headers =
+      requestProtocol == .grpc
+      ? []
+      : [HeaderField(name: "User-Agent", value: defaultUserAgent)]
     try writeRequest(
       RequestDocument(
         name: name, protocolName: requestProtocol.rawValue, url: requestURL,
-        headers: [HeaderField(name: "User-Agent", value: defaultUserAgent)], grpc: grpc),
+        headers: headers, grpc: grpc),
       to: destination)
     return destination
   }
@@ -291,12 +295,18 @@ public struct WorkspaceStore: Sendable {
     }
     let text = try String(contentsOf: url, encoding: .utf8)
     let reader = TOMLReader(text: text)
+    guard let schemaVersion = reader.int("schema_version") else {
+      throw BiuError.validation("workspace.toml is missing a valid schema_version")
+    }
+    guard let id = reader.uuid("id") else {
+      throw BiuError.validation("workspace.toml is missing a valid id")
+    }
     guard let name = reader.string("name") else {
       throw BiuError.validation("workspace.toml is missing name")
     }
     return WorkspaceManifest(
-      schemaVersion: reader.int("schema_version") ?? 1,
-      id: reader.uuid("id") ?? BiuID.uuidv7(),
+      schemaVersion: schemaVersion,
+      id: id,
       name: name,
       defaultEnvironment: reader.string("default_environment").flatMap { $0.isEmpty ? nil : $0 },
       collectionOrder: reader.stringArray("collection_order"),
@@ -356,107 +366,171 @@ public struct WorkspaceStore: Sendable {
     guard let name = reader.string("name"), let urlString = reader.string("url") else {
       throw BiuError.validation("Request must contain name and url: \(url.lastPathComponent)")
     }
-    let protocolName = (reader.string("protocol") ?? "http").lowercased()
-    guard RequestProtocol(rawValue: protocolName) != nil else {
+    guard let rawProtocolName = reader.string("protocol"),
+      let requestProtocol = RequestProtocol(rawValue: rawProtocolName.lowercased())
+    else {
+      let protocolName = reader.string("protocol") ?? "<missing>"
       throw BiuError.unsupported(
         "Unsupported request protocol '\(protocolName)' in \(url.lastPathComponent)")
     }
-    let method = HTTPMethod(rawValue: reader.string("method") ?? "GET") ?? .get
-    let headers = reader.arrayTables("headers").compactMap { table -> HeaderField? in
-      guard let name = table["name"], let value = table["value"] else { return nil }
+    guard let requestID = reader.uuid("id") else {
+      throw BiuError.validation("Request must contain a valid id: \(url.lastPathComponent)")
+    }
+    guard let rawMethod = reader.string("method"), let method = HTTPMethod(rawValue: rawMethod)
+    else {
+      let method = reader.string("method") ?? "<missing>"
+      throw BiuError.unsupported(
+        "Unsupported HTTP method '\(method)' in \(url.lastPathComponent)")
+    }
+    let headers = try reader.arrayTables("headers").map { table -> HeaderField in
+      guard let rawID = table["id"], let id = UUID(uuidString: rawID),
+        let name = table["name"], let value = table["value"],
+        let enabledValue = table["enabled"], let enabled = Bool(enabledValue)
+      else {
+        throw BiuError.validation("Invalid header in \(url.lastPathComponent)")
+      }
       return HeaderField(
-        id: table["id"].flatMap(UUID.init(uuidString:)) ?? BiuID.uuidv7(), name: name,
-        value: value, enabled: table["enabled"].flatMap(Bool.init) ?? true)
+        id: id, name: name, value: value, enabled: enabled)
     }
     let authTable = reader.table("auth")
+    guard let authKind = authTable["kind"], let authEnabledValue = authTable["enabled"],
+      let authEnabled = Bool(authEnabledValue)
+    else {
+      throw BiuError.validation("Request must contain a valid auth table")
+    }
     let auth = AuthDefinition(
-      kind: authTable["kind"] ?? "none",
+      kind: authKind,
       token: authTable["token"],
       username: authTable["username"],
       password: authTable["password"],
       key: authTable["key"],
       value: authTable["value"],
       location: authTable["location"],
-      enabled: authTable["enabled"].flatMap(Bool.init) ?? true
+      enabled: authEnabled
     )
-    let assertions = reader.arrayTables("assertions").compactMap { table -> Assertion? in
-      guard let target = table["target"], let op = table["operator"], let value = table["value"]
-      else { return nil }
+    try auth.validate()
+    let assertions = try reader.arrayTables("assertions").map { table -> Assertion in
+      guard let rawID = table["id"], let id = UUID(uuidString: rawID),
+        let target = table["target"], let op = table["operator"], let value = table["value"]
+      else {
+        throw BiuError.validation("Invalid assertion in \(url.lastPathComponent)")
+      }
       return Assertion(
-        id: table["id"].flatMap(UUID.init(uuidString:)) ?? BiuID.uuidv7(), target: target,
-        path: table["path"], operatorName: op, value: value)
+        id: id, target: target, path: table["path"], operatorName: op, value: value)
     }
-    let queryParameters = reader.arrayTables("query_parameters").compactMap {
-      table -> QueryParameter? in
-      guard let name = table["name"] else { return nil }
+    let queryParameters = try reader.arrayTables("query_parameters").map {
+      table -> QueryParameter in
+      guard let rawID = table["id"], let id = UUID(uuidString: rawID),
+        let name = table["name"], let value = table["value"],
+        let enabledValue = table["enabled"], let enabled = Bool(enabledValue)
+      else {
+        throw BiuError.validation("Invalid query parameter in \(url.lastPathComponent)")
+      }
       return QueryParameter(
-        id: table["id"].flatMap(UUID.init(uuidString:)) ?? BiuID.uuidv7(), name: name,
-        value: table["value"] ?? "", enabled: table["enabled"].flatMap(Bool.init) ?? true,
-        description: table["description"])
+        id: id, name: name, value: value, enabled: enabled, description: table["description"])
     }
     let body: RequestBody
-    switch reader.string("body_kind") {
-    case "json": body = .json(reader.string("body_value") ?? "")
-    case "text":
-      body = .text(
-        reader.string("body_value") ?? "", contentType: reader.string("body_content_type"))
-    case "form":
-      let fields = reader.arrayTables("body.fields").compactMap { table -> FormField? in
-        guard let name = table["name"] else { return nil }
-        return FormField(
-          id: table["id"].flatMap(UUID.init(uuidString:)) ?? BiuID.uuidv7(), name: name,
-          value: table["value"] ?? "", enabled: table["enabled"].flatMap(Bool.init) ?? true)
-      }
-      if fields.isEmpty {
-        let legacy = reader.table("body").filter { $0.key != "kind" }
-        body = .form(
-          legacy.map { FormField(name: $0.key, value: $0.value) }.sorted { $0.name < $1.name })
-      } else {
+    if let bodyKind = reader.string("body_kind") {
+      switch bodyKind {
+      case "json":
+        guard let value = reader.string("body_value") else {
+          throw BiuError.validation("JSON body must contain body_value")
+        }
+        body = .json(value)
+      case "form":
+        let fields = try reader.arrayTables("body.fields").map { table -> FormField in
+          guard let rawID = table["id"], let id = UUID(uuidString: rawID),
+            let name = table["name"], let value = table["value"],
+            let enabledValue = table["enabled"], let enabled = Bool(enabledValue)
+          else {
+            throw BiuError.validation("Invalid form field in \(url.lastPathComponent)")
+          }
+          return FormField(id: id, name: name, value: value, enabled: enabled)
+        }
         body = .form(fields)
+      case "multipart":
+        let parts = try reader.arrayTables("body.parts").map { table -> MultipartPart in
+          guard let rawID = table["id"], let id = UUID(uuidString: rawID),
+            let name = table["name"], let enabledValue = table["enabled"],
+            let enabled = Bool(enabledValue)
+          else {
+            throw BiuError.validation("Invalid multipart part in \(url.lastPathComponent)")
+          }
+          return MultipartPart(
+            id: id, name: name, value: table["value"], filePath: table["file_path"],
+            contentType: table["content_type"], valueKind: table["value_kind"], enabled: enabled)
+        }
+        body = .multipart(parts)
+      default:
+        throw BiuError.unsupported(
+          "Unsupported request body kind '\(bodyKind)' in \(url.lastPathComponent)")
       }
-    case "multipart":
-      let parts = reader.arrayTables("body.parts").compactMap { table -> MultipartPart? in
-        guard let name = table["name"] else { return nil }
-        return MultipartPart(
-          id: table["id"].flatMap(UUID.init(uuidString:)) ?? BiuID.uuidv7(), name: name,
-          value: table["value"], filePath: table["file_path"],
-          contentType: table["content_type"], valueKind: table["value_kind"],
-          enabled: table["enabled"].flatMap(Bool.init) ?? true)
-      }
-      body = .multipart(parts)
-    default: body = .none
+    } else {
+      body = .none
     }
     let grpc: GRPCRequestConfiguration?
-    if protocolName == RequestProtocol.grpc.rawValue {
+    if requestProtocol == .grpc {
+      guard headers.isEmpty else {
+        throw BiuError.validation("gRPC requests use metadata instead of HTTP headers")
+      }
       let grpcTable = reader.table("grpc")
-      let metadata = reader.arrayTables("grpc.metadata").compactMap { table -> GRPCMetadataField? in
-        guard let name = table["name"] else { return nil }
+      guard let endpoint = grpcTable["endpoint"],
+        let schemaKindRaw = grpcTable["schema_kind"],
+        let schemaKind = GRPCSchemaKind(rawValue: schemaKindRaw),
+        let requestJSON = grpcTable["request_json"]
+      else {
+        throw BiuError.validation("gRPC request must contain a valid grpc table")
+      }
+      let metadata = try reader.arrayTables("grpc.metadata").map {
+        table -> GRPCMetadataField in
+        guard let rawID = table["id"], let id = UUID(uuidString: rawID),
+          let name = table["name"], let value = table["value"],
+          let enabledValue = table["enabled"], let enabled = Bool(enabledValue)
+        else {
+          throw BiuError.validation("Invalid gRPC metadata in \(url.lastPathComponent)")
+        }
+        guard let isBinaryValue = table["is_binary"], let isBinary = Bool(isBinaryValue) else {
+          throw BiuError.validation("Invalid gRPC metadata binary flag")
+        }
         return GRPCMetadataField(
-          id: table["id"].flatMap(UUID.init(uuidString:)) ?? BiuID.uuidv7(),
-          name: name,
-          value: table["value"] ?? "",
-          enabled: table["enabled"].flatMap(Bool.init) ?? true,
-          isBinary: table["is_binary"].flatMap(Bool.init) ?? name.hasSuffix("-bin"))
+          id: id, name: name, value: value, enabled: enabled, isBinary: isBinary)
+      }
+      let deadlineMilliseconds: Int?
+      if let deadlineValue = grpcTable["deadline_ms"] {
+        guard let deadline = Int(deadlineValue) else {
+          throw BiuError.validation("Invalid gRPC deadline")
+        }
+        deadlineMilliseconds = deadline
+      } else {
+        deadlineMilliseconds = nil
+      }
+      let callType: GRPCCallType?
+      if let callTypeValue = grpcTable["call_type"] {
+        guard let parsed = GRPCCallType(rawValue: callTypeValue) else {
+          throw BiuError.unsupported("Unsupported gRPC call type '\(callTypeValue)'")
+        }
+        callType = parsed
+      } else {
+        callType = nil
       }
       grpc = GRPCRequestConfiguration(
-        endpoint: grpcTable["endpoint"] ?? urlString,
-        schemaKind: grpcTable["schema_kind"].flatMap(GRPCSchemaKind.init(rawValue:)) ?? .localProto,
+        endpoint: endpoint,
+        schemaKind: schemaKind,
         protoFiles: reader.tableStringArray("grpc", "proto_files"),
         importPaths: reader.tableStringArray("grpc", "import_paths"),
-        descriptorSetPath: grpcTable["descriptor_set_path"],
         service: grpcTable["service"],
         method: grpcTable["method"],
-        requestJSON: grpcTable["request_json"] ?? "{}",
-        deadlineMilliseconds: grpcTable["deadline_ms"].flatMap(Int.init) ?? 10_000,
+        requestJSON: requestJSON,
+        deadlineMilliseconds: deadlineMilliseconds,
         metadata: metadata,
-        callType: grpcTable["call_type"].flatMap(GRPCCallType.init(rawValue:)),
+        callType: callType,
         schemaFingerprint: grpcTable["schema_fingerprint"])
     } else {
       grpc = nil
     }
     return RequestDocument(
-      id: reader.uuid("id") ?? BiuID.uuidv7(), name: name,
-      protocolName: protocolName, method: method, url: urlString,
+      id: requestID, name: name,
+      protocolName: requestProtocol.rawValue, method: method, url: urlString,
       queryParameters: queryParameters, headers: headers, auth: auth, body: body,
       variables: reader.table("variables"),
       assertions: assertions,
@@ -511,9 +585,6 @@ public struct WorkspaceStore: Sendable {
         let importPaths = grpc.importPaths.map { "\"\(escape($0))\"" }.joined(separator: ", ")
         lines.append("import_paths = [\(importPaths)]")
       }
-      if let descriptorSetPath = grpc.descriptorSetPath {
-        lines.append("descriptor_set_path = \"\(escape(descriptorSetPath))\"")
-      }
       if let service = grpc.service { lines.append("service = \"\(escape(service))\"") }
       if let method = grpc.method { lines.append("method = \"\(escape(method))\"") }
       lines.append("request_json = \"\(escape(grpc.requestJSON))\"")
@@ -529,9 +600,8 @@ public struct WorkspaceStore: Sendable {
         lines += [
           "[[grpc.metadata]]", "id = \"\(metadata.id.uuidString.lowercased())\"",
           "name = \"\(escape(metadata.name))\"", "value = \"\(escape(metadata.value))\"",
-          "enabled = \(metadata.enabled)",
+          "enabled = \(metadata.enabled)", "is_binary = \(metadata.isBinary)",
         ]
-        if metadata.isBinary { lines.append("is_binary = true") }
         lines.append("")
       }
     }
@@ -550,10 +620,6 @@ public struct WorkspaceStore: Sendable {
     case .none: break
     case .json(let value):
       lines += ["body_kind = \"json\"", "body_value = \"\(escape(value))\"", ""]
-    case .text(let value, let contentType):
-      lines += ["body_kind = \"text\"", "body_value = \"\(escape(value))\""]
-      if let contentType { lines.append("body_content_type = \"\(escape(contentType))\"") }
-      lines.append("")
     case .form(let fields):
       lines += ["body_kind = \"form\"", ""]
       for field in fields {
@@ -669,8 +735,6 @@ public struct WorkspaceStore: Sendable {
       return .none
     case .json:
       return .json("<redacted>")
-    case .text(_, let contentType):
-      return .text("<redacted>", contentType: contentType)
     case .form(let fields):
       return .form(
         fields.map { field in

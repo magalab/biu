@@ -122,10 +122,10 @@ public struct ExecutionSnapshot: Codable, Hashable, Sendable {
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     runID = try container.decode(UUID.self, forKey: .runID)
-    attemptID = try container.decodeIfPresent(UUID.self, forKey: .attemptID) ?? BiuID.uuidv7()
+    attemptID = try container.decode(UUID.self, forKey: .attemptID)
     requestID = try container.decode(UUID.self, forKey: .requestID)
     requestHash = try container.decode(String.self, forKey: .requestHash)
-    protocolName = try container.decodeIfPresent(String.self, forKey: .protocolName) ?? "http"
+    protocolName = try container.decode(String.self, forKey: .protocolName)
     method = try container.decode(HTTPMethod.self, forKey: .method)
     url = try container.decode(String.self, forKey: .url)
     rpcService = try container.decodeIfPresent(String.self, forKey: .rpcService)
@@ -135,14 +135,10 @@ public struct ExecutionSnapshot: Codable, Hashable, Sendable {
     environmentHash = try container.decodeIfPresent(String.self, forKey: .environmentHash)
     resolvedRequest = try container.decodeIfPresent(
       ResolvedRequestSnapshot.self, forKey: .resolvedRequest)
-    cookieNames = try container.decodeIfPresent([String].self, forKey: .cookieNames) ?? []
-    transport =
-      try container.decodeIfPresent(
-        SnapshotTransportSettings.self, forKey: .transport) ?? .init()
-    appVersion = try container.decodeIfPresent(String.self, forKey: .appVersion) ?? "unknown"
-    responseIsTruncated =
-      try container.decodeIfPresent(
-        Bool.self, forKey: .responseIsTruncated) ?? false
+    cookieNames = try container.decode([String].self, forKey: .cookieNames)
+    transport = try container.decode(SnapshotTransportSettings.self, forKey: .transport)
+    appVersion = try container.decode(String.self, forKey: .appVersion)
+    responseIsTruncated = try container.decode(Bool.self, forKey: .responseIsTruncated)
     startedAt = try container.decode(Date.self, forKey: .startedAt)
   }
 

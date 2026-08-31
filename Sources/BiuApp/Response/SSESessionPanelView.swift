@@ -54,8 +54,9 @@ struct SSESessionPanelView: View {
       }
       HStack(spacing: 8) {
         metric("Events", value: "\(service.metadata.eventCount)")
-        metric("Generation", value: "\(service.metadata.connectionGeneration)")
-        metric("Dropped", value: "\(service.metadata.droppedCount)")
+        if service.metadata.droppedCount > 0 {
+          metric("Dropped", value: "\(service.metadata.droppedCount)")
+        }
         if let lastEventID = service.metadata.lastEventID, !lastEventID.isEmpty {
           metric("Last ID", value: lastEventID)
         }

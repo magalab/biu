@@ -2,17 +2,11 @@ import Foundation
 
 public enum GRPCSchemaKind: String, Codable, CaseIterable, Hashable, Sendable {
   case localProto = "local_proto"
-  case descriptorSet = "descriptor_set"
   case serverReflection = "server_reflection"
-
-  /// Descriptor sets remain readable for backward compatibility, but are not a user-facing
-  /// schema source. Proto files and server reflection are the two supported request-panel flows.
-  public static var allCases: [GRPCSchemaKind] { [.localProto, .serverReflection] }
 
   public var displayName: String {
     switch self {
     case .localProto: return "Proto files"
-    case .descriptorSet: return "Descriptor set"
     case .serverReflection: return "Server Reflection"
     }
   }
@@ -55,11 +49,11 @@ public struct GRPCMetadataField: Identifiable, Codable, Hashable, Sendable {
 
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
-    id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? BiuID.uuidv7()
+    id = try container.decode(UUID.self, forKey: .id)
     name = try container.decode(String.self, forKey: .name)
-    value = try container.decodeIfPresent(String.self, forKey: .value) ?? ""
-    enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
-    isBinary = try container.decodeIfPresent(Bool.self, forKey: .isBinary) ?? name.hasSuffix("-bin")
+    value = try container.decode(String.self, forKey: .value)
+    enabled = try container.decode(Bool.self, forKey: .enabled)
+    isBinary = try container.decode(Bool.self, forKey: .isBinary)
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -77,7 +71,6 @@ public struct GRPCRequestConfiguration: Codable, Hashable, Sendable {
   public var schemaKind: GRPCSchemaKind
   public var protoFiles: [String]
   public var importPaths: [String]
-  public var descriptorSetPath: String?
   public var service: String?
   public var method: String?
   public var requestJSON: String
@@ -91,7 +84,6 @@ public struct GRPCRequestConfiguration: Codable, Hashable, Sendable {
     schemaKind: GRPCSchemaKind = .localProto,
     protoFiles: [String] = [],
     importPaths: [String] = [],
-    descriptorSetPath: String? = nil,
     service: String? = nil,
     method: String? = nil,
     requestJSON: String = "{}",
@@ -104,7 +96,6 @@ public struct GRPCRequestConfiguration: Codable, Hashable, Sendable {
     self.schemaKind = schemaKind
     self.protoFiles = protoFiles
     self.importPaths = importPaths
-    self.descriptorSetPath = descriptorSetPath
     self.service = service
     self.method = method
     self.requestJSON = requestJSON
@@ -129,10 +120,6 @@ public struct GRPCRequestConfiguration: Codable, Hashable, Sendable {
     case .localProto:
       guard !protoFiles.isEmpty else {
         throw BiuError.validation("At least one local proto file is required")
-      }
-    case .descriptorSet:
-      guard let descriptorSetPath, !descriptorSetPath.isEmpty else {
-        throw BiuError.validation("A descriptor set path is required")
       }
     case .serverReflection:
       break
