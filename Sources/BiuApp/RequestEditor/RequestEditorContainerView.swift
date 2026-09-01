@@ -25,6 +25,7 @@ struct RequestEditorActions {
   let onDeleteAllMultipartParts: () -> Void
   let onChooseMultipartFile: (UUID) -> Void
   let onSaveFullResponse: () -> Void
+  let onMQTTPublish: () -> Void
   let onEditorMessage: (String) -> Void
 }
 
@@ -87,6 +88,7 @@ struct RequestEditorContainerView: View {
       endpointURL: $draft.endpointURL,
       webSocketSubprotocolsText: $draft.webSocketSubprotocolsText,
       grpc: $draft.grpc,
+      mqtt: $draft.mqtt,
       requestTab: $requestTab,
       request: request,
       environment: environment,
@@ -118,6 +120,7 @@ struct RequestEditorContainerView: View {
       sessionStatus: session.status,
       sseSession: session.sseSession,
       webSocketSession: session.webSocketSession,
+      mqttSession: session.mqttSession,
       automaticContentType: draft.automaticContentType,
       headerCount: headerCount,
       variableCount: draft.requestVariableRows.count,
@@ -161,7 +164,8 @@ struct RequestEditorContainerView: View {
       onDeleteAllFormFields: actions.onDeleteAllFormFields,
       onDeleteAllMultipartParts: actions.onDeleteAllMultipartParts,
       onChooseMultipartFile: actions.onChooseMultipartFile,
-      onSaveFullResponse: actions.onSaveFullResponse)
+      onSaveFullResponse: actions.onSaveFullResponse,
+      onMQTTPublish: actions.onMQTTPublish)
   }
 
   private var headerCount: Int {

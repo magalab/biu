@@ -1,0 +1,351 @@
+import Foundation
+
+public enum MQTTProtocolVersion: String, Codable, CaseIterable, Hashable, Sendable {
+  case v311 = "3.1.1"
+  case v5 = "5.0"
+
+  public var displayName: String { "MQTT \(rawValue)" }
+}
+
+public enum MQTTPayloadEncoding: String, Codable, CaseIterable, Hashable, Sendable {
+  case utf8
+  case base64
+
+  public var displayName: String {
+    switch self {
+    case .utf8: return "UTF-8"
+    case .base64: return "Base64"
+    }
+  }
+}
+
+public enum MQTTQoSLevel: Int, Codable, CaseIterable, Hashable, Sendable {
+  case atMostOnce = 0
+  case atLeastOnce = 1
+  case exactlyOnce = 2
+
+  public var displayName: String { "QoS \(rawValue)" }
+}
+
+public struct MQTTSubscription: Identifiable, Codable, Hashable, Sendable {
+  public let id: UUID
+  public var topicFilter: String
+  public var qos: MQTTQoSLevel
+  public var enabled: Bool
+
+  public init(
+    id: UUID = BiuID.uuidv7(), topicFilter: String, qos: MQTTQoSLevel = .atMostOnce,
+    enabled: Bool = true
+  ) {
+    self.id = id
+    self.topicFilter = topicFilter
+    self.qos = qos
+    self.enabled = enabled
+  }
+}
+
+public struct MQTTPublishConfiguration: Codable, Hashable, Sendable {
+  public var topic: String
+  public var payload: String
+  public var payloadEncoding: MQTTPayloadEncoding
+  public var qos: MQTTQoSLevel
+  public var retain: Bool
+
+  public init(
+    topic: String = "biu/test", payload: String = "hello from Biu",
+    payloadEncoding: MQTTPayloadEncoding = .utf8, qos: MQTTQoSLevel = .atMostOnce,
+    retain: Bool = false
+  ) {
+    self.topic = topic
+    self.payload = payload
+    self.payloadEncoding = payloadEncoding
+    self.qos = qos
+    self.retain = retain
+  }
+}
+
+public struct MQTTRequestConfiguration: Codable, Hashable, Sendable {
+  public var protocolVersion: MQTTProtocolVersion
+  public var clientID: String
+  public var keepAliveSeconds: Int
+  public var cleanSession: Bool
+  public var username: String?
+  public var password: String?
+  public var subscriptions: [MQTTSubscription]
+  public var publish: MQTTPublishConfiguration?
+
+  public init(
+    protocolVersion: MQTTProtocolVersion = .v311,
+    clientID: String = "biu-client",
+    keepAliveSeconds: Int = 60,
+    cleanSession: Bool = true,
+    username: String? = nil,
+    password: String? = nil,
+    subscriptions: [MQTTSubscription] = [MQTTSubscription(topicFilter: "biu/events")],
+    publish: MQTTPublishConfiguration? = MQTTPublishConfiguration()
+  ) {
+    self.protocolVersion = protocolVersion
+    self.clientID = clientID
+    self.keepAliveSeconds = keepAliveSeconds
+    self.cleanSession = cleanSession
+    self.username = username
+    self.password = password
+    self.subscriptions = subscriptions
+    self.publish = publish
+  }
+
+  public func validate(endpoint: String) throws {
+    guard let url = URL(string: endpoint), let scheme = url.scheme?.lowercased(),
+      scheme == "mqtt" || scheme == "mqtts", let host = url.host, !host.isEmpty
+    else {
+      throw BiuError.invalidURL(endpoint)
+    }
+    guard url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
+      url.path.isEmpty || url.path == "/"
+    else {
+      throw BiuError.validation("MQTT endpoint cannot contain credentials, query, or a path")
+    }
+    if let port = url.port, !(1...65_535).contains(port) {
+      throw BiuError.validation("MQTT endpoint port must be between 1 and 65535")
+    }
+    guard !clientID.isEmpty, !clientID.contains("\0"), clientID.utf8.count <= 65_535 else {
+      throw BiuError.validation("MQTT client ID must contain 1–65535 UTF-8 bytes")
+    }
+    guard (1...65_535).contains(keepAliveSeconds) else {
+      throw BiuError.validation("MQTT keep-alive must be between 1 and 65535 seconds")
+    }
+    if let username { try Self.validateUTF8Field(username, name: "MQTT username") }
+    if let password { try Self.validateUTF8Field(password, name: "MQTT password") }
+
+    var hasEnabledSubscription = false
+    var subscriptionFilters = Set<String>()
+    for subscription in subscriptions where subscription.enabled {
+      let filter = subscription.topicFilter.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard filter == subscription.topicFilter else {
+        throw BiuError.validation("MQTT subscription filter cannot start or end with whitespace")
+      }
+      try Self.validateTopicFilter(filter)
+      guard subscriptionFilters.insert(filter).inserted else {
+        throw BiuError.validation("Duplicate MQTT subscription filter '\(filter)'")
+      }
+      hasEnabledSubscription = true
+    }
+    if let publish {
+      try Self.validateTopicName(publish.topic)
+      if publish.payloadEncoding == .base64 && Data(base64Encoded: publish.payload) == nil {
+        throw BiuError.validation("MQTT publish payload is not valid Base64")
+      }
+    }
+    guard hasEnabledSubscription || publish != nil else {
+      throw BiuError.validation("MQTT request must contain a subscription or publish message")
+    }
+  }
+
+  public func prepared(
+    endpoint: String, environment: Environment? = nil,
+    requestVariables: [String: String] = [:],
+    workspaceDefaults: [String: String] = [:], runtimeOverrides: [String: String] = [:],
+    secretLookup: @escaping VariableResolver.SecretLookup = { _ in nil }
+  ) throws -> PreparedMQTTRequest {
+    let resolver = VariableResolver()
+    let scopes = [
+      runtimeOverrides, requestVariables, environment?.values ?? [:], workspaceDefaults,
+    ]
+    let resolvedEndpoint = try resolver.resolve(
+      endpoint, scopes: scopes, secretLookup: secretLookup)
+    var resolved = self
+    resolved.clientID = try resolver.resolve(clientID, scopes: scopes, secretLookup: secretLookup)
+    resolved.username = try username.map {
+      try resolver.resolve($0, scopes: scopes, secretLookup: secretLookup)
+    }
+    resolved.password = try password.map {
+      try resolver.resolve($0, scopes: scopes, secretLookup: secretLookup)
+    }
+    resolved.subscriptions = try subscriptions.map { subscription in
+      var resolvedSubscription = subscription
+      resolvedSubscription.topicFilter = try resolver.resolve(
+        subscription.topicFilter, scopes: scopes, secretLookup: secretLookup)
+      return resolvedSubscription
+    }
+    var publishContainsSecret = false
+    resolved.publish = try publish.map { publish in
+      var resolvedPublish = publish
+      resolvedPublish.topic = try resolver.resolve(
+        publish.topic, scopes: scopes, secretLookup: secretLookup)
+      let resolvedPayload = try resolver.resolveWithSecretUsage(
+        publish.payload, scopes: scopes, secretLookup: secretLookup)
+      resolvedPublish.payload = resolvedPayload.value
+      publishContainsSecret = resolvedPayload.containsSecret
+      return resolvedPublish
+    }
+    try resolved.validate(endpoint: resolvedEndpoint)
+
+    let preparedSubscriptions = resolved.subscriptions.filter(\.enabled).map {
+      PreparedMQTTSubscription(topicFilter: $0.topicFilter, qos: $0.qos)
+    }
+    let preparedPublish = try resolved.publish.map { publish in
+      let payload: Data
+      switch publish.payloadEncoding {
+      case .utf8:
+        payload = Data(publish.payload.utf8)
+      case .base64:
+        guard let decoded = Data(base64Encoded: publish.payload) else {
+          throw BiuError.validation("MQTT publish payload is not valid Base64")
+        }
+        payload = decoded
+      }
+      return PreparedMQTTPublish(
+        topic: publish.topic, payload: payload, qos: publish.qos, retain: publish.retain,
+        isSensitive: publishContainsSecret)
+    }
+    guard let endpointURL = URL(string: resolvedEndpoint) else {
+      throw BiuError.invalidURL(resolvedEndpoint)
+    }
+    return PreparedMQTTRequest(
+      endpoint: endpointURL, protocolVersion: resolved.protocolVersion,
+      clientID: resolved.clientID, keepAliveSeconds: resolved.keepAliveSeconds,
+      cleanSession: resolved.cleanSession, username: resolved.username, password: resolved.password,
+      subscriptions: preparedSubscriptions, publish: preparedPublish)
+  }
+
+  private static func validateUTF8Field(_ value: String, name: String) throws {
+    guard !value.contains("\0"), value.utf8.count <= 65_535 else {
+      throw BiuError.validation("\(name) must contain at most 65535 UTF-8 bytes")
+    }
+  }
+
+  private static func validateTopicName(_ topic: String) throws {
+    guard !topic.isEmpty, !topic.contains("\0"), !topic.contains("+"), !topic.contains("#"),
+      topic.utf8.count <= 65_535
+    else {
+      throw BiuError.validation("MQTT publish topic must be a non-wildcard topic name")
+    }
+  }
+
+  private static func validateTopicFilter(_ filter: String) throws {
+    guard !filter.isEmpty, !filter.contains("\0"), filter.utf8.count <= 65_535 else {
+      throw BiuError.validation("MQTT subscription filter is invalid")
+    }
+    let levels = filter.split(separator: "/", omittingEmptySubsequences: false)
+    for (index, level) in levels.enumerated() {
+      if level == "#" {
+        guard index == levels.count - 1 else {
+          throw BiuError.validation("MQTT '#' wildcard must be the final topic level")
+        }
+      } else if level.contains("+") || level.contains("#") {
+        guard level == "+" else {
+          throw BiuError.validation("MQTT wildcards must occupy a complete topic level")
+        }
+      }
+    }
+  }
+}
+
+public struct PreparedMQTTSubscription: Sendable, Hashable {
+  public let topicFilter: String
+  public let qos: MQTTQoSLevel
+
+  public init(topicFilter: String, qos: MQTTQoSLevel) {
+    self.topicFilter = topicFilter
+    self.qos = qos
+  }
+}
+
+public struct PreparedMQTTPublish: Sendable, Hashable {
+  public let topic: String
+  public let payload: Data
+  public let qos: MQTTQoSLevel
+  public let retain: Bool
+  public let isSensitive: Bool
+
+  public init(
+    topic: String, payload: Data, qos: MQTTQoSLevel, retain: Bool, isSensitive: Bool
+  ) {
+    self.topic = topic
+    self.payload = payload
+    self.qos = qos
+    self.retain = retain
+    self.isSensitive = isSensitive
+  }
+
+  public init(topic: String, payload: Data, qos: MQTTQoSLevel, retain: Bool) {
+    self.init(topic: topic, payload: payload, qos: qos, retain: retain, isSensitive: false)
+  }
+}
+
+public struct PreparedMQTTRequest: Sendable, Hashable {
+  public let endpoint: URL
+  public let protocolVersion: MQTTProtocolVersion
+  public let clientID: String
+  public let keepAliveSeconds: Int
+  public let cleanSession: Bool
+  public let username: String?
+  public let password: String?
+  public let subscriptions: [PreparedMQTTSubscription]
+  public let publish: PreparedMQTTPublish?
+
+  public init(
+    endpoint: URL, protocolVersion: MQTTProtocolVersion, clientID: String, keepAliveSeconds: Int,
+    cleanSession: Bool, username: String?, password: String?,
+    subscriptions: [PreparedMQTTSubscription], publish: PreparedMQTTPublish?
+  ) {
+    self.endpoint = endpoint
+    self.protocolVersion = protocolVersion
+    self.clientID = clientID
+    self.keepAliveSeconds = keepAliveSeconds
+    self.cleanSession = cleanSession
+    self.username = username
+    self.password = password
+    self.subscriptions = subscriptions
+    self.publish = publish
+  }
+}
+
+public enum MQTTMessageDirection: String, Codable, Hashable, Sendable {
+  case incoming
+  case outgoing
+  case system
+}
+
+public struct MQTTMessage: Identifiable, Codable, Hashable, Sendable {
+  public let id: UUID
+  public let direction: MQTTMessageDirection
+  public let topic: String?
+  public let payload: Data
+  public let qos: MQTTQoSLevel?
+  public let retain: Bool
+  public let timestamp: Date
+  public let errorMessage: String?
+
+  public init(
+    id: UUID = BiuID.uuidv7(), direction: MQTTMessageDirection, topic: String? = nil,
+    payload: Data = Data(), qos: MQTTQoSLevel? = nil, retain: Bool = false,
+    timestamp: Date = .now, errorMessage: String? = nil
+  ) {
+    self.id = id
+    self.direction = direction
+    self.topic = topic
+    self.payload = payload
+    self.qos = qos
+    self.retain = retain
+    self.timestamp = timestamp
+    self.errorMessage = errorMessage
+  }
+
+  public var payloadPreview: String {
+    let previewLimit = 16 * 1024
+    let isTruncated = payload.count > previewLimit
+    let previewData = Data(payload.prefix(previewLimit))
+    let preview = String(data: previewData, encoding: .utf8) ?? previewData.base64EncodedString()
+    return isTruncated ? "\(preview)\n… (\(payload.count) bytes total)" : preview
+  }
+}
+
+public enum MQTTSessionState: String, Codable, Hashable, Sendable {
+  case idle
+  case connecting
+  case connected
+  case subscribed
+  case stopping
+  case failed
+}

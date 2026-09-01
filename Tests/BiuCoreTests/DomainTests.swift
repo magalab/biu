@@ -416,6 +416,15 @@ final class DomainTests: XCTestCase {
     XCTAssertFalse(redacted.contains("abc"))
   }
 
+  func testURLRedactionMasksSecretsInHost() throws {
+    let redacted = Redactor().redactURL(
+      "mqtt://broker-secret.example:1883", secrets: ["broker-secret"])
+    let components = try XCTUnwrap(URLComponents(string: redacted))
+
+    XCTAssertEqual(components.host, "redacted.example")
+    XCTAssertFalse(redacted.contains("broker-secret"))
+  }
+
   func testSnapshotContainsSafeResolvedRequestMetadata() throws {
     let request = RequestDocument(
       name: "Snapshot", method: .post, url: "https://example.com?token={{secret:token}}",
@@ -462,6 +471,12 @@ final class DomainTests: XCTestCase {
       BiuLogger.sanitize("request token=super-secret", secrets: ["super-secret"]),
       "request token=<redacted>")
     XCTAssertEqual(BiuLogCategory.allCases.count, 8)
+  }
+
+  func testRedactorMasksSecretReferencesInOpaqueValues() {
+    XCTAssertEqual(
+      Redactor().redact("devices/{{secret:device_id}}/events"),
+      "devices/<redacted>/events")
   }
 
   func testQueryParametersPreserveOrderDuplicatesAndTemplates() {
@@ -517,5 +532,21 @@ final class DomainTests: XCTestCase {
       guardrail.requiresConfirmation(environmentName: "production", request: httpRequest))
     XCTAssertFalse(
       guardrail.requiresConfirmation(environmentName: "staging", request: grpcRequest))
+  }
+
+  func testProductionEnvironmentGuardConfirmsMQTTPublishButNotConnectionOnly() {
+    let guardrail = EnvironmentSafety()
+    let publishRequest = RequestDocument(
+      name: "Publish", protocolName: "mqtt", url: "mqtt://localhost:1883",
+      mqtt: MQTTRequestConfiguration(subscriptions: [], publish: MQTTPublishConfiguration()))
+    let subscribeRequest = RequestDocument(
+      name: "Subscribe", protocolName: "mqtt", url: "mqtt://localhost:1883",
+      mqtt: MQTTRequestConfiguration(
+        subscriptions: [MQTTSubscription(topicFilter: "events/#")], publish: nil))
+
+    XCTAssertTrue(
+      guardrail.requiresConfirmation(environmentName: "production", request: publishRequest))
+    XCTAssertFalse(
+      guardrail.requiresConfirmation(environmentName: "production", request: subscribeRequest))
   }
 }

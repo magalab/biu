@@ -16,7 +16,7 @@ struct ContentViewDialogs<Content: View, CommandPalette: View>: View {
   @Binding var renameRequestName: String
   @Binding var isNewCollectionPresented: Bool
   @Binding var newCollectionName: String
-  @Binding var isProductionConfirmationPresented: Bool
+  @Binding var confirmation: RequestConfirmation?
   @Binding var deleteAllPresented: Bool
   @Binding var isComparePresented: Bool
   @Binding var isCommandPalettePresented: Bool
@@ -54,6 +54,7 @@ struct ContentViewDialogs<Content: View, CommandPalette: View>: View {
   let onDeleteRequest: () -> Void
   let onCancelDeleteRequest: () -> Void
   let onStartSend: () -> Void
+  let onConfirmMQTTPublish: () -> Void
   let onDeleteAll: () -> Void
   let onCancelDeleteAll: () -> Void
   let onDismissComparison: () -> Void
@@ -69,7 +70,7 @@ struct ContentViewDialogs<Content: View, CommandPalette: View>: View {
     renameRequestName: Binding<String>,
     isNewCollectionPresented: Binding<Bool>,
     newCollectionName: Binding<String>,
-    isProductionConfirmationPresented: Binding<Bool>,
+    confirmation: Binding<RequestConfirmation?>,
     deleteAllPresented: Binding<Bool>,
     isComparePresented: Binding<Bool>,
     isCommandPalettePresented: Binding<Bool>,
@@ -105,6 +106,7 @@ struct ContentViewDialogs<Content: View, CommandPalette: View>: View {
     onDeleteRequest: @escaping () -> Void,
     onCancelDeleteRequest: @escaping () -> Void,
     onStartSend: @escaping () -> Void,
+    onConfirmMQTTPublish: @escaping () -> Void,
     onDeleteAll: @escaping () -> Void,
     onCancelDeleteAll: @escaping () -> Void,
     onDismissComparison: @escaping () -> Void,
@@ -119,7 +121,7 @@ struct ContentViewDialogs<Content: View, CommandPalette: View>: View {
     self._renameRequestName = renameRequestName
     self._isNewCollectionPresented = isNewCollectionPresented
     self._newCollectionName = newCollectionName
-    self._isProductionConfirmationPresented = isProductionConfirmationPresented
+    self._confirmation = confirmation
     self._deleteAllPresented = deleteAllPresented
     self._isComparePresented = isComparePresented
     self._isCommandPalettePresented = isCommandPalettePresented
@@ -155,6 +157,7 @@ struct ContentViewDialogs<Content: View, CommandPalette: View>: View {
     self.onDeleteRequest = onDeleteRequest
     self.onCancelDeleteRequest = onCancelDeleteRequest
     self.onStartSend = onStartSend
+    self.onConfirmMQTTPublish = onConfirmMQTTPublish
     self.onDeleteAll = onDeleteAll
     self.onCancelDeleteAll = onCancelDeleteAll
     self.onDismissComparison = onDismissComparison
@@ -178,27 +181,10 @@ struct ContentViewDialogs<Content: View, CommandPalette: View>: View {
         Button("Delete Request", role: .destructive, action: onDeleteRequest)
         Button("Cancel", role: .cancel, action: onCancelDeleteRequest)
       }
-      .alert(
-        requestProtocol == .grpc
-          ? "Send gRPC call to production?" : "Send request to production?",
-        isPresented: $isProductionConfirmationPresented
-      ) {
-        Button("Send", role: .destructive, action: onStartSend)
-        Button("Cancel", role: .cancel) {}
+      .alert(confirmationTitle, isPresented: confirmationPresented) {
+        confirmationActions
       } message: {
-        if requestProtocol == .grpc {
-          VStack(alignment: .leading, spacing: 4) {
-            Text("This gRPC call may modify data in the Production environment.")
-            if let rpcMethodPath, !rpcMethodPath.isEmpty {
-              Text(rpcMethodPath)
-                .font(.system(.body, design: .monospaced))
-            }
-          }
-        } else {
-          Text(
-            "This is a mutating \(method.rawValue) request targeting the Production environment."
-          )
-        }
+        confirmationMessage
       }
       .confirmationDialog(
         "Delete all fields?", isPresented: $deleteAllPresented, titleVisibility: .visible
@@ -295,5 +281,68 @@ struct ContentViewDialogs<Content: View, CommandPalette: View>: View {
       } message: {
         Text("Folders organize requests inside this workspace.")
       }
+  }
+
+  private var confirmationPresented: Binding<Bool> {
+    Binding(
+      get: { confirmation != nil },
+      set: { isPresented in
+        if !isPresented { confirmation = nil }
+      })
+  }
+
+  private var confirmationTitle: LocalizedStringKey {
+    switch confirmation {
+    case .production:
+      return requestProtocol == .grpc
+        ? "Send gRPC call to production?"
+        : requestProtocol == .mqtt
+          ? "Publish MQTT message to production?"
+          : "Send request to production?"
+    case .mqttPublish:
+      return "Publish MQTT message to production?"
+    case nil:
+      return ""
+    }
+  }
+
+  @ViewBuilder
+  private var confirmationActions: some View {
+    switch confirmation {
+    case .production:
+      Button(
+        requestProtocol == .mqtt ? "Publish" : "Send", role: .destructive, action: onStartSend)
+    case .mqttPublish:
+      Button("Publish", role: .destructive, action: onConfirmMQTTPublish)
+    case nil:
+      EmptyView()
+    }
+    Button("Cancel", role: .cancel) { confirmation = nil }
+  }
+
+  @ViewBuilder
+  private var confirmationMessage: some View {
+    switch confirmation {
+    case .production:
+      if requestProtocol == .grpc {
+        VStack(alignment: .leading, spacing: 4) {
+          Text("This gRPC call may modify data in the Production environment.")
+          if let rpcMethodPath, !rpcMethodPath.isEmpty {
+            Text(rpcMethodPath)
+              .font(.system(.body, design: .monospaced))
+          }
+        }
+      } else if requestProtocol == .mqtt {
+        Text("This MQTT message will be published to the Production environment.")
+      } else {
+        Text(
+          "This is a mutating \(method.rawValue) request targeting the Production environment."
+        )
+      }
+    case .mqttPublish:
+      Text("This MQTT message will be published to the Production environment.")
+    case nil:
+      EmptyView()
+    }
   }
 }

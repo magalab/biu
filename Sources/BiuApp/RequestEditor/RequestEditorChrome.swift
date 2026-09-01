@@ -361,12 +361,21 @@ extension RequestTab {
       {
         return false
       }
+      if requestProtocol == .mqtt && tab == .tests { return false }
       return true
     }
   }
 
   fileprivate func title(for requestProtocol: RequestProtocol) -> String {
     if requestProtocol == .websocket, self == .params { return "Connection" }
+    if requestProtocol == .mqtt {
+      switch self {
+      case .params: return "Connection"
+      case .body: return "Publish on connect"
+      case .headers: return "Subscriptions"
+      default: return rawValue
+      }
+    }
     guard requestProtocol == .grpc else { return rawValue }
     switch self {
     case .params: return "RPC"

@@ -8,23 +8,32 @@ public struct VariableResolver: Sendable {
   public func resolve(
     _ input: String, scopes: [[String: String]], secretLookup: SecretLookup = { _ in nil }
   ) throws -> String {
+    try resolveWithSecretUsage(input, scopes: scopes, secretLookup: secretLookup).value
+  }
+
+  func resolveWithSecretUsage(
+    _ input: String, scopes: [[String: String]], secretLookup: SecretLookup = { _ in nil }
+  ) throws -> VariableResolution {
     let pattern = try NSRegularExpression(pattern: #"\{\{([^{}]+)\}\}"#)
-    func expand(_ value: String, chain: [String]) throws -> String {
+    func expand(_ value: String, chain: [String]) throws -> VariableResolution {
       var result = value
+      var containsSecret = false
       for _ in 0..<32 {
         let range = NSRange(result.startIndex..<result.endIndex, in: result)
         guard let match = pattern.firstMatch(in: result, range: range),
           let tokenRange = Range(match.range(at: 1), in: result),
           let fullRange = Range(match.range, in: result)
-        else { return result }
+        else {
+          return VariableResolution(value: result, containsSecret: containsSecret)
+        }
         let token = String(result[tokenRange]).trimmingCharacters(in: .whitespacesAndNewlines)
-        let replacement: String
+        let replacement: VariableResolution
         if token.hasPrefix("secret:") {
           let name = String(token.dropFirst("secret:".count))
           guard let secret = secretLookup(name) else {
             throw BiuError.missingVariable(token, chain: chain + [token])
           }
-          replacement = secret
+          replacement = VariableResolution(value: secret, containsSecret: true)
         } else {
           guard let found = scopes.lazy.compactMap({ $0[token] }).first else {
             throw BiuError.missingVariable(token, chain: chain + [token])
@@ -32,12 +41,18 @@ public struct VariableResolver: Sendable {
           if chain.contains(token) { throw BiuError.cyclicVariable(chain + [token]) }
           replacement = try expand(found, chain: chain + [token])
         }
-        result.replaceSubrange(fullRange, with: replacement)
+        containsSecret = containsSecret || replacement.containsSecret
+        result.replaceSubrange(fullRange, with: replacement.value)
       }
       throw BiuError.validation("Variable expansion exceeded 32 passes")
     }
     return try expand(input, chain: [])
   }
+}
+
+struct VariableResolution: Sendable {
+  let value: String
+  let containsSecret: Bool
 }
 
 public struct RequestPreparer: Sendable {
@@ -168,6 +183,35 @@ public struct RequestPreparer: Sendable {
     }
     prepared.webSocketSubprotocols = protocols
     return prepared
+  }
+
+  public func prepareMQTT(
+    _ request: RequestDocument, environment: Environment? = nil,
+    workspaceDefaults: [String: String] = [:], runtimeOverrides: [String: String] = [:],
+    secretLookup: @escaping VariableResolver.SecretLookup = { _ in nil }
+  ) throws -> PreparedMQTTRequest {
+    guard request.requestProtocol == .mqtt, let configuration = request.mqtt else {
+      throw BiuError.validation("Request does not contain an MQTT configuration")
+    }
+    guard request.method == .get else {
+      throw BiuError.validation("MQTT requests use the connection action instead of HTTP methods")
+    }
+    guard request.headers.isEmpty else {
+      throw BiuError.validation("MQTT requests do not use HTTP headers")
+    }
+    guard case .none = request.body else {
+      throw BiuError.validation("MQTT requests cannot contain an HTTP request body")
+    }
+    guard request.auth.kind == "none" else {
+      throw BiuError.validation("MQTT credentials belong in the MQTT connection settings")
+    }
+    guard request.queryParameters.isEmpty else {
+      throw BiuError.validation("MQTT requests cannot contain query parameters")
+    }
+    return try configuration.prepared(
+      endpoint: request.url, environment: environment, requestVariables: request.variables,
+      workspaceDefaults: workspaceDefaults, runtimeOverrides: runtimeOverrides,
+      secretLookup: secretLookup)
   }
 
   public func prepare(

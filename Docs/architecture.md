@@ -1,7 +1,8 @@
 # Biu architecture
 
 R1 is a local-first API client beta. The macOS GUI uses the shared `BiuCore` library for request
-models, workspace persistence, and HTTP execution, with gRPC support provided by `BiuCoreGRPC`.
+models, workspace persistence, and HTTP execution, with gRPC and MQTT support provided by
+`BiuCoreGRPC` and `BiuCoreMQTT`.
 
 `BiuCore/Domain` owns request models, validation, variable resolution, assertions, JSON
 Builder/Raw conversion, and immutable snapshots. `BiuCore/Workspace` owns TOML files, atomic
@@ -12,6 +13,7 @@ The source tree follows those boundaries: `BiuApp` is grouped into `App`, `Works
 `RequestEditor`, `Response`, `Settings`, and `Services`; `BiuCore` is grouped into
 `Domain`, `Execution`, `HTTP`, `SSE`, `WebSocket`, `Workspace`, `Persistence`, `Secrets`,
 and `Export`. The GUI is the only executable target; cURL export remains a small core service.
+Protocol-specific third-party adapters stay isolated in `BiuCoreGRPC` and `BiuCoreMQTT`.
 The TextKit 2 decision remains deferred until large-document performance justifies it.
 
 The HTTP execution path is:
@@ -26,8 +28,25 @@ connection to a protocol-specific client and app service:
 
 ```text
 Request TOML → validate/resolve → PreparedRequest → session transport
-             → SSE/WebSocket service → Session UI + bounded metadata/history
+             → SSE/WebSocket/MQTT service → Session UI + bounded metadata/history
 ```
+
+`BiuCoreMQTT` owns the EMQX `swift-mqtt` adapter and exposes only prepared MQTT values and
+ordered session events to `BiuApp`; it does not leak third-party packet types into the editor.
+MQTT supports TCP/TLS endpoints, MQTT 3.1.1/5.0, subscriptions, publish, and bounded message
+display. The app resolves request/environment/Keychain variables before constructing the adapter;
+the session retains the resolved environment identity for production publish confirmation and
+redacts resolved broker, topic, payload, and error values before presentation or history storage.
+The event stream is bounded by both 1,000 events and 5 MiB of payload data; an individual payload
+larger than 5 MiB is dropped. The MVP leaves automatic reconnect, MQTT over WebSocket/QUIC,
+custom certificate trust configuration, and configured HTTP proxy support out of scope.
+
+An MQTT request starts one session: subscriptions are sent after the connection opens, the
+optional publish-on-connect message is sent after subscriptions succeed, and the session panel
+can issue additional publishes while the session remains connected. Session operations carry a
+generation token so a stop, request switch, or remote close cannot append late publish results to
+a newer session. Production publish confirmation is shared by the request send action and the
+session-panel publish action.
 
 The gRPC execution path validates and resolves the request, loads a local proto or server
 reflection schema, then uses the dynamic codec and NIO transport:
@@ -47,9 +66,9 @@ capture streams to `.biu/responses/` without replacing the bounded in-memory res
 OSLog lifecycle events use fixed categories and never include request bodies; an opt-in
 diagnostics exporter writes only run metadata and already-redacted snapshots.
 
-SSE and WebSocket are separate session transports layered beside the R1 HTTP path. Their
+SSE, WebSocket, and MQTT are separate session transports layered beside the R1 HTTP path. Their
 services own the networking tasks and their session panels expose protocol-specific metadata;
 they must not widen the R1 HTTP model by pretending persistent sessions are ordinary responses.
-SSE core and WebSocket first-stage support are implemented. gRPC supports unary and
+SSE core, WebSocket first-stage support, and MQTT TCP/TLS support are implemented. gRPC supports unary and
 server-streaming calls with local proto files or server reflection; client-streaming and
 bidirectional-streaming calls remain unsupported by the current execution UI.

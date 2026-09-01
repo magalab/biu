@@ -26,6 +26,19 @@ final class UITests: XCTestCase {
     XCTAssertEqual(
       RequestTab.visibleTabs(for: .grpc, method: .post),
       [.params, .body, .headers, .variables, .tests])
+    XCTAssertEqual(
+      RequestTab.visibleTabs(for: .mqtt, method: .get),
+      [.params, .body, .headers, .variables])
+  }
+
+  func testMQTTSessionStatusSummariesPreserveCoordinatorMessages() {
+    XCTAssertEqual(MQTTSessionStatus.ready.summary, "Ready")
+    XCTAssertEqual(
+      MQTTSessionStatus.received(messageCount: 3).summary,
+      "Connected · received 3 messages")
+    XCTAssertEqual(
+      MQTTSessionStatus.publishFailed("connection refused").summary,
+      "Publish failed: connection refused")
   }
 
   func testHTTPAssertionDefaultStatusIs200() {
@@ -126,6 +139,15 @@ final class UITests: XCTestCase {
     XCTAssertEqual(session.status, "Ready")
   }
 
+  func testRequestSessionBusyStateIncludesStreamingSessions() {
+    let session = RequestSessionCoordinator()
+
+    session.isSending = true
+    XCTAssertTrue(session.isBusy)
+    session.isSending = false
+    XCTAssertFalse(session.isBusy)
+  }
+
   func testGRPCResponseStateKeepsProtocolNameWhenResettingAndFailing() {
     let response = ResponseState()
 
@@ -215,6 +237,62 @@ final class UITests: XCTestCase {
     XCTAssertEqual(draft.endpointURL, "http://localhost:50051")
     XCTAssertEqual(draft.currentRequest().url, "http://localhost:50051")
     XCTAssertTrue(draft.currentRequest().queryParameters.isEmpty)
+  }
+
+  func testLoadingMQTTRequestPreservesQueryStateForValidation() throws {
+    let request = RequestDocument(
+      name: "MQTT", protocolName: "mqtt", url: "mqtt://localhost:1883?stale=true",
+      mqtt: MQTTRequestConfiguration(subscriptions: [], publish: nil))
+    let draft = RequestDraftState()
+
+    try draft.apply(request, defaultUserAgent: BiuProductInfo.defaultUserAgent)
+
+    XCTAssertEqual(draft.endpointURL, "mqtt://localhost:1883")
+    XCTAssertEqual(draft.currentRequest().queryParameters.map(\.name), ["stale"])
+    XCTAssertThrowsError(try RequestPreparer().prepareMQTT(draft.currentRequest()))
+  }
+
+  func testManualMQTTURLInputSynchronizesQueryStateForValidation() {
+    let draft = RequestDraftState()
+    draft.requestProtocol = .mqtt
+    draft.endpointURL = "mqtt://localhost:1883?stale=true"
+
+    draft.syncEndpointURL()
+
+    XCTAssertEqual(draft.queryParameters.map(\.name), ["stale"])
+    XCTAssertEqual(draft.currentRequest().url, "mqtt://localhost:1883?stale=true")
+  }
+
+  func testRemovingMQTTQueryParametersAlsoUpdatesEndpointField() {
+    let draft = RequestDraftState()
+    draft.requestProtocol = .mqtt
+    draft.endpointURL = "mqtt://localhost:1883?stale=true"
+    draft.syncEndpointURL()
+
+    draft.removeAllQueryParameters()
+
+    XCTAssertTrue(draft.queryParameters.isEmpty)
+    XCTAssertEqual(draft.endpointURL, "mqtt://localhost:1883")
+    XCTAssertEqual(draft.currentRequest().url, "mqtt://localhost:1883")
+  }
+
+  func testMQTTSessionUsesCapturedEnvironmentForSafety() {
+    let service = MQTTSessionService()
+    let request = RequestDocument(
+      name: "MQTT", protocolName: "mqtt", url: "mqtt://localhost:1883",
+      mqtt: MQTTRequestConfiguration(subscriptions: [], publish: nil))
+
+    service.start(
+      request: request,
+      environment: Environment(name: "production", values: [:]),
+      environmentName: "production",
+      manifest: nil,
+      workspaceRoot: nil,
+      proxy: HTTPProxyConfiguration(host: "proxy.invalid", port: 8080),
+      timeout: 1)
+
+    XCTAssertEqual(service.sessionEnvironmentName, "production")
+    XCTAssertTrue(service.isProductionSession)
   }
 
   func testGRPCTimeoutCancelsTheInFlightOperation() async {

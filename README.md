@@ -1,8 +1,8 @@
 # Biu
 
-Biu is a native, local-first API client for macOS, with REST, SSE, and first-stage WebSocket
-support. Requests, collections, and environments are stored as ordinary files so a workspace
-can be inspected, backed up, and versioned with Git.
+Biu is a native, local-first API client for macOS, with REST, SSE, WebSocket, gRPC, and MQTT
+support. Requests, collections, and environments are stored as ordinary files so a workspace can
+be inspected, backed up, and versioned with Git.
 
 > Biu is currently an R1 beta. The file format and product surface may still evolve.
 
@@ -15,6 +15,8 @@ can be inspected, backed up, and versioned with Git.
 - Response headers, cookies, search, assertions, and execution history
 - SSE event sessions with reconnect, bounded buffering, and connection metadata
 - WebSocket sessions with text/binary frames, subprotocols, close metadata, and ping/pong
+- gRPC unary and server-streaming calls with local proto files or server reflection
+- MQTT 3.1.1/5.0 sessions over TCP/TLS with subscriptions and publish
 - cURL export and optional full-response capture
 - English and Simplified Chinese UI
 - Native SwiftUI interface for macOS 15 or later
@@ -67,6 +69,11 @@ not require the full Xcode application. To intentionally regenerate the icon aft
 A workspace is a directory containing `workspace.toml`, request collections, and optional
 environment files. Biu keeps local execution history and response captures under `.biu/`; that
 directory is ignored by Git by default.
+
+MQTT requests open a long-lived session. Configure subscriptions and an optional publish-on-connect
+message in the request file; once connected, the MQTT session panel can publish additional messages.
+See [`Docs/file-format.md`](Docs/file-format.md) for the MQTT TOML schema and
+[`Docs/architecture.md`](Docs/architecture.md) for transport boundaries and limits.
 
 Full-response capture stores raw bytes and may include cookies, authorization headers, tokens,
 or other sensitive data. Review captured files before sharing them. See

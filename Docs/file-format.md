@@ -13,8 +13,8 @@ environments/*.toml
 
 R1 supports simple string interpolation such as `{{base_url}}/users/{{user_id}}` and `{{secret:token}}`. Expressions, scripts, and Postman variable compatibility are not supported.
 
-Request files must set `protocol` to `http`, `sse`, `websocket`, or `grpc`. SSE and WebSocket
-requests use `GET` and do not have a request body. WebSocket requests may additionally contain
+Request files must set `protocol` to `http`, `sse`, `websocket`, `grpc`, or `mqtt`. SSE, WebSocket,
+and MQTT requests use `GET` and do not have a request body. WebSocket requests may additionally contain
 `websocket_subprotocols`, an ordered list of subprotocol candidates. Connection events, frames, and
 session-only Ping/Pong activity are not written into request files. The current format is strict:
 missing required fields and unsupported protocol, body, schema, or authorization types are rejected;
@@ -50,6 +50,58 @@ is_binary = false
 
 For server reflection, set `schema_kind = "server_reflection"` and omit the local file fields.
 Disabled metadata rows are retained for editing but are not sent or validated.
+
+MQTT requests store their broker endpoint in `url` using the `mqtt://` or `mqtts://` scheme and
+their connection settings in `[mqtt]`. The table contains `protocol_version` (`3.1.1` or `5.0`),
+`client_id`, `keep_alive_seconds` (1–65535 seconds), `clean_session`, and optional
+`username`/`password` values.
+Subscriptions use repeated `[[mqtt.subscriptions]]` tables with stable `id`, `topic_filter`,
+`qos`, and `enabled` fields. An optional `[mqtt.publish]` table contains `topic`, `payload`,
+`payload_encoding` (`utf8` or `base64`), `qos`, and `retain`.
+
+For example:
+
+```toml
+protocol = "mqtt"
+url = "mqtts://broker.example.test:8883"
+
+[mqtt]
+protocol_version = "5.0"
+client_id = "biu-client"
+keep_alive_seconds = 60
+clean_session = true
+username = "{{secret:mqtt_username}}"
+password = "{{secret:mqtt_password}}"
+
+[[mqtt.subscriptions]]
+id = "00000000-0000-7000-8000-000000000001"
+topic_filter = "biu/events/#"
+qos = 1
+enabled = true
+
+[mqtt.publish]
+topic = "biu/hello"
+payload = "{\"source\":\"Biu\"}"
+payload_encoding = "utf8"
+qos = 1
+retain = false
+```
+
+`mqtt://` defaults to port 1883 and `mqtts://` to 8883. The endpoint cannot contain URL
+credentials, query parameters, fragments, or a path other than `/`; HTTP headers, HTTP auth,
+and HTTP proxy settings do not apply. Enabled subscription filters must be non-empty, have no
+leading or trailing whitespace, and use `+` or `#` only as MQTT wildcard levels (`#` must be the
+final level). Enabled filters must also be unique. Disabled subscription rows are retained for
+editing and are not sent.
+
+Variable references are resolved in the endpoint, client ID, credentials, subscription filters,
+publish topic, and publish payload before the MQTT adapter is called. Base64 payloads are decoded
+after resolution. Resolved secret payloads are displayed as redacted in the session UI and
+execution history.
+
+MQTT requests do not use HTTP headers, HTTP authentication, query parameters, or HTTP bodies.
+The saved publish payload and credentials may contain variable or Keychain secret references;
+execution history stores only redacted MQTT metadata, never the message payload.
 
 R1 rewrites only fields owned by the Biu schema. Unknown fields, comments, blank-line layout,
 and original field order are not currently guaranteed to survive a Builder save; this boundary

@@ -63,6 +63,27 @@ public struct SnapshotTransportSettings: Codable, Hashable, Sendable {
   }
 }
 
+public struct MQTTExecutionSnapshot: Codable, Hashable, Sendable {
+  public let protocolVersion: MQTTProtocolVersion
+  public let clientID: String
+  public let subscriptionCount: Int
+  public let publishTopic: String?
+  public let publishPayloadByteCount: Int?
+  public let publishPayloadSHA256: String?
+
+  public init(
+    protocolVersion: MQTTProtocolVersion, clientID: String, subscriptionCount: Int,
+    publishTopic: String?, publishPayloadByteCount: Int?, publishPayloadSHA256: String?
+  ) {
+    self.protocolVersion = protocolVersion
+    self.clientID = clientID
+    self.subscriptionCount = subscriptionCount
+    self.publishTopic = publishTopic
+    self.publishPayloadByteCount = publishPayloadByteCount
+    self.publishPayloadSHA256 = publishPayloadSHA256
+  }
+}
+
 public struct ExecutionSnapshot: Codable, Hashable, Sendable {
   public var runID: UUID
   public var attemptID: UUID
@@ -82,6 +103,7 @@ public struct ExecutionSnapshot: Codable, Hashable, Sendable {
   public var appVersion: String
   public var responseIsTruncated: Bool
   public var startedAt: Date
+  public var mqtt: MQTTExecutionSnapshot?
 
   public init(
     runID: UUID = BiuID.uuidv7(), attemptID: UUID = BiuID.uuidv7(), requestID: UUID,
@@ -91,7 +113,7 @@ public struct ExecutionSnapshot: Codable, Hashable, Sendable {
     environmentHash: String? = nil, resolvedRequest: ResolvedRequestSnapshot? = nil,
     cookieNames: [String] = [], transport: SnapshotTransportSettings = .init(),
     appVersion: String = BiuProductInfo.version, responseIsTruncated: Bool = false,
-    startedAt: Date = .now
+    startedAt: Date = .now, mqtt: MQTTExecutionSnapshot? = nil
   ) {
     self.runID = runID
     self.attemptID = attemptID
@@ -111,12 +133,14 @@ public struct ExecutionSnapshot: Codable, Hashable, Sendable {
     self.appVersion = appVersion
     self.responseIsTruncated = responseIsTruncated
     self.startedAt = startedAt
+    self.mqtt = mqtt
   }
 
   private enum CodingKeys: String, CodingKey {
     case runID, attemptID, requestID, requestHash, protocolName, method, url, rpcService, rpcMethod,
       schemaFingerprint, environment, environmentHash
     case resolvedRequest, cookieNames, transport, appVersion, responseIsTruncated, startedAt
+    case mqtt
   }
 
   public init(from decoder: Decoder) throws {
@@ -140,6 +164,7 @@ public struct ExecutionSnapshot: Codable, Hashable, Sendable {
     appVersion = try container.decode(String.self, forKey: .appVersion)
     responseIsTruncated = try container.decode(Bool.self, forKey: .responseIsTruncated)
     startedAt = try container.decode(Date.self, forKey: .startedAt)
+    mqtt = try container.decodeIfPresent(MQTTExecutionSnapshot.self, forKey: .mqtt)
   }
 
   public func withResponseTruncated(_ value: Bool) -> ExecutionSnapshot {

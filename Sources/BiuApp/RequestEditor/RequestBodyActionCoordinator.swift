@@ -45,7 +45,7 @@ final class RequestBodyActionCoordinator {
       await Task.yield()
       switch target {
       case .queryParameters:
-        draft.queryParameters = []
+        draft.removeAllQueryParameters()
       case .headers:
         draft.headers = draft.headers.filter {
           RequestHeaderDefaults.isUserAgent($0.name)

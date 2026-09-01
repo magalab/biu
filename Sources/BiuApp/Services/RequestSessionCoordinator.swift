@@ -105,6 +105,11 @@ final class RequestSessionCoordinator {
   private(set) var status = "Ready"
   var sseSession = SSESessionService()
   var webSocketSession = WebSocketSessionService()
+  var mqttSession = MQTTSessionService()
+
+  var isBusy: Bool {
+    isSending || sseSession.isActive || webSocketSession.isActive || mqttSession.isActive
+  }
 
   @ObservationIgnored private var sendTask: Task<Void, Never>?
   @ObservationIgnored private var requestGeneration = UUID()
@@ -112,7 +117,7 @@ final class RequestSessionCoordinator {
   @ObservationIgnored private let responseStorage = ResponseStorage()
 
   func start(request: RequestDocument, context: RequestSessionContext) throws {
-    guard !isSending else { return }
+    guard !isBusy else { return }
     guard let requestProtocol = request.requestProtocol else {
       throw BiuError.unsupported("Unsupported request protocol '\(request.protocolName)'")
     }
@@ -126,6 +131,8 @@ final class RequestSessionCoordinator {
       startWebSocket(request: request, context: context)
     case .grpc:
       startGRPC(request: request, context: context)
+    case .mqtt:
+      startMQTT(request: request, context: context)
     }
   }
 
@@ -135,6 +142,7 @@ final class RequestSessionCoordinator {
 
   func cancel() {
     sendTask?.cancel()
+    stopStreamingSessions()
     reportStatus("Cancelling…")
   }
 
@@ -143,6 +151,7 @@ final class RequestSessionCoordinator {
     sendTask?.cancel()
     sendTask = nil
     stopStreamingSessions()
+    mqttSession.resetForRequestSwitch()
     isSending = false
     reportStatus("Ready")
   }
@@ -154,6 +163,9 @@ final class RequestSessionCoordinator {
     if webSocketSession.isActive {
       webSocketSession.stop()
     }
+    if mqttSession.isActive {
+      mqttSession.stop()
+    }
   }
 
   func clearSessionCookies() {
@@ -162,7 +174,6 @@ final class RequestSessionCoordinator {
 
   func shutdown() {
     cancel()
-    stopStreamingSessions()
     responseStorage.cleanupResponsePreview(responseState)
     responseStorage.cleanupFullResponseSpool(responseState)
   }
@@ -311,6 +322,16 @@ final class RequestSessionCoordinator {
       guard let self else { return }
       await self.executeGRPC(request: request, context: context, generation: generation)
     }
+  }
+
+  private func startMQTT(request: RequestDocument, context: RequestSessionContext) {
+    mqttSession.start(
+      request: request, environment: context.environment,
+      environmentName: context.environmentName, manifest: context.manifest,
+      workspaceRoot: context.workspaceRoot,
+      proxy: context.proxy, timeout: context.timeout)
+    reportStatus(
+      mqttSession.state == .failed ? mqttSession.statusMessage : "MQTT session started")
   }
 
   private func executeGRPC(

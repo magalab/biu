@@ -41,6 +41,10 @@ public struct EnvironmentSafety: Sendable {
       // The request send action opens the connection; individual messages are sent later from the
       // session panel and need a separate, message-level confirmation policy.
       return false
+    case .mqtt:
+      // Connecting is non-mutating, but an MQTT request may publish automatically after it has
+      // subscribed. The session panel applies the same policy to manual publishes.
+      return request.mqtt?.publish != nil
     case nil:
       return requiresConfirmation(environmentName: environmentName, method: request.method)
     }

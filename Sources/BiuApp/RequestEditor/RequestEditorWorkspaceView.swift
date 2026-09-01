@@ -5,6 +5,7 @@ struct RequestEditorWorkspaceView: View {
   @Binding var endpointURL: String
   @Binding var webSocketSubprotocolsText: String
   @Binding var grpc: GRPCRequestConfiguration
+  @Binding var mqtt: MQTTRequestConfiguration
   @Binding var requestTab: RequestTab
   let request: RequestDocument
   let environment: BiuCore.Environment?
@@ -37,6 +38,7 @@ struct RequestEditorWorkspaceView: View {
   let sessionStatus: String
   let sseSession: SSESessionService
   let webSocketSession: WebSocketSessionService
+  let mqttSession: MQTTSessionService
   let automaticContentType: String?
   let headerCount: Int
   let variableCount: Int
@@ -81,12 +83,14 @@ struct RequestEditorWorkspaceView: View {
   let onDeleteAllMultipartParts: () -> Void
   let onChooseMultipartFile: (UUID) -> Void
   let onSaveFullResponse: () -> Void
+  let onMQTTPublish: () -> Void
 
   private var isStreaming: Bool {
-    requestProtocol == .sse || requestProtocol == .websocket
+    requestProtocol == .sse || requestProtocol == .websocket || requestProtocol == .mqtt
   }
 
   private var isGRPC: Bool { requestProtocol == .grpc }
+  private var isMQTT: Bool { requestProtocol == .mqtt }
 
   private var canSendGRPC: Bool {
     guard isGRPC, let callType = grpc.callType else { return true }
@@ -94,7 +98,7 @@ struct RequestEditorWorkspaceView: View {
   }
 
   private var isSendingOrConnected: Bool {
-    isSending || sseSession.isActive || webSocketSession.isActive
+    isSending || sseSession.isActive || webSocketSession.isActive || mqttSession.isActive
   }
 
   var body: some View {
@@ -121,6 +125,12 @@ struct RequestEditorWorkspaceView: View {
           service: webSocketSession, surface: surface, surfaceRaised: surfaceRaised, accent: accent
         )
         .frame(minWidth: 320, idealWidth: 560, maxWidth: .infinity, maxHeight: .infinity)
+      } else if requestProtocol == .mqtt {
+        MQTTSessionPanelView(
+          service: mqttSession, surface: surface, surfaceRaised: surfaceRaised, accent: accent,
+          onPublish: onMQTTPublish
+        )
+        .frame(minWidth: 320, idealWidth: 560, maxWidth: .infinity, maxHeight: .infinity)
       } else {
         responsePanel
           .frame(minWidth: 320, idealWidth: 560, maxWidth: .infinity, maxHeight: .infinity)
@@ -131,7 +141,7 @@ struct RequestEditorWorkspaceView: View {
       if !visibleRequestTabs.contains(requestTab) {
         requestTab = .params
       }
-      if requestProtocol == .grpc {
+      if requestProtocol == .grpc || requestProtocol == .mqtt {
         captureFullResponse = false
       }
     }
@@ -151,12 +161,15 @@ struct RequestEditorWorkspaceView: View {
       isFixedProtocol: isStreaming || isGRPC,
       fixedProtocolName: requestProtocol == .sse
         ? "SSE"
-        : requestProtocol == .websocket ? "WebSocket" : isGRPC ? "gRPC" : nil,
+        : requestProtocol == .websocket
+          ? "WebSocket"
+          : isGRPC ? "gRPC" : isMQTT ? "MQTT" : nil,
       method: method,
       environmentName: environmentName,
       isSending: isSendingOrConnected,
       canSend: canSendGRPC,
-      isConnected: sseSession.state == .connected || webSocketSession.state == .connected,
+      isConnected: sseSession.state == .connected || webSocketSession.state == .connected
+        || mqttSession.state == .connected || mqttSession.state == .subscribed,
       surface: surface,
       inputSurface: inputSurface,
       onURLChanged: onURLChanged,
@@ -192,6 +205,7 @@ struct RequestEditorWorkspaceView: View {
       requestProtocol: requestProtocol,
       method: method,
       grpc: $grpc,
+      mqtt: $mqtt,
       webSocketSubprotocolsText: $webSocketSubprotocolsText,
       request: request,
       environment: environment,
@@ -250,7 +264,7 @@ struct RequestEditorWorkspaceView: View {
       responseTree: responseTree,
       responseIsTruncated: responseIsTruncated,
       mediaPreviewURL: responsePreviewURL,
-      fullResponseCaptureSupported: !isGRPC,
+      fullResponseCaptureSupported: !isGRPC && !isMQTT,
       assertionEvaluations: assertionEvaluations,
       responseTab: $responseTab,
       bodyMode: $responseBodyMode,

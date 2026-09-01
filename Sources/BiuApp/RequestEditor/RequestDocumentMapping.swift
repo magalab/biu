@@ -22,6 +22,7 @@ struct RequestEditorSnapshot {
   let jsonBuilderSupported: Bool
   let webSocketSubprotocols: [String]
   let grpc: GRPCRequestConfiguration?
+  let mqtt: MQTTRequestConfiguration?
 }
 
 enum RequestDocumentMapper {
@@ -40,7 +41,7 @@ enum RequestDocumentMapper {
     if request.requestProtocol == .http {
       headers.removeAll { RequestHeaderDefaults.isAccept($0.name) }
     }
-    if request.requestProtocol != .grpc
+    if request.requestProtocol != .grpc && request.requestProtocol != .mqtt
       && !headers.contains(where: {
         RequestHeaderDefaults.isUserAgent($0.name)
       })
@@ -62,7 +63,7 @@ enum RequestDocumentMapper {
       jsonBuilderItems: body.jsonBuilderItems,
       jsonBuilderSupported: body.jsonBuilderSupported,
       webSocketSubprotocols: request.webSocketSubprotocols,
-      grpc: request.grpc)
+      grpc: request.grpc, mqtt: request.mqtt)
   }
 
   static func document(
@@ -82,7 +83,8 @@ enum RequestDocumentMapper {
     jsonBuilderItems: [JSONBuilderItem],
     jsonBuilderSupported: Bool,
     variables: [String: String], assertions: [Assertion],
-    webSocketSubprotocols: [String], grpc: GRPCRequestConfiguration?
+    webSocketSubprotocols: [String], grpc: GRPCRequestConfiguration?,
+    mqtt: MQTTRequestConfiguration? = nil
   ) -> RequestDocument {
     let body: RequestBody
     switch bodyMode {
@@ -108,7 +110,7 @@ enum RequestDocumentMapper {
       id: id, name: name, protocolName: protocolName, method: method, url: url,
       queryParameters: queryParameters, headers: persistedHeaders, auth: persistedAuth, body: body,
       variables: variables, assertions: assertions,
-      webSocketSubprotocols: webSocketSubprotocols, grpc: grpc)
+      webSocketSubprotocols: webSocketSubprotocols, grpc: grpc, mqtt: mqtt)
   }
 
   private static func bodySnapshot(_ body: RequestBody) -> (

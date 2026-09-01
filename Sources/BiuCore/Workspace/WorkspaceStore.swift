@@ -80,6 +80,8 @@ public struct WorkspaceStore: Sendable {
       requestURL = "wss://example.com"
     case .grpc where url == "https://example.com":
       requestURL = "http://localhost:50051"
+    case .mqtt where url == "https://example.com":
+      requestURL = "mqtt://localhost:1883"
     default:
       requestURL = url
     }
@@ -87,14 +89,15 @@ public struct WorkspaceStore: Sendable {
       requestProtocol == .grpc
       ? GRPCRequestConfiguration(endpoint: requestURL)
       : nil
+    let mqtt = requestProtocol == .mqtt ? MQTTRequestConfiguration() : nil
     let headers =
-      requestProtocol == .grpc
+      requestProtocol == .grpc || requestProtocol == .mqtt
       ? []
       : [HeaderField(name: "User-Agent", value: defaultUserAgent)]
     try writeRequest(
       RequestDocument(
         name: name, protocolName: requestProtocol.rawValue, url: requestURL,
-        headers: headers, grpc: grpc),
+        headers: headers, grpc: grpc, mqtt: mqtt),
       to: destination)
     return destination
   }
@@ -528,13 +531,65 @@ public struct WorkspaceStore: Sendable {
     } else {
       grpc = nil
     }
+    let mqtt: MQTTRequestConfiguration?
+    if requestProtocol == .mqtt {
+      guard headers.isEmpty else {
+        throw BiuError.validation("MQTT requests do not use HTTP headers")
+      }
+      let mqttTable = reader.table("mqtt")
+      guard let protocolVersionRaw = mqttTable["protocol_version"],
+        let protocolVersion = MQTTProtocolVersion(rawValue: protocolVersionRaw),
+        let clientID = mqttTable["client_id"],
+        let keepAliveRaw = mqttTable["keep_alive_seconds"], let keepAlive = Int(keepAliveRaw),
+        let cleanSessionRaw = mqttTable["clean_session"],
+        let cleanSession = Bool(cleanSessionRaw)
+      else {
+        throw BiuError.validation("MQTT request must contain a valid mqtt table")
+      }
+      let subscriptions = try reader.arrayTables("mqtt.subscriptions").map {
+        table -> MQTTSubscription in
+        guard let rawID = table["id"], let id = UUID(uuidString: rawID),
+          let topicFilter = table["topic_filter"], let qosRaw = table["qos"],
+          let qosValue = Int(qosRaw), let qos = MQTTQoSLevel(rawValue: qosValue),
+          let enabledRaw = table["enabled"], let enabled = Bool(enabledRaw)
+        else {
+          throw BiuError.validation("Invalid MQTT subscription in \(url.lastPathComponent)")
+        }
+        return MQTTSubscription(id: id, topicFilter: topicFilter, qos: qos, enabled: enabled)
+      }
+      let publishTable = reader.table("mqtt.publish")
+      let publish: MQTTPublishConfiguration?
+      if publishTable.isEmpty {
+        publish = nil
+      } else {
+        guard let topic = publishTable["topic"], let payload = publishTable["payload"],
+          let encodingRaw = publishTable["payload_encoding"],
+          let payloadEncoding = MQTTPayloadEncoding(rawValue: encodingRaw),
+          let qosRaw = publishTable["qos"], let qosValue = Int(qosRaw),
+          let qos = MQTTQoSLevel(rawValue: qosValue),
+          let retainRaw = publishTable["retain"], let retain = Bool(retainRaw)
+        else {
+          throw BiuError.validation("Invalid MQTT publish configuration")
+        }
+        publish = MQTTPublishConfiguration(
+          topic: topic, payload: payload, payloadEncoding: payloadEncoding, qos: qos,
+          retain: retain)
+      }
+      let configuration = MQTTRequestConfiguration(
+        protocolVersion: protocolVersion, clientID: clientID, keepAliveSeconds: keepAlive,
+        cleanSession: cleanSession, username: mqttTable["username"],
+        password: mqttTable["password"], subscriptions: subscriptions, publish: publish)
+      mqtt = configuration
+    } else {
+      mqtt = nil
+    }
     return RequestDocument(
       id: requestID, name: name,
       protocolName: requestProtocol.rawValue, method: method, url: urlString,
       queryParameters: queryParameters, headers: headers, auth: auth, body: body,
       variables: reader.table("variables"),
       assertions: assertions,
-      webSocketSubprotocols: reader.stringArray("websocket_subprotocols"), grpc: grpc
+      webSocketSubprotocols: reader.stringArray("websocket_subprotocols"), grpc: grpc, mqtt: mqtt
     )
   }
 
@@ -603,6 +658,33 @@ public struct WorkspaceStore: Sendable {
           "enabled = \(metadata.enabled)", "is_binary = \(metadata.isBinary)",
         ]
         lines.append("")
+      }
+    }
+    if request.requestProtocol == .mqtt, let mqtt = request.mqtt {
+      lines += [
+        "[mqtt]",
+        "protocol_version = \"\(mqtt.protocolVersion.rawValue)\"",
+        "client_id = \"\(escape(mqtt.clientID))\"",
+        "keep_alive_seconds = \(mqtt.keepAliveSeconds)",
+        "clean_session = \(mqtt.cleanSession)",
+      ]
+      if let username = mqtt.username { lines.append("username = \"\(escape(username))\"") }
+      if let password = mqtt.password { lines.append("password = \"\(escape(password))\"") }
+      lines.append("")
+      for subscription in mqtt.subscriptions {
+        lines += [
+          "[[mqtt.subscriptions]]", "id = \"\(subscription.id.uuidString.lowercased())\"",
+          "topic_filter = \"\(escape(subscription.topicFilter))\"",
+          "qos = \(subscription.qos.rawValue)", "enabled = \(subscription.enabled)", "",
+        ]
+      }
+      if let publish = mqtt.publish {
+        lines += [
+          "[mqtt.publish]", "topic = \"\(escape(publish.topic))\"",
+          "payload = \"\(escape(publish.payload))\"",
+          "payload_encoding = \"\(publish.payloadEncoding.rawValue)\"",
+          "qos = \(publish.qos.rawValue)", "retain = \(publish.retain)", "",
+        ]
       }
     }
     for parameter in request.queryParameters {
@@ -725,6 +807,24 @@ public struct WorkspaceStore: Sendable {
         return metadata
       }
       return grpc
+    }
+    redacted.mqtt = request.mqtt.map { mqtt in
+      var mqtt = mqtt
+      mqtt.clientID = Redactor().redact(mqtt.clientID)
+      mqtt.username = mqtt.username.map { _ in "<redacted>" }
+      mqtt.password = mqtt.password.map { _ in "<redacted>" }
+      mqtt.subscriptions = mqtt.subscriptions.map { subscription in
+        var subscription = subscription
+        subscription.topicFilter = Redactor().redact(subscription.topicFilter)
+        return subscription
+      }
+      mqtt.publish = mqtt.publish.map { publish in
+        var publish = publish
+        publish.topic = Redactor().redact(publish.topic)
+        publish.payload = "<redacted>"
+        return publish
+      }
+      return mqtt
     }
     return redacted
   }

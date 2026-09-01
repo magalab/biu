@@ -165,8 +165,7 @@ public struct ContentView: View {
           renameRequestName: $container.workspaceNavigation.renameRequestName,
           isNewCollectionPresented: $container.navigationState.isNewCollectionPresented,
           newCollectionName: $container.navigationState.newCollectionName,
-          isProductionConfirmationPresented: $container.requestExecution
-            .isProductionConfirmationPresented,
+          confirmation: $container.requestExecution.confirmation,
           deleteAllPresented: $container.requestBodyActions.isDeleteAllPresented,
           isComparePresented: $container.requestArtifacts.isComparePresented,
           isCommandPalettePresented: $isCommandPalettePresented,
@@ -222,6 +221,7 @@ public struct ContentView: View {
           },
           onCancelDeleteRequest: { navigationState.requestToDelete = nil },
           onStartSend: requestExecution.start,
+          onConfirmMQTTPublish: requestExecution.confirmMQTTPublish,
           onDeleteAll: requestBodyActions.deleteAllFields,
           onCancelDeleteAll: { requestBodyActions.deleteAllTarget = nil },
           onDismissComparison: { requestArtifacts.isComparePresented = false },
@@ -339,6 +339,7 @@ public struct ContentView: View {
       onSaveFullResponse: {
         Task { @MainActor in await requestArtifacts.saveFullResponse() }
       },
+      onMQTTPublish: requestExecution.requestMQTTPublish,
       onEditorMessage: workspaceNavigation.reportStatus)
   }
 

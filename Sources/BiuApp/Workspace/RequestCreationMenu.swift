@@ -52,6 +52,12 @@ struct RequestCreationActions: View {
       } label: {
         Label("gRPC", systemImage: "shippingbox")
       }
+
+      Button {
+        onCreate(.mqtt)
+      } label: {
+        Label("MQTT", systemImage: "antenna.radiowaves.left.and.right")
+      }
     }
   }
 }

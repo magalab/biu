@@ -16,7 +16,7 @@ struct ContentViewPresentationLayer<Content: View, CommandPalette: View>: View {
   @Binding var renameRequestName: String
   @Binding var isNewCollectionPresented: Bool
   @Binding var newCollectionName: String
-  @Binding var isProductionConfirmationPresented: Bool
+  @Binding var confirmation: RequestConfirmation?
   @Binding var deleteAllPresented: Bool
   @Binding var isComparePresented: Bool
   @Binding var isCommandPalettePresented: Bool
@@ -57,6 +57,7 @@ struct ContentViewPresentationLayer<Content: View, CommandPalette: View>: View {
   let onDeleteRequest: () -> Void
   let onCancelDeleteRequest: () -> Void
   let onStartSend: () -> Void
+  let onConfirmMQTTPublish: () -> Void
   let onDeleteAll: () -> Void
   let onCancelDeleteAll: () -> Void
   let onDismissComparison: () -> Void
@@ -84,7 +85,7 @@ struct ContentViewPresentationLayer<Content: View, CommandPalette: View>: View {
     renameRequestName: Binding<String>,
     isNewCollectionPresented: Binding<Bool>,
     newCollectionName: Binding<String>,
-    isProductionConfirmationPresented: Binding<Bool>,
+    confirmation: Binding<RequestConfirmation?>,
     deleteAllPresented: Binding<Bool>,
     isComparePresented: Binding<Bool>,
     isCommandPalettePresented: Binding<Bool>,
@@ -123,6 +124,7 @@ struct ContentViewPresentationLayer<Content: View, CommandPalette: View>: View {
     onDeleteRequest: @escaping () -> Void,
     onCancelDeleteRequest: @escaping () -> Void,
     onStartSend: @escaping () -> Void,
+    onConfirmMQTTPublish: @escaping () -> Void,
     onDeleteAll: @escaping () -> Void,
     onCancelDeleteAll: @escaping () -> Void,
     onDismissComparison: @escaping () -> Void,
@@ -147,7 +149,7 @@ struct ContentViewPresentationLayer<Content: View, CommandPalette: View>: View {
     self._renameRequestName = renameRequestName
     self._isNewCollectionPresented = isNewCollectionPresented
     self._newCollectionName = newCollectionName
-    self._isProductionConfirmationPresented = isProductionConfirmationPresented
+    self._confirmation = confirmation
     self._deleteAllPresented = deleteAllPresented
     self._isComparePresented = isComparePresented
     self._isCommandPalettePresented = isCommandPalettePresented
@@ -186,6 +188,7 @@ struct ContentViewPresentationLayer<Content: View, CommandPalette: View>: View {
     self.onDeleteRequest = onDeleteRequest
     self.onCancelDeleteRequest = onCancelDeleteRequest
     self.onStartSend = onStartSend
+    self.onConfirmMQTTPublish = onConfirmMQTTPublish
     self.onDeleteAll = onDeleteAll
     self.onCancelDeleteAll = onCancelDeleteAll
     self.onDismissComparison = onDismissComparison
@@ -236,7 +239,7 @@ struct ContentViewPresentationLayer<Content: View, CommandPalette: View>: View {
       renameRequestName: $renameRequestName,
       isNewCollectionPresented: $isNewCollectionPresented,
       newCollectionName: $newCollectionName,
-      isProductionConfirmationPresented: $isProductionConfirmationPresented,
+      confirmation: $confirmation,
       deleteAllPresented: $deleteAllPresented,
       isComparePresented: $isComparePresented,
       isCommandPalettePresented: $isCommandPalettePresented,
@@ -272,6 +275,7 @@ struct ContentViewPresentationLayer<Content: View, CommandPalette: View>: View {
       onDeleteRequest: onDeleteRequest,
       onCancelDeleteRequest: onCancelDeleteRequest,
       onStartSend: onStartSend,
+      onConfirmMQTTPublish: onConfirmMQTTPublish,
       onDeleteAll: onDeleteAll,
       onCancelDeleteAll: onCancelDeleteAll,
       onDismissComparison: onDismissComparison,

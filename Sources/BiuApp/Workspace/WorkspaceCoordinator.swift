@@ -163,8 +163,13 @@ final class WorkspaceCoordinator {
     let destination = try WorkspaceStore().createRequest(
       in: workspaceRoot, collection: collection,
       name: requestProtocol == .sse
-        ? "New SSE Stream" : requestProtocol == .websocket ? "New WebSocket" : "New Request",
-      url: requestProtocol == .websocket ? "wss://example.com" : "https://example.com",
+        ? "New SSE Stream"
+        : requestProtocol == .websocket
+          ? "New WebSocket"
+          : requestProtocol == .mqtt ? "New MQTT Client" : "New Request",
+      url: requestProtocol == .websocket
+        ? "wss://example.com"
+        : requestProtocol == .mqtt ? "mqtt://localhost:1883" : "https://example.com",
       defaultUserAgent: defaultUserAgent, requestProtocol: requestProtocol)
     markLocalMutation()
     try reloadWorkspaceIndex(in: workspaceRoot)

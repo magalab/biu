@@ -10,6 +10,7 @@ struct RequestEditorTabContentView: View {
   let requestProtocol: RequestProtocol
   let method: HTTPMethod
   @Binding var grpc: GRPCRequestConfiguration
+  @Binding var mqtt: MQTTRequestConfiguration
   @Binding var webSocketSubprotocolsText: String
   let request: RequestDocument
   let environment: BiuCore.Environment?
@@ -58,6 +59,8 @@ struct RequestEditorTabContentView: View {
     case .params:
       if requestProtocol == .grpc {
         grpcConfigurationEditor
+      } else if requestProtocol == .mqtt {
+        mqttConnectionEditor
       } else {
         paramsEditor
       }
@@ -76,6 +79,8 @@ struct RequestEditorTabContentView: View {
           padding: 24)
       } else if requestProtocol == .grpc {
         grpcMessageEditor
+      } else if requestProtocol == .mqtt {
+        mqttPublishEditor
       } else if !isBodyTabEnabled {
         disabledBodyView(
           icon: "arrow.right.circle",
@@ -103,6 +108,12 @@ struct RequestEditorTabContentView: View {
         metadata: $grpc.metadata,
         accent: accent,
         surfaceRaised: surfaceRaised)
+    } else if requestProtocol == .mqtt {
+      MQTTSubscriptionsEditorView(
+        subscriptions: $mqtt.subscriptions,
+        surface: surface,
+        surfaceRaised: surfaceRaised,
+        accent: accent)
     } else {
       RequestHeadersEditor(
         headers: $headers,
@@ -161,6 +172,9 @@ struct RequestEditorTabContentView: View {
     case .grpc:
       return
         "Saved with this request. Use {{name}} in the endpoint, metadata, RPC selection, or message."
+    case .mqtt:
+      return
+        "Saved with this request. Use {{name}} in the endpoint, connection settings, topics, or payload."
     }
   }
 
@@ -184,6 +198,17 @@ struct RequestEditorTabContentView: View {
 
   private var grpcMessageEditor: some View {
     GRPCMessageEditorView(configuration: $grpc, accent: accent, surfaceRaised: surfaceRaised)
+  }
+
+  private var mqttConnectionEditor: some View {
+    MQTTConnectionEditorView(
+      configuration: $mqtt, queryParameters: $queryParameters, surface: surface,
+      onDeleteAllQueryParameters: onDeleteAllQueryParameters)
+  }
+
+  private var mqttPublishEditor: some View {
+    MQTTPublishEditorView(
+      publish: $mqtt.publish, surface: surface, accent: accent)
   }
 
   private var authEditor: some View {

@@ -1,5 +1,5 @@
 {
-  "originHash" : "8599abacaa32bfdfd3144e4891b413423f7534658134cbae7abe5e212ea83032",
+  "originHash" : "f19ff2ecf4d5d6bcf975ccec7567afd2e85d825c35ee1ea6af9b1e87049e6f3d",
   "pins" : [
     {
       "identity" : "grdb.swift",
@@ -119,6 +119,15 @@
       }
     },
     {
+      "identity" : "swift-mqtt",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/emqx/swift-mqtt.git",
+      "state" : {
+        "revision" : "eebac4f6859da94adfbd1f666b94bee0e1ca5b82",
+        "version" : "1.5.2"
+      }
+    },
+    {
       "identity" : "swift-nio",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-nio.git",
@@ -170,6 +179,15 @@
       "state" : {
         "revision" : "0c0290ff6b24942dadb83a929ffaaa1481df04a2",
         "version" : "1.1.1"
+      }
+    },
+    {
+      "identity" : "swift-promise",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/sutext/swift-promise",
+      "state" : {
+        "revision" : "68c9a890347723cd39ce6c17054f893f0806c4ee",
+        "version" : "2.3.0"
       }
     },
     {

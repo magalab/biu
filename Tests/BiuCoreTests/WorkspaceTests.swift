@@ -40,6 +40,20 @@ final class WorkspaceTests: XCTestCase {
     XCTAssertEqual(safe, store.renderRequest(loaded, redacted: true))
   }
 
+  func testRedactedMQTTConfigurationMasksSecretReferences() {
+    let request = RequestDocument(
+      name: "MQTT", protocolName: "mqtt", url: "mqtt://broker.example.test:1883",
+      mqtt: MQTTRequestConfiguration(
+        clientID: "client-{{secret:client_id}}",
+        subscriptions: [MQTTSubscription(topicFilter: "devices/{{secret:device_id}}/events")],
+        publish: MQTTPublishConfiguration(topic: "devices/{{secret:device_id}}/commands")))
+
+    let rendered = WorkspaceStore().renderRequest(request, redacted: true)
+
+    XCTAssertFalse(rendered.contains("{{secret:"))
+    XCTAssertTrue(rendered.contains("<redacted>"))
+  }
+
   func testSSERequestRoundTripPreservesProtocol() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }

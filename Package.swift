@@ -14,7 +14,8 @@ let package = Package(
     .package(url: "https://github.com/grpc/grpc-swift-2.git", from: "2.0.0"),
     .package(url: "https://github.com/grpc/grpc-swift-nio-transport.git", from: "2.0.0"),
     .package(url: "https://github.com/truewebber/swift-protoparser.git", from: "0.8.4"),
-    .package(url: "https://github.com/truewebber/swift-protoreflect.git", from: "6.0.0")
+    .package(url: "https://github.com/truewebber/swift-protoreflect.git", from: "6.0.0"),
+    .package(url: "https://github.com/emqx/swift-mqtt.git", exact: "1.5.2")
   ],
   targets: [
     .target(
@@ -31,11 +32,23 @@ let package = Package(
         .product(name: "SwiftProtoParser", package: "swift-protoparser"),
         .product(name: "SwiftProtoReflect", package: "swift-protoreflect")
       ]),
+    .target(
+      name: "BiuCoreMQTT",
+      dependencies: [
+        "BiuCore",
+        .product(name: "MQTT", package: "swift-mqtt")
+      ]),
     .executableTarget(
-      name: "BiuApp", dependencies: ["BiuCore", "BiuCoreGRPC"],
+      name: "BiuApp", dependencies: ["BiuCore", "BiuCoreGRPC", "BiuCoreMQTT"],
       resources: [.process("Resources")]),
     .testTarget(name: "BiuCoreTests", dependencies: ["BiuCore"]),
     .testTarget(name: "BiuCoreGRPCTests", dependencies: ["BiuCoreGRPC"]),
+    .testTarget(
+      name: "BiuCoreMQTTTests",
+      dependencies: [
+        "BiuCoreMQTT",
+        .product(name: "MQTT", package: "swift-mqtt")
+      ]),
     .testTarget(name: "BiuAppTests", dependencies: ["BiuCore", "BiuApp"]),
     .testTarget(name: "BiuIntegrationTests", dependencies: ["BiuCore"]),
   ]

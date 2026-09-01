@@ -12,6 +12,7 @@ public struct SnapshotFactory: Sendable {
 
   public func make(
     for request: RequestDocument, preparedRequest: PreparedRequest? = nil,
+    preparedMQTTRequest: PreparedMQTTRequest? = nil,
     environment: Environment? = nil, environmentName: String? = nil,
     secretValues: [String] = [], cookieNames: [String] = [],
     transport: SnapshotTransportSettings = .init()
@@ -27,6 +28,32 @@ public struct SnapshotFactory: Sendable {
       environmentHash = nil
     }
     let snapshotMethod = request.requestProtocol == .grpc ? .get : request.method
+    let mqttSnapshot: MQTTExecutionSnapshot?
+    if let preparedMQTTRequest {
+      let publish = preparedMQTTRequest.publish
+      mqttSnapshot = MQTTExecutionSnapshot(
+        protocolVersion: preparedMQTTRequest.protocolVersion,
+        clientID: Redactor().redact(preparedMQTTRequest.clientID, secrets: secretValues),
+        subscriptionCount: preparedMQTTRequest.subscriptions.count,
+        publishTopic: publish.map {
+          Redactor().redact($0.topic, secrets: secretValues)
+        },
+        publishPayloadByteCount: publish?.payload.count,
+        publishPayloadSHA256: publish.map { Self.digest($0.payload) })
+    } else if request.requestProtocol == .mqtt, let configuration = request.mqtt {
+      let publish = configuration.publish
+      mqttSnapshot = MQTTExecutionSnapshot(
+        protocolVersion: configuration.protocolVersion,
+        clientID: Redactor().redact(configuration.clientID, secrets: secretValues),
+        subscriptionCount: configuration.subscriptions.filter(\.enabled).count,
+        publishTopic: publish.map {
+          Redactor().redact($0.topic, secrets: secretValues)
+        },
+        publishPayloadByteCount: publish.map { Data($0.payload.utf8).count },
+        publishPayloadSHA256: publish.map { Self.digest($0.payload) })
+    } else {
+      mqttSnapshot = nil
+    }
     let resolvedRequest = preparedRequest.map {
       let redactor = Redactor()
       let headers = Dictionary(
@@ -60,7 +87,8 @@ public struct SnapshotFactory: Sendable {
       cookieNames: cookieNames.sorted(),
       transport: transport,
       appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        ?? BiuProductInfo.version)
+        ?? BiuProductInfo.version,
+      mqtt: mqttSnapshot)
   }
 
   private static func digest(_ data: Data) -> String {

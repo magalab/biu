@@ -11,6 +11,7 @@ final class RequestDraftState {
   var queryDocument = URLQueryDocument(baseURL: "https://example.com")
   var requestProtocol: RequestProtocol = .http
   var grpc = GRPCRequestConfiguration()
+  var mqtt = MQTTRequestConfiguration()
   var webSocketSubprotocolsText = ""
   var method = HTTPMethod.get
   var requestID = BiuID.uuidv7()
@@ -87,6 +88,7 @@ final class RequestDraftState {
     jsonBuilderSupported = snapshot.jsonBuilderSupported
     webSocketSubprotocolsText = snapshot.webSocketSubprotocols.joined(separator: ", ")
     grpc = snapshot.grpc ?? GRPCRequestConfiguration()
+    mqtt = snapshot.mqtt ?? MQTTRequestConfiguration()
     if loadedProtocol == .grpc {
       guard let grpcConfiguration = snapshot.grpc else {
         throw BiuError.validation("gRPC request must contain a gRPC configuration")
@@ -108,6 +110,22 @@ final class RequestDraftState {
     } else if loadedProtocol == .sse || loadedProtocol == .websocket {
       method = .get
       clearBody()
+    } else if loadedProtocol == .mqtt {
+      guard let mqttConfiguration = snapshot.mqtt else {
+        throw BiuError.validation("MQTT request must contain an MQTT configuration")
+      }
+      guard snapshot.headers.isEmpty else {
+        throw BiuError.validation("MQTT requests use connection settings instead of HTTP headers")
+      }
+      mqtt = mqttConfiguration
+      method = .get
+      headers = []
+      requestAuth = AuthDefinition()
+      endpointURL = snapshot.queryDocument.baseURL
+      url = endpointURL
+      queryDocument = snapshot.queryDocument
+      queryParameters = snapshot.queryParameters
+      clearBody()
     }
     grpcSecurityScopedResourceAccess.reconcile(
       paths: requestProtocol == .grpc
@@ -125,14 +143,16 @@ final class RequestDraftState {
     return RequestDocumentMapper.document(
       id: requestID, name: requestName, protocolName: requestProtocol.rawValue,
       method: method, url: requestURL,
-      queryParameters: requestProtocol == .grpc ? [] : queryParameters, headers: headers,
+      queryParameters: requestProtocol == .grpc ? [] : queryParameters,
+      headers: requestProtocol == .mqtt ? [] : headers,
       auth: requestAuth, bodyMode: bodyMode, bodyText: bodyText,
       formFields: formFields,
       multipartParts: multipartParts, jsonEditorMode: jsonEditorMode,
       jsonBuilderItems: jsonBuilderItems, jsonBuilderSupported: jsonBuilderSupported,
       variables: variableValues(from: requestVariableRows), assertions: requestAssertions,
       webSocketSubprotocols: parsedWebSocketSubprotocols,
-      grpc: requestProtocol == .grpc ? grpcForCurrentRequest() : nil)
+      grpc: requestProtocol == .grpc ? grpcForCurrentRequest() : nil,
+      mqtt: requestProtocol == .mqtt ? mqtt : nil)
   }
 
   func signature(for request: RequestDocument) -> String {
@@ -163,6 +183,15 @@ final class RequestDraftState {
       queryParameters = parsed.parameters
     }
     queryDocument.parameters = queryParameters
+    url = URLQueryEditor().render(queryDocument)
+  }
+
+  func removeAllQueryParameters() {
+    queryParameters = []
+    queryDocument.parameters = []
+    if requestProtocol == .mqtt {
+      endpointURL = queryDocument.baseURL
+    }
     url = URLQueryEditor().render(queryDocument)
   }
 

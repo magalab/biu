@@ -93,6 +93,12 @@ public struct Redactor: Sendable {
     for secret in secrets where !secret.isEmpty {
       result = result.replacingOccurrences(of: secret, with: "<redacted>")
     }
+    let pattern = #"\{\{secret:[^{}]+\}\}"#
+    if let regex = try? NSRegularExpression(pattern: pattern) {
+      let range = NSRange(result.startIndex..<result.endIndex, in: result)
+      result = regex.stringByReplacingMatches(
+        in: result, range: range, withTemplate: "<redacted>")
+    }
     return result
   }
 
@@ -103,6 +109,9 @@ public struct Redactor: Sendable {
       return redact(value, secrets: secrets)
     }
 
+    if let host = components.host {
+      components.host = redactURLHost(host, secrets: secrets)
+    }
     components.path = redactURLComponent(components.path, secrets: secrets)
     if let fragment = components.fragment {
       components.fragment = redactURLComponent(fragment, secrets: secrets)
@@ -130,6 +139,11 @@ public struct Redactor: Sendable {
     guard let regex = try? NSRegularExpression(pattern: pattern) else { return redacted }
     let range = NSRange(redacted.startIndex..<redacted.endIndex, in: redacted)
     return regex.stringByReplacingMatches(in: redacted, range: range, withTemplate: "<redacted>")
+  }
+
+  private func redactURLHost(_ value: String, secrets: [String]) -> String {
+    redactURLComponent(value, secrets: secrets)
+      .replacingOccurrences(of: "<redacted>", with: "redacted")
   }
 
   /// Redacts an opaque value that may contain credentials or other untrusted data.

@@ -1,0 +1,233 @@
+import BiuCore
+import SwiftUI
+
+struct MQTTConnectionEditorView: View {
+  @Binding var configuration: MQTTRequestConfiguration
+  @Binding var queryParameters: [QueryParameter]
+  let surface: Color
+  let onDeleteAllQueryParameters: () -> Void
+
+  var body: some View {
+    Form {
+      Section("Protocol") {
+        Picker("Version", selection: $configuration.protocolVersion) {
+          ForEach(MQTTProtocolVersion.allCases, id: \.self) { version in
+            Text(version.displayName).tag(version)
+          }
+        }
+        .pickerStyle(.menu)
+      }
+
+      Section("Session") {
+        TextField("Client ID", text: $configuration.clientID)
+        Stepper(
+          value: $configuration.keepAliveSeconds,
+          in: 1...65_535,
+          step: 5
+        ) {
+          LabeledContent("Keep-alive", value: "\(configuration.keepAliveSeconds) s")
+        }
+        Toggle("Clean session", isOn: $configuration.cleanSession)
+      }
+
+      Section("Credentials") {
+        TextField("Username (optional)", text: optionalText($configuration.username))
+        SecureField("Password (optional)", text: optionalText($configuration.password))
+      }
+
+      if !queryParameters.isEmpty {
+        Section("URL query parameters") {
+          Label(
+            "MQTT does not support URL query parameters. Remove them before sending.",
+            systemImage: "exclamationmark.triangle.fill"
+          )
+          .foregroundStyle(.orange)
+          .fixedSize(horizontal: false, vertical: true)
+          Button(role: .destructive, action: onDeleteAllQueryParameters) {
+            Label("Remove query parameters", systemImage: "trash")
+          }
+        }
+      }
+    }
+    .formStyle(.grouped)
+    .scrollContentBackground(.hidden)
+    .background(surface)
+    .padding(.horizontal, 8)
+  }
+
+  private func optionalText(_ value: Binding<String?>) -> Binding<String> {
+    Binding(
+      get: { value.wrappedValue ?? "" },
+      set: { value.wrappedValue = $0.isEmpty ? nil : $0 })
+  }
+}
+
+struct MQTTPublishEditorView: View {
+  @Binding var publish: MQTTPublishConfiguration?
+  let surface: Color
+  let accent: Color
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      if publish == nil {
+        ContentUnavailableView(
+          "Publish on connect is disabled",
+          systemImage: "arrow.up.circle",
+          description: Text("Add a publish message to send data after connecting."))
+        Button {
+          publish = MQTTPublishConfiguration()
+        } label: {
+          Label("Add publish message", systemImage: "plus")
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(accent)
+      } else {
+        VStack(alignment: .leading, spacing: 3) {
+          Text("Publish on connect")
+            .font(.headline)
+          Text("Sent once automatically after subscriptions are ready.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        MQTTPublishFields(configuration: publishBinding)
+        Button(role: .destructive) {
+          publish = nil
+        } label: {
+          Label("Remove publish message", systemImage: "trash")
+        }
+        .buttonStyle(.borderless)
+      }
+      Spacer()
+    }
+    .padding(12)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    .background(surface)
+  }
+
+  private var publishBinding: Binding<MQTTPublishConfiguration> {
+    Binding(
+      get: { publish ?? MQTTPublishConfiguration() },
+      set: { publish = $0 })
+  }
+}
+
+private struct MQTTPublishFields: View {
+  @Binding var configuration: MQTTPublishConfiguration
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      TextField("Topic", text: $configuration.topic)
+        .textFieldStyle(.roundedBorder)
+      HStack {
+        MQTTQoSPicker(selection: $configuration.qos)
+        Picker("Encoding", selection: $configuration.payloadEncoding) {
+          ForEach(MQTTPayloadEncoding.allCases, id: \.self) { encoding in
+            Text(encoding.displayName).tag(encoding)
+          }
+        }
+        .pickerStyle(.menu)
+        Toggle("Retain", isOn: $configuration.retain)
+      }
+      Text("Payload")
+        .font(.headline)
+      TextEditor(text: $configuration.payload)
+        .font(.system(.body, design: .monospaced))
+        .frame(minHeight: 180)
+        .padding(6)
+        .background(Color(nsColor: .textBackgroundColor))
+        .clipShape(.rect(cornerRadius: 8))
+        .overlay {
+          RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .stroke(Color.primary.opacity(0.12), lineWidth: 1)
+        }
+      if configuration.payloadEncoding == .base64 {
+        Text("Base64 payload is decoded before publishing.")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+      }
+    }
+  }
+}
+
+struct MQTTSubscriptionsEditorView: View {
+  @Binding var subscriptions: [MQTTSubscription]
+  let surface: Color
+  let surfaceRaised: Color
+  let accent: Color
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        Text("Topics to receive")
+          .font(.headline)
+        Spacer()
+        Button {
+          subscriptions.append(MQTTSubscription(topicFilter: "biu/events"))
+        } label: {
+          Label("Add", systemImage: "plus")
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(accent)
+      }
+
+      if subscriptions.isEmpty {
+        ContentUnavailableView(
+          "No subscriptions",
+          systemImage: "arrow.down.circle",
+          description: Text("Add a topic filter to receive messages."))
+      } else {
+        ScrollView {
+          LazyVStack(spacing: 8) {
+            ForEach($subscriptions) { $subscription in
+              HStack(spacing: 8) {
+                Toggle("", isOn: $subscription.enabled)
+                  .labelsHidden()
+                  .accessibilityLabel("Enable subscription")
+                  .help("Enable subscription")
+                TextField("Topic filter", text: $subscription.topicFilter)
+                  .textFieldStyle(.roundedBorder)
+                MQTTQoSPicker(selection: $subscription.qos)
+                Button(role: .destructive) {
+                  subscriptions.removeAll { $0.id == subscription.id }
+                } label: {
+                  Image(systemName: "trash")
+                }
+                .buttonStyle(.borderless)
+                .help("Remove subscription")
+              }
+              .padding(10)
+              .background(surfaceRaised)
+              .clipShape(.rect(cornerRadius: 8))
+            }
+          }
+        }
+      }
+      Spacer()
+    }
+    .padding(12)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    .background(surface)
+  }
+}
+
+struct MQTTQoSPicker: View {
+  @Binding var selection: MQTTQoSLevel
+
+  var body: some View {
+    HStack(spacing: 6) {
+      Text("QoS")
+        .font(.caption)
+        .foregroundStyle(.secondary)
+      Picker("QoS", selection: $selection) {
+        ForEach(MQTTQoSLevel.allCases, id: \.self) { qos in
+          Text(verbatim: qos.rawValue.description).tag(qos)
+        }
+      }
+      .labelsHidden()
+      .pickerStyle(.segmented)
+      .controlSize(.small)
+      .frame(width: 96)
+      .help("QoS")
+    }
+  }
+}
