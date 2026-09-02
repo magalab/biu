@@ -13,6 +13,16 @@ enum SidebarDropTarget: Hashable {
   case request(URL)
 }
 
+enum SidebarDropPlacement {
+  /// Matches the request display row's minimum height before its first geometry pass.
+  static let fallbackRowHeight: CGFloat = 28
+
+  static func insertsAfter(_ location: CGPoint, rowHeight: CGFloat) -> Bool {
+    let effectiveRowHeight = rowHeight > 0 ? rowHeight : fallbackRowHeight
+    return location.y > effectiveRowHeight / 2
+  }
+}
+
 enum SidebarVisibleRow: Identifiable {
   case collection(SidebarCollection)
   case request(URL, parent: URL, indentLevel: Int)
@@ -35,7 +45,6 @@ struct WorkspaceSidebarView: View {
   let requestNames: [URL: String]
   let requestMethods: [URL: HTTPMethod]
   let requestProtocols: [URL: RequestProtocol]
-  let selectedRequest: URL?
   let environmentNames: [String]
   let background: Color
   let accent: Color
@@ -55,7 +64,7 @@ struct WorkspaceSidebarView: View {
   @State private var hoveredWorkspacePath: String?
   @State private var hoveredCollectionURL: URL?
 
-  let onOpenWorkspace: (URL) -> Void
+  let onOpenWorkspace: (URL) -> Bool
   let onRemoveRecentWorkspace: (RecentWorkspace) -> Void
   let onCreateWorkspace: () -> Void
   let onOpenOtherWorkspace: () -> Void
@@ -88,7 +97,7 @@ struct WorkspaceSidebarView: View {
   var body: some View {
     VStack(spacing: 0) {
       sidebarTopBar
-      List(selection: $selection) {
+      List(selection: sidebarSelectionBinding) {
         if !workspaceListItems.isEmpty {
           Section("Workspaces") {
             ForEach(workspaceListItems) { item in
@@ -165,39 +174,46 @@ struct WorkspaceSidebarView: View {
     let isCurrent =
       URL(fileURLWithPath: recent.path).standardizedFileURL
       == workspaceRoot?.standardizedFileURL
+    let workspaceURL = URL(fileURLWithPath: recent.path).standardizedFileURL
+    let isSelected = selection == .workspace(workspaceURL)
     return ZStack(alignment: .trailing) {
       Button {
-        if isCurrent {
-          selection = .workspace(URL(fileURLWithPath: recent.path).standardizedFileURL)
-          isWorkspaceExpanded.toggle()
-        } else {
-          onOpenWorkspace(URL(fileURLWithPath: recent.path))
-        }
+        handleListSelectionChange(from: selection, to: .workspace(workspaceURL))
       } label: {
         HStack(spacing: 8) {
+          Color.clear
+            .frame(width: 18, height: 30)
+            .allowsHitTesting(false)
           Image(systemName: "folder").foregroundStyle(accent)
           Text(recent.name).lineLimit(1).foregroundStyle(.primary)
           Spacer(minLength: 4)
-          if isCurrent {
-            Image(systemName: "checkmark")
-              .font(.caption.weight(.semibold)).foregroundStyle(accent)
-          }
         }
+        .padding(.trailing, isCurrent ? 28 : 0)
+        .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+        .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
-      .frame(maxWidth: .infinity, alignment: .leading)
       .contentShape(Rectangle())
 
+      if isCurrent { workspaceActionsMenu.padding(.trailing, 2) }
+    }
+    .overlay(alignment: .leading) {
       if isCurrent {
-        workspaceActionsMenu
-          .padding(.trailing, 2)
+        SidebarDisclosureButton(isExpanded: isWorkspaceExpanded) {
+          handleListSelectionChange(from: selection, to: .workspace(workspaceURL))
+          isWorkspaceExpanded.toggle()
+        }
       }
     }
+    .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
     .foregroundStyle(Color(nsColor: .labelColor))
     .contentShape(Rectangle())
     .background(
       RoundedRectangle(cornerRadius: 6, style: .continuous)
-        .fill(Color.primary.opacity(hoveredWorkspacePath == recent.path ? hoverOpacity : 0))
+        .fill(
+          isSelected
+            ? accent.opacity(0.18)
+            : Color.primary.opacity(hoveredWorkspacePath == recent.path ? hoverOpacity : 0))
     )
     .onHover { isHovered in
       hoveredWorkspacePath = isHovered ? recent.path : nil
@@ -254,7 +270,7 @@ struct WorkspaceSidebarView: View {
         renameText: $renameText, renameFocus: renameFocus, accent: accent,
         isDropTarget: dropTarget == .collection(collection.url),
         onToggle: {
-          selection = .collection(collection.url)
+          handleListSelectionChange(from: selection, to: .collection(collection.url))
           expandedCollections.formSymmetricDifference([collection.url])
         },
         onSubmitRename: onFinishRename, onCancelRename: onCancelRename,
@@ -280,24 +296,24 @@ struct WorkspaceSidebarView: View {
         method: requestMethods[request] ?? .get,
         requestProtocol: requestProtocols[request] ?? .http,
         indent: treeIndent * CGFloat(indentLevel) + 4,
-        isSelected: selectedRequest == request,
+        isSelected: selection == .request(request),
         isHovered: hoveredRequest == request,
         isRenaming: renameTarget == .request(request),
         renameText: $renameText, renameFocus: renameFocus, accent: accent,
         isDropTarget: dropTarget == .request(request),
         onSelect: {
-          selection = .request(request)
-          onSelectRequest(request)
+          handleListSelectionChange(from: selection, to: .request(request))
         },
         onSubmitRename: onFinishRename, onCancelRename: onCancelRename,
         onBeginRename: { onBeginRename(.request(request)) },
         onDuplicate: { onDuplicateRequest(request) },
         onDelete: { onDeleteRequest(request) },
         onHover: { hoveredRequest = $0 ? request : nil },
-        onDrop: { paths, location in
+        onDrop: { paths, location, rowHeight in
           guard let path = paths.first else { return false }
           return onMoveRequest(
-            path, request.deletingLastPathComponent(), request, location.y > 14)
+            path, request.deletingLastPathComponent(), request,
+            SidebarDropPlacement.insertsAfter(location, rowHeight: rowHeight))
         },
         onDropTargeted: { dropTarget = $0 ? .request(request) : nil }
       )
@@ -321,15 +337,46 @@ struct WorkspaceSidebarView: View {
     )
   }
 
+  private var sidebarSelectionBinding: Binding<SidebarSelection?> {
+    Binding(
+      get: { selection },
+      set: { newSelection in
+        handleListSelectionChange(from: selection, to: newSelection)
+      })
+  }
+
   private func handleRenameKey() -> KeyPress.Result {
     guard renameTarget == nil else { return .ignored }
     switch selection {
     case .workspace: return .ignored
-    case .collection(let url): onBeginRename(.collection(url))
-    case .request(let url): onBeginRename(.request(url))
+    case .collection(let url):
+      onBeginRename(.collection(url))
+      return .handled
+    case .request(let url):
+      onBeginRename(.request(url))
+      return .handled
     case .environment: return .ignored
     case nil: return .ignored
     }
-    return .handled
+  }
+
+  private func handleListSelectionChange(
+    from oldSelection: SidebarSelection?, to newSelection: SidebarSelection?
+  ) {
+    guard oldSelection != newSelection else { return }
+    switch newSelection {
+    case .workspace(let url):
+      if url.standardizedFileURL == workspaceRoot?.standardizedFileURL {
+        selection = .workspace(url)
+      } else if !onOpenWorkspace(url) {
+        selection = oldSelection
+      }
+    case .request(let url):
+      onSelectRequest(url)
+    case .collection, .environment:
+      selection = newSelection
+    case nil:
+      selection = nil
+    }
   }
 }

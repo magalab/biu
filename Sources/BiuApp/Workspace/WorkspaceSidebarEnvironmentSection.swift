@@ -1,6 +1,14 @@
 import BiuCore
 import SwiftUI
 
+enum SidebarEnvironmentSelection {
+  static func updatedSelection(
+    _ selection: SidebarSelection?, oldName: String, newName: String
+  ) -> SidebarSelection? {
+    selection == .environment(oldName) ? .environment(newName) : selection
+  }
+}
+
 /// Renders the environment node in the workspace sidebar.
 ///
 /// The picker and its actions have their own transient hover/popover state, so keeping them
@@ -69,7 +77,10 @@ struct WorkspaceSidebarEnvironmentSection: View {
     .contentShape(Rectangle())
     .background(
       RoundedRectangle(cornerRadius: 6, style: .continuous)
-        .fill(Color.primary.opacity(isEnvironmentHovered ? hoverOpacity : 0))
+        .fill(
+          isSelected
+            ? accent.opacity(0.18)
+            : Color.primary.opacity(isEnvironmentHovered ? hoverOpacity : 0))
     )
     .onHover { isEnvironmentHovered = $0 }
     .tag(SidebarSelection.environment(environmentName))
@@ -105,7 +116,10 @@ struct WorkspaceSidebarEnvironmentSection: View {
       VStack(alignment: .leading, spacing: 2) {
         ForEach(environmentNames, id: \.self) { name in
           Button {
+            let updatedSelection = SidebarEnvironmentSelection.updatedSelection(
+              selection, oldName: environmentName, newName: name)
             environmentName = name
+            selection = updatedSelection
             isEnvironmentMenuPresented = false
           } label: {
             HStack(spacing: 8) {
@@ -167,6 +181,10 @@ struct WorkspaceSidebarEnvironmentSection: View {
 
   private var sidebarControlColor: Color {
     colorScheme == .dark ? .white : .black
+  }
+
+  private var isSelected: Bool {
+    selection == .environment(environmentName)
   }
 
   private var environmentControlSurface: Color {

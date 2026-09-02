@@ -31,6 +31,82 @@ final class UITests: XCTestCase {
       [.params, .body, .headers, .variables])
   }
 
+  func testWorkspaceSidebarKeepsWorkspaceOrderStable() {
+    let filter = WorkspaceSidebarFilter(
+      recentWorkspaces: [
+        RecentWorkspace(path: "/tmp/test", name: "BiuTest1"),
+        RecentWorkspace(path: "/tmp/workspace", name: "Biu Workspace"),
+      ],
+      workspaceRoot: URL(fileURLWithPath: "/tmp/test"),
+      visibleRows: [], allRows: [], requestNames: [:], query: "")
+
+    let workspaceNames: [String] = filter.listItems(isWorkspaceExpanded: false).compactMap { item in
+      guard case .workspace(let workspace) = item else { return nil }
+      return workspace.name
+    }
+
+    XCTAssertEqual(workspaceNames, ["Biu Workspace", "BiuTest1"])
+  }
+
+  func testEnvironmentSelectionFollowsTheSelectedEnvironmentName() {
+    XCTAssertEqual(
+      SidebarEnvironmentSelection.updatedSelection(
+        .environment("dev"), oldName: "dev", newName: "prod"),
+      .environment("prod"))
+    XCTAssertEqual(
+      SidebarEnvironmentSelection.updatedSelection(
+        .request(URL(fileURLWithPath: "/tmp/request.toml")),
+        oldName: "dev", newName: "prod"),
+      .request(URL(fileURLWithPath: "/tmp/request.toml")))
+  }
+
+  func testOpeningAnInvalidWorkspaceReportsFailureWithoutChangingSelection() {
+    let workspace = WorkspaceCoordinator()
+    let environment = EnvironmentState()
+    let navigation = WorkspaceNavigationState()
+    let draft = RequestDraftState()
+    let session = RequestSessionCoordinator()
+    let requestNavigation = WorkspaceNavigationCoordinator(
+      workspace: workspace, navigation: navigation, draft: draft, session: session)
+    let requestPersistence = RequestEditorPersistenceCoordinator(
+      draft: draft, workspace: workspace, navigation: requestNavigation)
+    let environmentEditor = EnvironmentEditorCoordinator(
+      state: environment, workspace: workspace, navigation: requestNavigation)
+    let lifecycle = WorkspaceLifecycleCoordinator(
+      workspace: workspace,
+      environment: environment,
+      navigation: navigation,
+      requestNavigation: requestNavigation,
+      session: session,
+      requestPersistence: requestPersistence,
+      environmentEditor: environmentEditor,
+      draft: draft)
+    let previousSelection = SidebarSelection.workspace(URL(fileURLWithPath: "/tmp/old"))
+    navigation.selection = previousSelection
+
+    let opened = lifecycle.open(
+      at: FileManager.default.temporaryDirectory
+        .appendingPathComponent("not-a-biu-workspace-\(UUID().uuidString)"))
+
+    XCTAssertFalse(opened)
+    XCTAssertEqual(navigation.selection, previousSelection)
+  }
+
+  func testSidebarDropPlacementUsesTheFullRowMidpoint() {
+    XCTAssertFalse(
+      SidebarDropPlacement.insertsAfter(CGPoint(x: 0, y: 15), rowHeight: 30))
+    XCTAssertTrue(
+      SidebarDropPlacement.insertsAfter(CGPoint(x: 0, y: 15.1), rowHeight: 30))
+    XCTAssertFalse(
+      SidebarDropPlacement.insertsAfter(CGPoint(x: 0, y: 14), rowHeight: 28))
+    XCTAssertTrue(
+      SidebarDropPlacement.insertsAfter(CGPoint(x: 0, y: 14.1), rowHeight: 28))
+    XCTAssertFalse(
+      SidebarDropPlacement.insertsAfter(CGPoint(x: 0, y: 14), rowHeight: 0))
+    XCTAssertTrue(
+      SidebarDropPlacement.insertsAfter(CGPoint(x: 0, y: 14.1), rowHeight: 0))
+  }
+
   func testMQTTSessionStatusSummariesPreserveCoordinatorMessages() {
     XCTAssertEqual(MQTTSessionStatus.ready.summary, "Ready")
     XCTAssertEqual(

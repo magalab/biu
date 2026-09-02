@@ -62,7 +62,7 @@ struct WorkspaceNavigationView<Detail: View>: View {
   let sidebarWidth: CGFloat
   let detail: Detail
 
-  let onOpenWorkspace: (URL) -> Void
+  let onOpenWorkspace: (URL) -> Bool
   let onRemoveRecentWorkspace: (RecentWorkspace) -> Void
   let onCreateWorkspace: () -> Void
   let onOpenOtherWorkspace: () -> Void
@@ -99,7 +99,7 @@ struct WorkspaceNavigationView<Detail: View>: View {
     accent: Color,
     treeIndent: CGFloat,
     sidebarWidth: CGFloat,
-    onOpenWorkspace: @escaping (URL) -> Void,
+    onOpenWorkspace: @escaping (URL) -> Bool,
     onRemoveRecentWorkspace: @escaping (RecentWorkspace) -> Void,
     onCreateWorkspace: @escaping () -> Void,
     onOpenOtherWorkspace: @escaping () -> Void,
@@ -164,7 +164,6 @@ struct WorkspaceNavigationView<Detail: View>: View {
         requestNames: requestNames,
         requestMethods: requestMethods,
         requestProtocols: requestProtocols,
-        selectedRequest: navigation.selectedRequest,
         environmentNames: environmentNames,
         background: background,
         accent: accent,

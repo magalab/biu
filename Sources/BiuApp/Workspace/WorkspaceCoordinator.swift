@@ -2,6 +2,14 @@ import BiuCore
 import Foundation
 import Observation
 
+private struct WorkspaceIndex {
+  let requests: [URL]
+  let collectionFolders: [URL]
+  let requestNames: [URL: String]
+  let requestMethods: [URL: HTTPMethod]
+  let requestProtocols: [URL: RequestProtocol]
+}
+
 @MainActor
 @Observable
 final class WorkspaceCoordinator {
@@ -23,11 +31,18 @@ final class WorkspaceCoordinator {
   }
 
   func open(at url: URL) throws {
-    stopWatching()
-
     let store = WorkspaceStore()
     let loadedManifest = try store.loadManifest(from: url)
     let settings = try store.loadSettings(from: url)
+
+    let loadedEnvironmentNames = try loadEnvironmentNames(in: url)
+    let loadedIndex = try loadWorkspaceIndex(in: url)
+    let database = try LocalDatabase(path: url.appendingPathComponent(".biu/local.sqlite"))
+    _ = try database.purgeRuns(olderThan: Date(timeIntervalSinceNow: -30 * 86_400))
+    let newWatcher = WorkspaceFileWatcher(root: url)
+    try RecentWorkspaceStore().record(root: url, name: loadedManifest.name)
+
+    stopWatching()
     workspaceRoot = url
     manifest = loadedManifest
     if let host = settings.proxyHost, let port = settings.proxyPort {
@@ -35,14 +50,13 @@ final class WorkspaceCoordinator {
     } else {
       proxyConfiguration = nil
     }
-    try reloadEnvironmentNames(in: url)
-    try reloadWorkspaceIndex(in: url)
-
-    let database = try LocalDatabase(path: url.appendingPathComponent(".biu/local.sqlite"))
-    _ = try database.purgeRuns(olderThan: Date(timeIntervalSinceNow: -30 * 86_400))
-    watcher = WorkspaceFileWatcher(root: url)
-
-    try RecentWorkspaceStore().record(root: url, name: loadedManifest.name)
+    environmentNames = loadedEnvironmentNames
+    requests = loadedIndex.requests
+    collectionFolders = loadedIndex.collectionFolders
+    requestNames = loadedIndex.requestNames
+    requestMethods = loadedIndex.requestMethods
+    requestProtocols = loadedIndex.requestProtocols
+    watcher = newWatcher
     recentWorkspaces = RecentWorkspaceStore().load()
   }
 
@@ -76,12 +90,15 @@ final class WorkspaceCoordinator {
   }
 
   func reloadEnvironmentNames(in root: URL) throws {
+    environmentNames = try loadEnvironmentNames(in: root)
+  }
+
+  private func loadEnvironmentNames(in root: URL) throws -> [String] {
     let directory = root.appendingPathComponent("environments", isDirectory: true)
     guard FileManager.default.fileExists(atPath: directory.path) else {
-      environmentNames = []
-      return
+      return []
     }
-    environmentNames = try FileManager.default.contentsOfDirectory(
+    return try FileManager.default.contentsOfDirectory(
       at: directory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
     )
     .filter { $0.pathExtension == "toml" }
@@ -95,10 +112,18 @@ final class WorkspaceCoordinator {
   }
 
   func reloadWorkspaceIndex(in root: URL) throws {
+    let index = try loadWorkspaceIndex(in: root)
+    requests = index.requests
+    collectionFolders = index.collectionFolders
+    requestNames = index.requestNames
+    requestMethods = index.requestMethods
+    requestProtocols = index.requestProtocols
+  }
+
+  private func loadWorkspaceIndex(in root: URL) throws -> WorkspaceIndex {
     let store = WorkspaceStore()
     let indexedRequests = try store.requestFiles(in: root)
-    requests = indexedRequests
-    collectionFolders = try store.collectionFolders(in: root)
+    let collectionFolders = try store.collectionFolders(in: root)
     var names: [URL: String] = [:]
     var methods: [URL: HTTPMethod] = [:]
     var protocols: [URL: RequestProtocol] = [:]
@@ -110,9 +135,12 @@ final class WorkspaceCoordinator {
         protocols[url] = requestProtocol
       }
     }
-    requestNames = names
-    requestMethods = methods
-    requestProtocols = protocols
+    return WorkspaceIndex(
+      requests: indexedRequests,
+      collectionFolders: collectionFolders,
+      requestNames: names,
+      requestMethods: methods,
+      requestProtocols: protocols)
   }
 
   func createWorkspace(at url: URL, name: String) throws {

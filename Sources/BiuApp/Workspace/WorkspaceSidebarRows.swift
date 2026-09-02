@@ -22,6 +22,18 @@ enum SidebarFocus: Hashable {
   case rename(SidebarRenameTarget)
 }
 
+private enum SidebarRowLayout {
+  static let actionsWidth: CGFloat = 28
+}
+
+private struct SidebarDropRowHeightPreferenceKey: PreferenceKey {
+  static let defaultValue: CGFloat = 0
+
+  static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+    value = nextValue()
+  }
+}
+
 struct SidebarDisclosureButton: View {
   let isExpanded: Bool
   let action: () -> Void
@@ -67,74 +79,99 @@ struct SidebarCollectionRow: View {
   }
 
   var body: some View {
+    Group {
+      if isRenaming {
+        renameRow
+      } else {
+        displayRow
+      }
+    }
+    .overlay {
+      if isDropTarget {
+        RoundedRectangle(cornerRadius: 6, style: .continuous)
+          .stroke(accent, lineWidth: 1.5)
+          .allowsHitTesting(false)
+      }
+    }
+  }
+
+  private var renameRow: some View {
     HStack(spacing: 0) {
       Color.clear
         .frame(width: treeIndent * CGFloat(collection.depth + 1), height: 28)
-        .contentShape(Rectangle())
-        .draggable(collection.url.standardizedFileURL.path)
+        .allowsHitTesting(false)
       HStack(spacing: 6) {
         SidebarDisclosureButton(isExpanded: isExpanded, action: onToggle)
-        label
+        HStack(spacing: 7) {
+          Image(systemName: "folder")
+            .foregroundStyle(.secondary)
+            .frame(width: 18)
+          TextField("Folder name", text: $renameText)
+            .textFieldStyle(.plain)
+            .focused(renameFocus, equals: .rename(.collection(collection.url)))
+            .onSubmit(onSubmitRename)
+            .onExitCommand(perform: onCancelRename)
+          Spacer(minLength: 0)
+        }
+        .padding(.leading, 4)
+        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+        .background(selectionBackground(opacity: 0.16))
       }
       .frame(maxWidth: .infinity, alignment: .leading)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .contentShape(Rectangle())
     .onHover(perform: onHover)
-    .overlay {
-      if isDropTarget {
-        RoundedRectangle(cornerRadius: 6, style: .continuous)
-          .stroke(accent, lineWidth: 1.5)
-      }
-    }
   }
 
-  @ViewBuilder
-  private var label: some View {
-    if isRenaming {
-      HStack(spacing: 7) {
-        Image(systemName: "folder")
-          .foregroundStyle(.secondary)
-          .frame(width: 18)
-        TextField("Folder name", text: $renameText)
-          .textFieldStyle(.plain)
-          .focused(renameFocus, equals: .rename(.collection(collection.url)))
-          .onSubmit(onSubmitRename)
-          .onExitCommand(perform: onCancelRename)
-        Spacer(minLength: 0)
-      }
-      .padding(.leading, 4)
-      .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-      .background(selectionBackground(opacity: 0.16))
-    } else {
-      HStack(spacing: 4) {
-        Button(action: onToggle) {
-          HStack(spacing: 7) {
-            Image(systemName: collection.url.lastPathComponent == "collections" ? "tray" : "folder")
-              .foregroundStyle(.secondary)
-              .frame(width: 18)
-            Text(collection.name)
-              .lineLimit(1)
-            Spacer(minLength: 0)
-          }
+  private var displayRow: some View {
+    ZStack(alignment: .trailing) {
+      HStack(spacing: 0) {
+        Color.clear
+          .frame(width: treeIndent * CGFloat(collection.depth + 1), height: 28)
+          .allowsHitTesting(false)
+        HStack(spacing: 7) {
+          Color.clear
+            .frame(width: 18, height: 28)
+            .allowsHitTesting(false)
+          Image(systemName: collection.url.lastPathComponent == "collections" ? "tray" : "folder")
+            .foregroundStyle(.secondary)
+            .frame(width: 18)
+          Text(collection.name)
+            .lineLimit(1)
+          Spacer(minLength: 0)
         }
-        .buttonStyle(.plain)
-        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-        .contentShape(Rectangle())
-        .draggable(collection.url.standardizedFileURL.path)
-        .dropDestination(for: String.self) { paths, _ in
-          onDrop(paths)
-        } isTargeted: { isTargeted in
-          onDropTargeted(isTargeted)
-        }
-        actionsMenu
+        .padding(.leading, 4)
       }
-      .padding(.leading, 4)
-      .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+      .padding(.trailing, SidebarRowLayout.actionsWidth)
+      .frame(maxWidth: .infinity, minHeight: 28, maxHeight: .infinity, alignment: .leading)
       .contentShape(Rectangle())
-      .background(rowBackground)
-      .contextMenu { collectionActions }
+      // A row-level tap gesture is intentional here: a Button consumes the
+      // mouse press before macOS can begin a row-level drag.
+      .onTapGesture(perform: onToggle)
+      .accessibilityAddTraits(.isButton)
+      .accessibilityAction(named: "Activate", onToggle)
+      .draggable(collection.url.standardizedFileURL.path)
+      actionsMenu
     }
+    .overlay(alignment: .leading) {
+      HStack(spacing: 0) {
+        Color.clear
+          .frame(width: treeIndent * CGFloat(collection.depth + 1), height: 28)
+          .allowsHitTesting(false)
+        SidebarDisclosureButton(isExpanded: isExpanded, action: onToggle)
+      }
+    }
+    .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+    .contentShape(Rectangle())
+    .background(rowBackground)
+    .onHover(perform: onHover)
+    .dropDestination(for: String.self) { paths, _ in
+      onDrop(paths)
+    } isTargeted: { isTargeted in
+      onDropTargeted(isTargeted)
+    }
+    .contextMenu { collectionActions }
   }
 
   private var actionsMenu: some View {
@@ -206,9 +243,10 @@ struct SidebarRequestRow: View {
   let onDuplicate: () -> Void
   let onDelete: () -> Void
   let onHover: (Bool) -> Void
-  let onDrop: ([String], CGPoint) -> Bool
+  let onDrop: ([String], CGPoint, CGFloat) -> Bool
   let onDropTargeted: (Bool) -> Void
   @SwiftUI.Environment(\.colorScheme) private var colorScheme
+  @State private var dropRowHeight = SidebarDropPlacement.fallbackRowHeight
 
   private var sidebarControlColor: Color {
     colorScheme == .dark ? .white : .black
@@ -226,6 +264,7 @@ struct SidebarRequestRow: View {
       if isDropTarget {
         RoundedRectangle(cornerRadius: 6, style: .continuous)
           .stroke(accent, lineWidth: 1.5)
+          .allowsHitTesting(false)
       }
     }
   }
@@ -246,33 +285,48 @@ struct SidebarRequestRow: View {
   }
 
   private var displayRow: some View {
-    HStack(spacing: 4) {
-      Button(action: onSelect) {
-        HStack(spacing: 8) {
-          SidebarMethodBadge(method: method, requestProtocol: requestProtocol)
-          Text(title)
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .layoutPriority(1)
-          Spacer(minLength: 0)
-        }
+    ZStack(alignment: .trailing) {
+      HStack(spacing: 8) {
+        Color.clear
+          .frame(width: indent, height: 28)
+          .allowsHitTesting(false)
+        SidebarMethodBadge(method: method, requestProtocol: requestProtocol)
+        Text(title)
+          .lineLimit(1)
+          .truncationMode(.tail)
+          .layoutPriority(1)
+        Spacer(minLength: 0)
       }
-      .buttonStyle(.plain)
-      .padding(.leading, indent)
-      .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+      .padding(.trailing, SidebarRowLayout.actionsWidth)
+      .frame(maxWidth: .infinity, minHeight: 28, maxHeight: .infinity, alignment: .leading)
       .contentShape(Rectangle())
+      // Keep the row clickable and draggable on the same surface. Using a
+      // Button here prevents macOS from starting the drag session.
+      .onTapGesture(perform: onSelect)
+      .accessibilityAddTraits(.isButton)
+      .accessibilityAction(named: "Activate", onSelect)
       .draggable(request.standardizedFileURL.path)
-      .dropDestination(for: String.self) { paths, location in
-        onDrop(paths, location)
-      } isTargeted: { isTargeted in
-        onDropTargeted(isTargeted)
-      }
       actionsMenu
     }
     .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
     .contentShape(Rectangle())
     .background(rowBackground)
+    .background {
+      GeometryReader { proxy in
+        Color.clear
+          .preference(key: SidebarDropRowHeightPreferenceKey.self, value: proxy.size.height)
+      }
+    }
     .onHover(perform: onHover)
+    .dropDestination(for: String.self) { paths, location in
+      onDrop(paths, location, dropRowHeight)
+    } isTargeted: { isTargeted in
+      onDropTargeted(isTargeted)
+    }
+    .onPreferenceChange(SidebarDropRowHeightPreferenceKey.self) { height in
+      guard height > 0 else { return }
+      dropRowHeight = height
+    }
     .contextMenu { requestActions }
   }
 
@@ -293,6 +347,7 @@ struct SidebarRequestRow: View {
     .foregroundStyle(sidebarControlColor)
     .frame(width: 24, height: 24)
     .opacity(isHovered || isSelected ? 1 : 0)
+    .allowsHitTesting(isHovered || isSelected)
     .help("Request actions")
   }
 

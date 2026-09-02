@@ -31,6 +31,12 @@ Request TOML → validate/resolve → PreparedRequest → session transport
              → SSE/WebSocket/MQTT service → Session UI + bounded metadata/history
 ```
 
+Workspace switching is coordinated as a lifecycle transition. The target manifest, settings,
+environment index, request index, local database, and file watcher are prepared before the active
+workspace state is replaced. If preparation fails, the current workspace and sidebar selection
+remain unchanged. Sidebar selection callbacks own navigation side effects, while row expansion and
+selection changes use the same controlled selection path.
+
 `BiuCoreMQTT` owns the EMQX `swift-mqtt` adapter and exposes only prepared MQTT values and
 ordered session events to `BiuApp`; it does not leak third-party packet types into the editor.
 MQTT supports TCP/TLS endpoints, MQTT 3.1.1/5.0, subscriptions, publish, and bounded message

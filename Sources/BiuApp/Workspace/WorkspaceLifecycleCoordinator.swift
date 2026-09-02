@@ -44,13 +44,19 @@ final class WorkspaceLifecycleCoordinator {
     self.draft = draft
   }
 
-  func open(at url: URL) {
+  @discardableResult
+  func open(at url: URL) -> Bool {
+    let previousSelection = navigation.selection
     do {
       stopActiveSessions()
       requestPersistence.flush()
       environmentEditor.flush()
       try workspace.open(at: url)
-      guard let loadedManifest = workspace.manifest else { return }
+      guard let loadedManifest = workspace.manifest else {
+        navigation.selection = previousSelection
+        requestNavigation.reportStatus("Workspace manifest is unavailable")
+        return false
+      }
 
       let defaultEnvironment = loadedManifest.defaultEnvironment
         .flatMap { workspace.environmentNames.contains($0) ? $0 : nil }
@@ -69,8 +75,11 @@ final class WorkspaceLifecycleCoordinator {
       startWatching()
       requestNavigation.reportStatus(
         "Opened \(url.lastPathComponent) · \(workspace.requests.count) requests")
+      return true
     } catch {
+      navigation.selection = previousSelection
       requestNavigation.reportStatus(error.localizedDescription)
+      return false
     }
   }
 

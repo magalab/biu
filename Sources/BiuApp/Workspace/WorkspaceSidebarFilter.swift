@@ -64,8 +64,13 @@ struct WorkspaceSidebarFilter {
   }
 
   private var filteredWorkspaces: [RecentWorkspace] {
-    guard isFiltering else { return recentWorkspaces }
-    return recentWorkspaces.filter { workspace in
+    let workspaces = recentWorkspaces.sorted {
+      let nameOrder = $0.name.localizedStandardCompare($1.name)
+      if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
+      return $0.path.localizedStandardCompare($1.path) == .orderedAscending
+    }
+    guard isFiltering else { return workspaces }
+    return workspaces.filter { workspace in
       workspace.name.localizedCaseInsensitiveContains(trimmedQuery)
         || (isCurrentWorkspace(workspace) && !filteredVisibleRows.isEmpty)
     }
