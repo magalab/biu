@@ -17,6 +17,7 @@ struct CommandPaletteView: View {
   let onCreateRequest: () -> Void
   let onSave: () -> Void
   let onSend: () -> Void
+  let onOpenDeveloperTools: () -> Void
   let onSelectRequest: (URL) -> Void
 
   @State private var query = ""
@@ -53,6 +54,9 @@ struct CommandPaletteView: View {
               matchesAction(english: "Send current request", chinese: "发送当前请求")
             {
               command("Send current request", action: onSend)
+            }
+            if matchesAction(english: "Developer Tools", chinese: "开发工具箱") {
+              command("Developer Tools", action: onOpenDeveloperTools)
             }
           }
         }
@@ -106,6 +110,7 @@ struct CommandPaletteView: View {
         && matchesAction(english: "Save current request", chinese: "保存当前请求"))
       || (hasSelectedRequest
         && matchesAction(english: "Send current request", chinese: "发送当前请求"))
+      || matchesAction(english: "Developer Tools", chinese: "开发工具箱")
   }
 
   private func matchesAction(english: String, chinese: String) -> Bool {

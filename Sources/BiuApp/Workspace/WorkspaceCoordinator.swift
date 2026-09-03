@@ -204,6 +204,17 @@ final class WorkspaceCoordinator {
     return destination
   }
 
+  func importRequest(_ request: RequestDocument, in collection: URL? = nil) throws -> URL {
+    guard let workspaceRoot else {
+      throw BiuError.storage("Open a workspace before importing a request")
+    }
+    let destination = try WorkspaceStore().createRequest(
+      in: workspaceRoot, collection: collection, document: request)
+    markLocalMutation()
+    try reloadWorkspaceIndex(in: workspaceRoot)
+    return destination
+  }
+
   func createCollection(named name: String, parent: URL?) throws -> URL {
     guard let workspaceRoot else {
       throw BiuError.storage("Open a workspace before creating a folder")

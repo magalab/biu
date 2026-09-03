@@ -10,9 +10,10 @@ writes, migrations, and external-change handling. `BiuCore/Persistence` is the o
 imports GRDB. `BiuApp` owns the macOS UI and does not move networking tasks into view code.
 
 The source tree follows those boundaries: `BiuApp` is grouped into `App`, `Workspace`,
-`RequestEditor`, `Response`, `Settings`, and `Services`; `BiuCore` is grouped into
+`RequestEditor`, `Response`, `Settings`, `Services`, and `Tools`; `BiuCore` is grouped into
 `Domain`, `Execution`, `HTTP`, `SSE`, `WebSocket`, `Workspace`, `Persistence`, `Secrets`,
-and `Export`. The GUI is the only executable target; cURL export remains a small core service.
+`Export`, `Import`, and `Tools`. The GUI is the only executable target; cURL export/import and
+developer-tool processing remain small core services.
 Protocol-specific third-party adapters stay isolated in `BiuCoreGRPC` and `BiuCoreMQTT`.
 The TextKit 2 decision remains deferred until large-document performance justifies it.
 
@@ -71,6 +72,11 @@ after 30 days, and a corrupt database is copied aside before being rebuilt. An e
 capture streams to `.biu/responses/` without replacing the bounded in-memory response cache.
 OSLog lifecycle events use fixed categories and never include request bodies; an opt-in
 diagnostics exporter writes only run metadata and already-redacted snapshots.
+
+The developer toolbox is a local-only SwiftUI surface. Its views handle input state and
+presentation, while JSON, URL, time/ID, encoding, hashing, JWT, and cURL parsing logic stays in
+`BiuCore`. The toolbox does not create networking tasks. cURL import returns a request document;
+workspace coordination then performs the normal persistence and selection transition.
 
 SSE, WebSocket, and MQTT are separate session transports layered beside the R1 HTTP path. Their
 services own the networking tasks and their session panels expose protocol-specific metadata;

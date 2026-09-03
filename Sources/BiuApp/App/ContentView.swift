@@ -83,6 +83,7 @@ public struct ContentView: View {
 
   @State private var container = AppContainer()
   @State private var isCommandPalettePresented = false
+  @State private var isDeveloperToolsPresented = false
   @State private var commandPaletteMode: CommandPaletteMode = .commands
   @State private var isImporterPresented = false
   @State private var sidebarVisibility: NavigationSplitViewVisibility = .all
@@ -242,13 +243,19 @@ public struct ContentView: View {
       appLocale: appLocale,
       appColorScheme: appColorScheme,
       appearanceRaw: $appearanceRaw,
+      onShowDeveloperTools: { isDeveloperToolsPresented = true },
       onRestoreWorkspace: workspaceLifecycle.restoreWorkspaceOnLaunch,
       onDisappear: {
         flushRequestSave()
         flushEnvironmentSave()
         sessionCoordinator.shutdown()
         workspaceCoordinator.stopWatching()
-      })
+      }
+    )
+    .sheet(isPresented: $isDeveloperToolsPresented) {
+      DeveloperToolsView(
+        onImportRequest: handleImportedRequest)
+    }
   }
 
   private var workspaceContent: some View {
@@ -378,6 +385,7 @@ public struct ContentView: View {
       },
       onSave: { save() },
       onSend: requestExecution.requestSend,
+      onOpenDeveloperTools: { isDeveloperToolsPresented = true },
       onSelectRequest: { request in
         workspaceNavigation.selectRequest(request, flushPendingSave: flushRequestSave)
       })
@@ -386,6 +394,19 @@ public struct ContentView: View {
   private func showCommandPalette(_ mode: CommandPaletteMode) {
     commandPaletteMode = mode
     isCommandPalettePresented = true
+  }
+
+  private func handleImportedRequest(_ request: RequestDocument) {
+    do {
+      let destination = try workspaceCoordinator.importRequest(request)
+      isDeveloperToolsPresented = false
+      workspaceNavigation.selectRequest(destination, flushPendingSave: flushRequestSave)
+      workspaceNavigation.reportStatus(
+        String(localized: "Imported \(request.name)", locale: appLocale))
+    } catch {
+      workspaceNavigation.reportStatus(
+        String(localized: "Import failed: \(error.localizedDescription)", locale: appLocale))
+    }
   }
 
   private func flushEnvironmentSave() {

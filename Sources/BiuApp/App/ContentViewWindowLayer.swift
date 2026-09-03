@@ -11,6 +11,7 @@ struct ContentViewWindowLayer<Content: View>: View {
   let appLocale: Locale
   let appColorScheme: ColorScheme?
   @Binding var appearanceRaw: String
+  let onShowDeveloperTools: () -> Void
   let onRestoreWorkspace: () -> Void
   let onDisappear: () -> Void
 
@@ -25,6 +26,7 @@ struct ContentViewWindowLayer<Content: View>: View {
     appLocale: Locale,
     appColorScheme: ColorScheme?,
     appearanceRaw: Binding<String>,
+    onShowDeveloperTools: @escaping () -> Void,
     onRestoreWorkspace: @escaping () -> Void,
     onDisappear: @escaping () -> Void
   ) {
@@ -32,6 +34,7 @@ struct ContentViewWindowLayer<Content: View>: View {
     self.appLocale = appLocale
     self.appColorScheme = appColorScheme
     self._appearanceRaw = appearanceRaw
+    self.onShowDeveloperTools = onShowDeveloperTools
     self.onRestoreWorkspace = onRestoreWorkspace
     self.onDisappear = onDisappear
   }
@@ -55,6 +58,12 @@ struct ContentViewWindowLayer<Content: View>: View {
         windowWasMaximized = window.isZoomed
       }
       .toolbar {
+        ToolbarItem(placement: .automatic) {
+          Button("Developer Tools", systemImage: "wrench.and.screwdriver") {
+            onShowDeveloperTools()
+          }
+          .help("Developer Tools")
+        }
         ToolbarItem(placement: .automatic) {
           BiuAppearanceToggle(appearanceRaw: $appearanceRaw)
         }

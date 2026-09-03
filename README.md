@@ -17,7 +17,9 @@ be inspected, backed up, and versioned with Git.
 - WebSocket sessions with text/binary frames, subprotocols, close metadata, and ping/pong
 - gRPC unary and server-streaming calls with local proto files or server reflection
 - MQTT 3.1.1/5.0 sessions over TCP/TLS with subscriptions and publish
-- cURL export and optional full-response capture
+- cURL export/import and a local developer toolbox for JSON, JWT/Base64, Hash/HMAC, time/ID, and
+  URL workflows
+- Optional full-response capture
 - English and Simplified Chinese UI
 - Native SwiftUI interface for macOS 15 or later
 
@@ -74,6 +76,8 @@ MQTT requests open a long-lived session. Configure subscriptions and an optional
 message in the request file; once connected, the MQTT session panel can publish additional messages.
 See [`Docs/file-format.md`](Docs/file-format.md) for the MQTT TOML schema and
 [`Docs/architecture.md`](Docs/architecture.md) for transport boundaries and limits.
+See [`Docs/developer-tools.md`](Docs/developer-tools.md) for the local developer toolbox and
+cURL import behavior.
 
 Full-response capture stores raw bytes and may include cookies, authorization headers, tokens,
 or other sensitive data. Review captured files before sharing them. See

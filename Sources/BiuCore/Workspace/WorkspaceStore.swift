@@ -60,20 +60,6 @@ public struct WorkspaceStore: Sendable {
     defaultUserAgent: String = BiuProductInfo.defaultUserAgent,
     requestProtocol: RequestProtocol = .http
   ) throws -> URL {
-    guard FileManager.default.fileExists(atPath: root.appendingPathComponent("workspace.toml").path)
-    else {
-      throw BiuError.storage("Missing workspace.toml at \(root.path)")
-    }
-    let collectionURL =
-      collection ?? root.appendingPathComponent("collections/default", isDirectory: true)
-    try FileManager.default.createDirectory(at: collectionURL, withIntermediateDirectories: true)
-    let baseName = Self.slug(name)
-    var index = 1
-    var destination = collectionURL.appendingPathComponent("\(baseName).toml")
-    while FileManager.default.fileExists(atPath: destination.path) {
-      index += 1
-      destination = collectionURL.appendingPathComponent("\(baseName)-\(index).toml")
-    }
     let requestURL: String
     switch requestProtocol {
     case .websocket where url == "https://example.com":
@@ -94,11 +80,32 @@ public struct WorkspaceStore: Sendable {
       requestProtocol == .grpc || requestProtocol == .mqtt
       ? []
       : [HeaderField(name: "User-Agent", value: defaultUserAgent)]
-    try writeRequest(
-      RequestDocument(
+    return try createRequest(
+      in: root,
+      collection: collection,
+      document: RequestDocument(
         name: name, protocolName: requestProtocol.rawValue, url: requestURL,
-        headers: headers, grpc: grpc, mqtt: mqtt),
-      to: destination)
+        headers: headers, grpc: grpc, mqtt: mqtt))
+  }
+
+  public func createRequest(
+    in root: URL, collection: URL? = nil, document: RequestDocument
+  ) throws -> URL {
+    guard FileManager.default.fileExists(atPath: root.appendingPathComponent("workspace.toml").path)
+    else {
+      throw BiuError.storage("Missing workspace.toml at \(root.path)")
+    }
+    let collectionURL =
+      collection ?? root.appendingPathComponent("collections/default", isDirectory: true)
+    try FileManager.default.createDirectory(at: collectionURL, withIntermediateDirectories: true)
+    let baseName = Self.slug(document.name)
+    var index = 1
+    var destination = collectionURL.appendingPathComponent("\(baseName).toml")
+    while FileManager.default.fileExists(atPath: destination.path) {
+      index += 1
+      destination = collectionURL.appendingPathComponent("\(baseName)-\(index).toml")
+    }
+    try writeRequest(document, to: destination)
     return destination
   }
 

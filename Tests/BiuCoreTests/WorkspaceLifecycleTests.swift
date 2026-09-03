@@ -100,6 +100,21 @@ final class WorkspaceLifecycleTests: XCTestCase {
     XCTAssertEqual(try store.requestFiles(in: root).count, 2)
   }
 
+  func testCreateRequestWithDocumentPreservesImportedRequest() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    _ = try WorkspaceStore().createWorkspace(at: root, name: "Demo")
+
+    let imported = RequestDocument(
+      name: "Socket chat", protocolName: RequestProtocol.websocket.rawValue,
+      method: .get, url: "wss://socket.example.test/chat",
+      headers: [HeaderField(name: "X-Trace", value: "abc")])
+    let store = WorkspaceStore()
+    let destination = try store.createRequest(in: root, document: imported)
+
+    XCTAssertEqual(try store.loadRequest(from: destination), imported)
+  }
+
   func testCreateRequestPersistsSelectedSSEProtocol() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
