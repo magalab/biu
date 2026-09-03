@@ -64,6 +64,44 @@ final class PersistenceTests: XCTestCase {
     XCTAssertEqual(try database.recentRuns().first?.snapshot?.requestHash, "hash")
   }
 
+  func testRunResponseCanBeStoredAndFilteredByRequest() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let database = try LocalDatabase(path: directory.appendingPathComponent("local.sqlite"))
+    let requestID = UUID()
+    let otherRequestID = UUID()
+    let runID = UUID()
+    try database.recordRun(
+      runID: runID, requestID: requestID, status: "completed", startedAt: .now)
+    try database.recordRun(
+      runID: UUID(), requestID: otherRequestID, status: "completed", startedAt: .now)
+
+    try database.storeResponse(
+      runID: runID, body: "{\"name\":\"Biu\"}", contentType: "application/json")
+
+    let runs = try database.recentRuns(for: requestID)
+    XCTAssertEqual(runs.count, 1)
+    XCTAssertEqual(runs.first?.responseBody, "{\"name\":\"Biu\"}")
+    XCTAssertEqual(runs.first?.responseContentType, "application/json")
+    XCTAssertTrue((try database.recentRuns(for: otherRequestID)).first?.responseBody == nil)
+  }
+
+  func testOversizedRunResponseIsNotStored() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let database = try LocalDatabase(path: directory.appendingPathComponent("local.sqlite"))
+    let requestID = UUID()
+    let runID = UUID()
+    try database.recordRun(
+      runID: runID, requestID: requestID, status: "completed", startedAt: .now)
+
+    try database.storeResponse(
+      runID: runID, body: String(repeating: "x", count: 2 * 1024 * 1024 + 1),
+      contentType: "application/json")
+
+    XCTAssertNil(try database.recentRuns(for: requestID).first?.responseBody)
+  }
+
   func testDiagnosticsBundleExportsOnlyRunMetadataAndSnapshots() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

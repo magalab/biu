@@ -9,10 +9,14 @@ public struct RunSummary: Identifiable, Sendable {
   public let environment: String?
   public let summary: String?
   public let snapshot: ExecutionSnapshot?
+  /// A redacted, pretty-printed JSON response retained for local comparisons.
+  public let responseBody: String?
+  public let responseContentType: String?
 
   public init(
     id: UUID, requestID: UUID, status: String, startedAt: Date, environment: String?,
-    summary: String?, snapshot: ExecutionSnapshot? = nil
+    summary: String?, snapshot: ExecutionSnapshot? = nil, responseBody: String? = nil,
+    responseContentType: String? = nil
   ) {
     self.id = id
     self.requestID = requestID
@@ -21,6 +25,8 @@ public struct RunSummary: Identifiable, Sendable {
     self.environment = environment
     self.summary = summary
     self.snapshot = snapshot
+    self.responseBody = responseBody
+    self.responseContentType = responseContentType
   }
 }
 
@@ -119,6 +125,12 @@ public final class LocalDatabase: @unchecked Sendable {
         table.add(column: "snapshot_json", .text)
       }
     }
+    migrator.registerMigration("v4") { db in
+      try db.alter(table: "runs") { table in
+        table.add(column: "response_body", .text)
+        table.add(column: "response_content_type", .text)
+      }
+    }
     try migrator.migrate(database)
     return database
   }
@@ -148,28 +160,60 @@ public final class LocalDatabase: @unchecked Sendable {
   }
 
   public func recentRuns(limit: Int = 20) throws -> [RunSummary] {
+    try fetchRuns(requestID: nil, limit: limit)
+  }
+
+  public func recentRuns(for requestID: UUID, limit: Int = 20) throws -> [RunSummary] {
+    try fetchRuns(requestID: requestID, limit: limit)
+  }
+
+  public func storeResponse(
+    runID: UUID, body: String, contentType: String
+  ) throws {
+    guard body.utf8.count <= 2 * 1024 * 1024 else { return }
+    try database.write { db in
+      try db.execute(
+        sql:
+          "UPDATE runs SET response_body = ?, response_content_type = ? WHERE run_id = ?",
+        arguments: [body, contentType, runID.uuidString])
+    }
+  }
+
+  private func fetchRuns(requestID: UUID?, limit: Int) throws -> [RunSummary] {
     try database.read { db in
+      if let requestID {
+        let rows = try Row.fetchAll(
+          db,
+          sql:
+            "SELECT run_id, request_id, status, started_at, environment, summary, snapshot_json, response_body, response_content_type FROM runs WHERE request_id = ? ORDER BY started_at DESC LIMIT ?",
+          arguments: [requestID.uuidString, limit])
+        return rows.compactMap(Self.runSummary(from:))
+      }
       let rows = try Row.fetchAll(
         db,
         sql:
-          "SELECT run_id, request_id, status, started_at, environment, summary, snapshot_json FROM runs ORDER BY started_at DESC LIMIT ?",
+          "SELECT run_id, request_id, status, started_at, environment, summary, snapshot_json, response_body, response_content_type FROM runs ORDER BY started_at DESC LIMIT ?",
         arguments: [limit])
-      return rows.compactMap { row in
-        guard let idString: String = row["run_id"], let requestIDString: String = row["request_id"],
-          let id = UUID(uuidString: idString), let requestID = UUID(uuidString: requestIDString),
-          let startedAt: Date = row["started_at"]
-        else { return nil }
-        let snapshot: ExecutionSnapshot?
-        if let json: String = row["snapshot_json"] {
-          snapshot = try? JSONDecoder().decode(
-            ExecutionSnapshot.self, from: Data(json.utf8))
-        } else {
-          snapshot = nil
-        }
-        return RunSummary(
-          id: id, requestID: requestID, status: row["status"], startedAt: startedAt,
-          environment: row["environment"], summary: row["summary"], snapshot: snapshot)
-      }
+      return rows.compactMap(Self.runSummary(from:))
     }
+  }
+
+  private static func runSummary(from row: Row) -> RunSummary? {
+    guard let idString: String = row["run_id"],
+      let requestIDString: String = row["request_id"],
+      let id = UUID(uuidString: idString),
+      let requestID = UUID(uuidString: requestIDString),
+      let startedAt: Date = row["started_at"]
+    else { return nil }
+    let snapshot: ExecutionSnapshot?
+    if let json: String = row["snapshot_json"] {
+      snapshot = try? JSONDecoder().decode(ExecutionSnapshot.self, from: Data(json.utf8))
+    } else {
+      snapshot = nil
+    }
+    return RunSummary(
+      id: id, requestID: requestID, status: row["status"], startedAt: startedAt,
+      environment: row["environment"], summary: row["summary"], snapshot: snapshot,
+      responseBody: row["response_body"], responseContentType: row["response_content_type"])
   }
 }

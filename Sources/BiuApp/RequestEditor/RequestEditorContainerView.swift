@@ -138,6 +138,8 @@ struct RequestEditorContainerView: View {
       responseCookieRows: response.cookieRows,
       responsePretty: response.prettyBody,
       responseTree: response.tree,
+      responseRunID: response.runID,
+      responseHistory: session.responseHistory,
       responseIsTruncated: response.isTruncated,
       responsePreviewURL: response.previewURL,
       workspaceRoot: workspaceRoot,

@@ -101,6 +101,7 @@ struct ResponseStorage {
 @Observable
 final class RequestSessionCoordinator {
   var responseState = ResponseState()
+  private(set) var responseHistory: [RunSummary] = []
   var isSending = false
   private(set) var status = "Ready"
   var sseSession = SSESessionService()
@@ -182,7 +183,12 @@ final class RequestSessionCoordinator {
     responseStorage.cleanupResponsePreview(responseState)
     responseStorage.cleanupFullResponseSpool(responseState)
     responseState.resetForNewRequest(protocolName: protocolName)
+    responseHistory = []
     reportStatus("Ready")
+  }
+
+  func loadHistory(workspaceRoot: URL?, requestID: UUID) {
+    responseHistory = fetchHistory(workspaceRoot: workspaceRoot, requestID: requestID)
   }
 
   func canSaveCapturedResponse() -> Bool {
@@ -245,6 +251,7 @@ final class RequestSessionCoordinator {
       guard requestGeneration == generation else { return }
       reportStatus(output.status)
       responseState.apply(output)
+      loadHistory(workspaceRoot: context.workspaceRoot, requestID: request.id)
 
       let isMedia =
         output.contentType.lowercased().hasPrefix("image/")
@@ -358,6 +365,7 @@ final class RequestSessionCoordinator {
       guard requestGeneration == generation else { return }
       reportStatus(output.status)
       responseState.apply(output)
+      loadHistory(workspaceRoot: context.workspaceRoot, requestID: request.id)
     } catch is CancellationError {
       guard requestGeneration == generation else { return }
       reportStatus("Cancelled")
@@ -379,6 +387,14 @@ final class RequestSessionCoordinator {
     let cookieJar = cookieJars[cookieKey] ?? CookieJar()
     cookieJars[cookieKey] = cookieJar
     return cookieJar
+  }
+
+  private func fetchHistory(workspaceRoot: URL?, requestID: UUID) -> [RunSummary] {
+    guard let workspaceRoot,
+      let database = try? LocalDatabase(
+        path: workspaceRoot.appendingPathComponent(".biu/local.sqlite"))
+    else { return [] }
+    return (try? database.recentRuns(for: requestID, limit: 20)) ?? []
   }
 
   private func responseSpoolDirectoryURL() -> URL {

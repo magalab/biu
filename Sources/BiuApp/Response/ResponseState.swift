@@ -5,6 +5,7 @@ import Observation
 @MainActor
 @Observable
 final class ResponseState {
+  var runID: UUID?
   var protocolName = "HTTP"
   var body = ""
   var prettyBody = ""
@@ -28,6 +29,7 @@ final class ResponseState {
   var isSearchPresented = false
 
   func resetForNewRequest(protocolName: String = "HTTP") {
+    runID = nil
     self.protocolName = protocolName
     body = ""
     prettyBody = ""
@@ -50,6 +52,7 @@ final class ResponseState {
   }
 
   func apply(_ output: RequestExecutionOutput) {
+    runID = output.runID
     protocolName = output.protocolName
     statusCode = output.statusCode
     duration = output.duration
@@ -69,6 +72,7 @@ final class ResponseState {
   }
 
   func clearAfterFailure(protocolName: String = "HTTP") {
+    runID = nil
     self.protocolName = protocolName
     body = ""
     prettyBody = ""

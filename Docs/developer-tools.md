@@ -17,6 +17,16 @@ the tools do not send input to a network service.
 - **Import cURL** parses common cURL commands and previews the resulting request before adding it
   to the active workspace.
 
+## Response Diff
+
+The response panel can compare the latest valid JSON response for the current request with an older
+execution. The comparison uses the existing structured JSON diff, shows paths and baseline/current
+values, and is available after at least two comparable responses have been recorded.
+
+Only pretty-printed, redacted JSON is retained for this feature. Raw response bytes, cookies, and
+tokens are not stored in the comparison history; an individual stored body is limited to 2 MiB.
+Status, headers, plain-text bodies, and a standalone history browser remain future enhancements.
+
 ## Input and state behavior
 
 Hash file input is available only in **Digest** mode. Switching to **HMAC** clears a previously

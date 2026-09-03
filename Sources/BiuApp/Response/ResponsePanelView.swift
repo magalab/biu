@@ -26,6 +26,14 @@ enum ResponseBodyMode: String, CaseIterable {
   case raw = "Raw"
   case pretty = "Pretty JSON"
   case tree = "Tree"
+
+  var pickerTitle: LocalizedStringKey {
+    switch self {
+    case .raw: "Raw"
+    case .pretty: "JSON"
+    case .tree: "Tree"
+    }
+  }
 }
 
 struct ResponsePanelView: View {
@@ -57,10 +65,12 @@ struct ResponsePanelView: View {
   let workspaceAvailable: Bool
   let canSaveFullResponse: Bool
   let onSaveFullResponse: () -> Void
+  let responseRunID: UUID?
+  let responseHistory: [RunSummary]
   @State private var isBodyModeHovered = false
   @State private var isSearchHovered = false
   @State private var isCaptureHovered = false
-  @State private var isSaveHovered = false
+  @State private var diffRequest: ResponseDiffRequest?
 
   private var normalizedContentType: String {
     contentType.split(separator: ";", maxSplits: 1).first.map(String.init)?.lowercased() ?? ""
@@ -81,6 +91,19 @@ struct ResponsePanelView: View {
     if isJSON && !prettyResponse.isEmpty { modes.append(.pretty) }
     if isJSON && !responseTree.isEmpty { modes.append(.tree) }
     return modes
+  }
+
+  private var comparableHistory: [RunSummary] {
+    guard let responseRunID,
+      let latestRun = responseHistory.first,
+      latestRun.id == responseRunID,
+      latestRun.responseBody != nil
+    else { return [] }
+    return responseHistory.filter { !($0.responseBody ?? "").isEmpty }
+  }
+
+  private var canCompareResponses: Bool {
+    responseTab == .preview && isJSON && comparableHistory.count >= 2
   }
 
   var body: some View {
@@ -113,6 +136,10 @@ struct ResponsePanelView: View {
         responseTab = .preview
       }
     }
+    .sheet(item: $diffRequest) { request in
+      ResponseDiffView(
+        runs: request.runs, surface: surface, surfaceRaised: surfaceRaised, accent: accent)
+    }
   }
 
   private var toolbar: some View {
@@ -120,7 +147,7 @@ struct ResponsePanelView: View {
       if responseTab == .preview && availableBodyModes.count > 1 {
         Picker("Body view", selection: $bodyMode) {
           ForEach(availableBodyModes, id: \.self) { mode in
-            Text(LocalizedStringKey(mode.rawValue)).tag(mode)
+            Text(mode.pickerTitle).tag(mode)
           }
         }
         .labelsHidden()
@@ -147,6 +174,16 @@ struct ResponsePanelView: View {
           .frame(minWidth: 150, maxWidth: 240)
       }
       Spacer()
+      if canCompareResponses {
+        Button {
+          diffRequest = ResponseDiffRequest(runs: comparableHistory)
+        } label: {
+          Label("Compare", systemImage: "arrow.left.arrow.right")
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .help("Compare this response with a previous JSON response")
+      }
       if responseTab != .tests {
         Button {
           isSearchPresented.toggle()
@@ -165,46 +202,54 @@ struct ResponsePanelView: View {
         .help("Find in response (⌘F)")
       }
       if responseTab == .preview && workspaceAvailable && fullResponseCaptureSupported {
-        Toggle("Capture full", isOn: $captureFullResponse)
-          .toggleStyle(.checkbox)
-          .font(.caption)
-          .padding(.horizontal, 4)
-          .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-              .fill(Color.primary.opacity(isCaptureHovered ? 0.08 : 0))
-          )
-          .onHover { isCaptureHovered = $0 }
-          .help(
-            "Capture the complete response to a temporary file on the next send. It may contain cookies, tokens, or other sensitive data."
-          )
-        if captureFullResponse {
-          Label("May include sensitive data", systemImage: "exclamationmark.triangle")
-            .font(.caption2)
-            .foregroundStyle(.orange)
-            .help(
-              "Captured responses are raw bytes and may include cookies, tokens, or other sensitive data."
-            )
-        }
-        Button(action: onSaveFullResponse) {
-          Image(systemName: "square.and.arrow.down")
-            .frame(width: 22, height: 22)
-        }
-        .buttonStyle(.borderless)
-        .padding(3)
-        .background(
-          RoundedRectangle(cornerRadius: 6, style: .continuous)
-            .fill(Color.primary.opacity(isSaveHovered ? 0.08 : 0))
-        )
-        .onHover { isSaveHovered = $0 }
-        .help(
-          "Save full response. The saved file may include cookies, tokens, or other sensitive data."
-        )
-        .disabled(!canSaveFullResponse)
+        fullResponseMenu
       }
     }
     .padding(.horizontal, 14)
     .padding(.vertical, 8)
     .background(surface)
+  }
+
+  private var fullResponseMenu: some View {
+    Menu {
+      Toggle("Capture full", isOn: $captureFullResponse)
+        .toggleStyle(.checkbox)
+        .help(
+          "Capture the complete response to a temporary file on the next send. It may contain cookies, tokens, or other sensitive data."
+        )
+
+      if captureFullResponse {
+        Label("May include sensitive data", systemImage: "exclamationmark.triangle.fill")
+          .foregroundStyle(.orange)
+          .help(
+            "Captured responses are raw bytes and may include cookies, tokens, or other sensitive data."
+          )
+      }
+
+      if canSaveFullResponse {
+        Divider()
+        Button(action: onSaveFullResponse) {
+          Label("Save full response", systemImage: "square.and.arrow.down")
+        }
+        .help(
+          "Save full response. The saved file may include cookies, tokens, or other sensitive data."
+        )
+      }
+    } label: {
+      Image(systemName: captureFullResponse ? "doc.badge.arrow.down.fill" : "ellipsis.circle")
+        .frame(width: 22, height: 22)
+    }
+    .menuStyle(.borderlessButton)
+    .controlSize(.small)
+    .accessibilityLabel("More response actions")
+    .help("More response actions")
+    .frame(width: 30, height: 28)
+    .fixedSize(horizontal: true, vertical: false)
+    .onHover { isCaptureHovered = $0 }
+    .background(
+      RoundedRectangle(cornerRadius: 6, style: .continuous)
+        .fill(Color.primary.opacity(isCaptureHovered ? 0.08 : 0))
+    )
   }
 
   @ViewBuilder

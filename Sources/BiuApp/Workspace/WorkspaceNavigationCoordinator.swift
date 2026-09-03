@@ -55,6 +55,7 @@ final class WorkspaceNavigationCoordinator {
       requestTab = .params
       reportStatus("Loaded \(request.name)")
       session.cleanupForNewRequest(protocolName: request.requestProtocol?.displayName ?? "HTTP")
+      session.loadHistory(workspaceRoot: workspaceRoot, requestID: request.id)
     } catch {
       reportStatus(error.localizedDescription)
     }

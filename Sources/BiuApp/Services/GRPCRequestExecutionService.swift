@@ -198,6 +198,14 @@ struct GRPCRequestExecutionService {
           }.joined(separator: "\n")
       }
       let prettyResponse = isStreaming ? response : Self.prettyJSON(response) ?? response
+      if !isStreaming, let database {
+        do {
+          try database.storeResponse(
+            runID: snapshot.runID, body: prettyResponse, contentType: "application/json")
+        } catch {
+          BiuLogger(category: .execution).error("history response record failed")
+        }
+      }
       let responseTree: [JSONTreeNode]
       if !isStreaming, let object = try? JSONSerialization.jsonObject(with: Data(response.utf8)) {
         responseTree = [ResponsePresentationFormatter.jsonTree(object)]
@@ -217,6 +225,7 @@ struct GRPCRequestExecutionService {
       case .serverStreaming(let result): messageCount = result.responseMessages.count
       }
       return RequestExecutionOutput(
+        runID: snapshot.runID,
         protocolName: "gRPC",
         status:
           "gRPC OK · \(messageCount) message(s) · \(responseByteCount) bytes · \(durationLabel)"

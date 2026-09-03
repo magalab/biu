@@ -21,7 +21,7 @@ The HTTP execution path is:
 
 ```text
 Request TOML → validate → resolve environment/Keychain → PreparedRequest
-             → ExecutionSnapshot → URLSession → redacted history/result
+             → ExecutionSnapshot → URLSession → redacted response history/result
 ```
 
 The persistent-session path keeps the same preparation and snapshot boundary, then hands the
@@ -67,9 +67,10 @@ The request editors use native SwiftUI text controls. The HTTP client keeps cook
 `CookieJar` owned by the workspace/environment session,
 bounds response memory at 10 MiB by default, preserves cancellation, limits concurrent runs
 to four, supports an explicit proxy configuration, and strips sensitive headers on cross-origin
-redirects. SQLite history is disposable: migrations add execution metadata, old runs are purged
-after 30 days, and a corrupt database is copied aside before being rebuilt. An explicit full-body
-capture streams to `.biu/responses/` without replacing the bounded in-memory response cache.
+redirects. SQLite history is disposable: migrations add execution metadata and bounded redacted JSON
+response data, old runs are purged after 30 days, and a corrupt database is copied aside before being
+rebuilt. An explicit full-body capture streams to `.biu/responses/` without replacing the bounded
+in-memory response cache.
 OSLog lifecycle events use fixed categories and never include request bodies; an opt-in
 diagnostics exporter writes only run metadata and already-redacted snapshots.
 

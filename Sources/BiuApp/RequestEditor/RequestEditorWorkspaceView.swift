@@ -56,6 +56,8 @@ struct RequestEditorWorkspaceView: View {
   let responseCookieRows: [ResponseCookieRow]
   let responsePretty: String
   let responseTree: [JSONTreeNode]
+  let responseRunID: UUID?
+  let responseHistory: [RunSummary]
   let responseIsTruncated: Bool
   let responsePreviewURL: URL?
   let workspaceRoot: URL?
@@ -273,7 +275,9 @@ struct RequestEditorWorkspaceView: View {
       captureFullResponse: $captureFullResponse,
       workspaceAvailable: workspaceAvailable,
       canSaveFullResponse: canSaveFullResponse,
-      onSaveFullResponse: onSaveFullResponse)
+      onSaveFullResponse: onSaveFullResponse,
+      responseRunID: responseRunID,
+      responseHistory: responseHistory)
   }
 
 }

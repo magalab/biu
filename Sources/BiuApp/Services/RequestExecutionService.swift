@@ -2,6 +2,7 @@ import BiuCore
 import Foundation
 
 struct RequestExecutionOutput {
+  let runID: UUID
   let protocolName: String
   let status: String
   let statusCode: Int
@@ -105,6 +106,14 @@ struct RequestExecutionService {
       result.headerFields.first {
         $0.name.caseInsensitiveCompare("Content-Type") == .orderedSame
       }?.value ?? ""
+    if !prettyResponse.isEmpty, let database {
+      do {
+        try database.storeResponse(
+          runID: snapshot.runID, body: prettyResponse, contentType: contentType)
+      } catch {
+        BiuLogger(category: .execution).error("history response record failed")
+      }
+    }
     let headerRows = result.headerFields.sorted {
       let nameOrder = $0.name.localizedCaseInsensitiveCompare($1.name)
       return nameOrder == .orderedSame ? $0.value < $1.value : nameOrder == .orderedAscending
@@ -138,6 +147,7 @@ struct RequestExecutionService {
     let truncated = result.isTruncated ? " · response truncated" : ""
     let assertionStatus = failures.isEmpty ? "" : " · \(failures.count) assertion failure(s)"
     return RequestExecutionOutput(
+      runID: snapshot.runID,
       protocolName: "HTTP",
       status:
         "\(statusLabel) \(result.statusCode) · \(result.totalBytes) bytes · \(duration)\(truncated)\(assertionStatus)",
