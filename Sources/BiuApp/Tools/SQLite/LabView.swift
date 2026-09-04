@@ -4,7 +4,6 @@ import SwiftUI
 
 struct SQLiteLabView: View {
   @SwiftUI.Environment(\.locale) private var locale
-  @SwiftUI.Environment(\.dismiss) private var dismiss
   @SwiftUI.Environment(\.dismissWindow) private var dismissWindow
   @SwiftUI.Environment(\.sqliteLabLaunchState) private var sqliteLabLaunchState
   @State private var session: SQLiteInspectorSession?
@@ -16,8 +15,9 @@ struct SQLiteLabView: View {
   @State private var status: DeveloperStatusMessage?
   @State private var isStatusError = false
   @State private var isBusy = false
-  @State private var hasUnsavedChanges = false
   @State private var showCloseConfirmation = false
+  @State private var showDirectEditFallback = false
+  @State private var directEditFallbackURL: URL?
   @State private var showMutationConfirmation = false
   @State private var pendingMutationSQL: String?
   @State private var actionTask: Task<Void, Never>?
@@ -61,7 +61,7 @@ struct SQLiteLabView: View {
     .background {
       SQLiteWindowCloseInterceptor(
         controller: windowCloseController,
-        hasUnsavedChanges: hasUnsavedChanges || hasPendingTableChanges,
+        hasPendingChanges: hasPendingTableChanges,
         requestClose: requestWindowClose)
     }
     .toolbar {
@@ -69,7 +69,7 @@ struct SQLiteLabView: View {
         Button(action: openDatabase) {
           Label("Open database", systemImage: "folder")
         }
-        .disabled(isBusy || hasUnsavedChanges || hasPendingTableChanges)
+        .disabled(isBusy || hasPendingTableChanges)
       }
 
       ToolbarItem(placement: .principal) {
@@ -83,24 +83,22 @@ struct SQLiteLabView: View {
 
       if let session {
         ToolbarItemGroup(placement: .primaryAction) {
-          if session.databaseInfo.mode != .editableCopy {
-            Button {
-              toggleReadOnly()
-            } label: {
-              Label(
-                session.databaseInfo.mode == .readOnly ? "Enable editing" : "Lock read-only",
-                systemImage: session.databaseInfo.mode == .readOnly ? "lock.open" : "lock")
-            }
-            .disabled(
-              isBusy || hasUnsavedChanges || hasPendingTableChanges
-                || (session.databaseInfo.mode == .readOnly
-                  && session.databaseInfo.isBiuInternalDatabase)
-            )
-            .help(
-              session.databaseInfo.mode == .readOnly
-                ? "Enable editing"
-                : "Lock read-only")
+          Button {
+            toggleReadOnly()
+          } label: {
+            Label(
+              session.databaseInfo.mode == .readOnly ? "Enable editing" : "Lock read-only",
+              systemImage: session.databaseInfo.mode == .readOnly ? "lock.open" : "lock")
           }
+          .disabled(
+            isBusy || hasPendingTableChanges
+              || (session.databaseInfo.mode == .readOnly
+                && session.databaseInfo.isBiuInternalDatabase)
+          )
+          .help(
+            session.databaseInfo.mode == .readOnly
+              ? "Enable editing"
+              : "Lock read-only")
 
           if hasPendingTableChanges {
             Button("Save changes", systemImage: "checkmark", action: { saveTableChanges() })
@@ -128,11 +126,6 @@ struct SQLiteLabView: View {
             Label("Export", systemImage: "square.and.arrow.up")
           }
 
-          if session.databaseInfo.mode == .editableCopy {
-            Button("Rollback", role: .destructive, action: rollbackChanges)
-              .disabled(isBusy || !hasUnsavedChanges || hasPendingTableChanges)
-          }
-
           Button("Close database", action: closeRequested)
             .disabled(isBusy)
         }
@@ -148,19 +141,13 @@ struct SQLiteLabView: View {
         }
       }
     }
-    .alert("Unsaved database changes", isPresented: $showCloseConfirmation) {
+    .alert("Unsaved table changes", isPresented: $showCloseConfirmation) {
       if hasPendingTableChanges {
         Button("Save table changes") {
           saveTableChanges(
-            closeAfterSave: !hasUnsavedChanges,
+            closeAfterSave: true,
             closeWindowAfterSave: isWindowClosePending)
         }
-      }
-      if hasUnsavedChanges {
-        Button("Save copy") {
-          saveCopy(closeAfterSave: true, closeWindowAfterSave: isWindowClosePending)
-        }
-        .disabled(hasPendingTableChanges)
       }
       Button("Discard changes", role: .destructive) {
         discardChangesAndClose()
@@ -169,13 +156,19 @@ struct SQLiteLabView: View {
         cancelCloseRequest()
       }
     } message: {
-      if session?.databaseInfo.mode == .directEdit {
-        Text("Save or discard the pending table changes before closing SQLite Lab?")
-      } else if hasPendingTableChanges {
-        Text("Save the pending table changes before closing SQLite Lab?")
-      } else {
-        Text("Save the edited copy before closing SQLite Lab?")
+      Text("Save the pending table changes before closing SQLite Lab?")
+    }
+    .alert(ToolStrings.sqliteDirectEditUnavailableTitle, isPresented: $showDirectEditFallback) {
+      Button(ToolStrings.sqliteDirectEditOpenReadOnly) {
+        guard let url = directEditFallbackURL else { return }
+        directEditFallbackURL = nil
+        loadDatabase(at: url, mode: .readOnly, retainSecurityScopedAccess: true)
       }
+      Button("Cancel", role: .cancel) {
+        directEditFallbackURL = nil
+      }
+    } message: {
+      Text(ToolStrings.sqliteDirectEditUnavailableMessage)
     }
     .alert("Run write SQL?", isPresented: $showMutationConfirmation) {
       Button("Run SQL", role: .destructive) {
@@ -187,11 +180,7 @@ struct SQLiteLabView: View {
         pendingMutationSQL = nil
       }
     } message: {
-      Text(
-        session?.databaseInfo.mode == .directEdit
-          ? "This will modify the opened database in an atomic transaction."
-          : "This will modify the temporary edit copy in an atomic transaction. The affected row count will be shown after execution."
-      )
+      Text("This will modify the opened database in an atomic transaction.")
     }
     .alert("Delete schema item?", isPresented: $showSchemaDeleteConfirmation) {
       Button("Delete", role: .destructive) {
@@ -229,7 +218,7 @@ struct SQLiteLabView: View {
       guard let sqliteLabLaunchState else { return }
       await Task.yield()
       guard !Task.isCancelled else { return }
-      guard !isBusy, !hasUnsavedChanges, !hasPendingTableChanges else {
+      guard !isBusy, !hasPendingTableChanges else {
         showStatus(.localized(ToolStrings.sqlitePendingChangesBeforeOpen), error: true)
         return
       }
@@ -345,7 +334,7 @@ struct SQLiteLabView: View {
   }
 
   private func openDatabase() {
-    guard !isBusy, !hasUnsavedChanges, !hasPendingTableChanges else {
+    guard !isBusy, !hasPendingTableChanges else {
       showStatus(.localized(ToolStrings.sqlitePendingChangesBeforeOpen), error: true)
       return
     }
@@ -363,7 +352,7 @@ struct SQLiteLabView: View {
 
   private func toggleReadOnly() {
     guard let session else { return }
-    guard !hasUnsavedChanges, !hasPendingTableChanges else {
+    guard !hasPendingTableChanges else {
       showStatus(.localized(ToolStrings.sqlitePendingChanges), error: true)
       return
     }
@@ -376,8 +365,6 @@ struct SQLiteLabView: View {
       loadDatabase(at: session.databaseInfo.sourceURL, mode: .directEdit, preserveSelection: true)
     case .directEdit:
       loadDatabase(at: session.databaseInfo.sourceURL, mode: .readOnly, preserveSelection: true)
-    case .editableCopy:
-      break
     }
   }
 
@@ -410,6 +397,8 @@ struct SQLiteLabView: View {
     selectedColumnID = nil
     selectedIndexName = nil
     status = nil
+    directEditFallbackURL = nil
+    showDirectEditFallback = false
 
     actionTask = Task {
       do {
@@ -419,8 +408,6 @@ struct SQLiteLabView: View {
             return try SQLiteInspectorService.openReadOnly(at: url)
           case .directEdit:
             return try SQLiteInspectorService.openDirectEdit(at: url)
-          case .editableCopy:
-            return try SQLiteInspectorService.openEditableCopy(at: url)
           }
         }.value
         let objects = try await Task.detached(priority: .userInitiated) {
@@ -444,7 +431,6 @@ struct SQLiteLabView: View {
         }
         session = openedSession
         schemaObjects = objects
-        hasUnsavedChanges = false
         selectedDetail = detailToRestore
         selectedObject = nil
         selectedIndexes = []
@@ -466,6 +452,10 @@ struct SQLiteLabView: View {
         discardPendingSecurityScopedAccess()
         guard !Task.isCancelled else { return }
         isBusy = false
+        if mode == .directEdit {
+          directEditFallbackURL = url
+          showDirectEditFallback = true
+        }
         showStatus(.verbatim(error.localizedDescription), error: true)
       }
     }
@@ -643,15 +633,10 @@ struct SQLiteLabView: View {
         guard !Task.isCancelled else { return }
         self.tableData = refreshed
         editedTableRows = [:]
-        if session.databaseInfo.mode == .editableCopy {
-          hasUnsavedChanges = true
-        }
         isBusy = false
         showStatus(.localized(ToolStrings.sqliteTableChangesSaved), error: false)
         if closeAfterSave {
           closeDatabaseAndWindowIfNeeded(closeWindowAfterSave)
-        } else if isWindowClosePending && hasUnsavedChanges {
-          showCloseConfirmation = true
         }
       } catch {
         guard !Task.isCancelled else { return }
@@ -667,6 +652,11 @@ struct SQLiteLabView: View {
     do {
       let isReadonly = try session.isReadOnlyStatement(query)
       if !isReadonly {
+        guard session.databaseInfo.mode == .directEdit else {
+          showStatus(
+            .localized(ToolStrings.sqliteWriteUnavailableReadOnly), error: true)
+          return
+        }
         pendingMutationSQL = query
         showMutationConfirmation = true
         return
@@ -696,16 +686,12 @@ struct SQLiteLabView: View {
           isBusy = false
         case .mutation(let mutation):
           result = nil
-          let isDirectEdit = session.databaseInfo.mode == .directEdit
-          hasUnsavedChanges = !isDirectEdit
           isBusy = false
           showStatus(
             .verbatim(
               String(
                 format: String(
-                  localized: isDirectEdit
-                    ? "SQLite changes applied: %lld rows. The opened database was updated."
-                    : "SQLite changes applied: %lld rows. The edit copy has unsaved changes."
+                  localized: "SQLite changes applied: %lld rows. The opened database was updated."
                 ),
                 Int64(mutation.changes))),
             error: false)
@@ -780,7 +766,7 @@ struct SQLiteLabView: View {
   private func runSchemaMutation(
     _ operation: @escaping @Sendable () throws -> SQLiteMutationResult
   ) {
-    guard let session else { return }
+    guard session != nil else { return }
     actionTask?.cancel()
     isBusy = true
     actionTask = Task {
@@ -791,9 +777,6 @@ struct SQLiteLabView: View {
         guard !Task.isCancelled else { return }
         selectedColumnID = nil
         selectedIndexName = nil
-        if session.databaseInfo.mode == .editableCopy {
-          hasUnsavedChanges = true
-        }
         isBusy = false
         showStatus(
           .verbatim(
@@ -856,35 +839,11 @@ struct SQLiteLabView: View {
     showStatus(.localized(ToolStrings.sqliteOperationCancelled), error: false)
   }
 
-  private func rollbackChanges() {
-    guard let session else { return }
-    isBusy = true
-    actionTask = Task {
-      do {
-        try await Task.detached(priority: .userInitiated) {
-          try session.rollbackChanges()
-        }.value
-        guard !Task.isCancelled else { return }
-        hasUnsavedChanges = false
-        result = nil
-        schemaObjects = try await Task.detached(priority: .userInitiated) {
-          try session.schemaObjects()
-        }.value
-        isBusy = false
-        showStatus(.localized(ToolStrings.sqliteRolledBack), error: false)
-      } catch {
-        guard !Task.isCancelled else { return }
-        isBusy = false
-        showStatus(.verbatim(error.localizedDescription), error: true)
-      }
-    }
-  }
-
   private func saveCopy(closeAfterSave: Bool, closeWindowAfterSave: Bool = false) {
     guard let session else { return }
     let panel = NSSavePanel()
     panel.title = String(localized: "Save SQLite copy", locale: locale)
-    panel.message = String(localized: "Save the edited database as a new file.", locale: locale)
+    panel.message = String(localized: "Save the opened database as a new file.", locale: locale)
     panel.canCreateDirectories = true
     panel.allowedContentTypes = SQLiteDatabaseFileDialog.contentTypes
     panel.nameFieldStringValue = SQLiteDatabaseFileDialog.defaultCopyFilename(
@@ -898,7 +857,6 @@ struct SQLiteLabView: View {
           try session.saveCopy(to: url)
         }.value
         guard !Task.isCancelled else { return }
-        hasUnsavedChanges = false
         isBusy = false
         showStatus(.localized(ToolStrings.sqliteSaved), error: false)
         if closeAfterSave {
@@ -949,7 +907,7 @@ struct SQLiteLabView: View {
 
   private func closeRequested() {
     isWindowClosePending = true
-    if hasUnsavedChanges || hasPendingTableChanges {
+    if hasPendingTableChanges {
       showCloseConfirmation = true
     } else {
       closeDatabaseAndWindowIfNeeded(true)
@@ -1016,7 +974,8 @@ struct SQLiteLabView: View {
     editedTableRows = [:]
     pendingMutationSQL = nil
     showMutationConfirmation = false
-    hasUnsavedChanges = false
+    showDirectEditFallback = false
+    directEditFallbackURL = nil
     status = nil
     isBusy = false
   }
@@ -1027,7 +986,7 @@ struct SQLiteLabView: View {
   }
 
   private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
-    guard !isBusy, !hasUnsavedChanges, !hasPendingTableChanges,
+    guard !isBusy, !hasPendingTableChanges,
       let provider = providers.first
     else {
       return false
@@ -1035,7 +994,7 @@ struct SQLiteLabView: View {
     _ = provider.loadObject(ofClass: URL.self) { object, _ in
       guard let url = object else { return }
       Task { @MainActor in
-        guard !isBusy, !hasUnsavedChanges, !hasPendingTableChanges else { return }
+        guard !isBusy, !hasPendingTableChanges else { return }
         loadDatabase(
           at: url,
           mode: preferredOpenMode(for: url),

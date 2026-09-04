@@ -4,13 +4,13 @@ import SwiftUI
 
 @MainActor
 final class SQLiteWindowCloseController: NSObject, NSWindowDelegate {
-  private var hasUnsavedChanges = false
+  private var hasPendingChanges = false
   private var requestClose: (() -> Void)?
   private weak var window: NSWindow?
   nonisolated(unsafe) private weak var originalDelegate: NSWindowDelegate?
 
-  func configure(hasUnsavedChanges: Bool, requestClose: @escaping () -> Void) {
-    self.hasUnsavedChanges = hasUnsavedChanges
+  func configure(hasPendingChanges: Bool, requestClose: @escaping () -> Void) {
+    self.hasPendingChanges = hasPendingChanges
     self.requestClose = requestClose
   }
 
@@ -35,7 +35,7 @@ final class SQLiteWindowCloseController: NSObject, NSWindowDelegate {
   }
 
   func windowShouldClose(_ sender: NSWindow) -> Bool {
-    if hasUnsavedChanges {
+    if hasPendingChanges {
       requestClose?()
       return false
     }
@@ -59,7 +59,7 @@ final class SQLiteWindowCloseController: NSObject, NSWindowDelegate {
 
 struct SQLiteWindowCloseInterceptor: NSViewRepresentable {
   let controller: SQLiteWindowCloseController
-  let hasUnsavedChanges: Bool
+  let hasPendingChanges: Bool
   let requestClose: () -> Void
 
   func makeCoordinator() -> SQLiteWindowCloseController {
@@ -74,10 +74,10 @@ struct SQLiteWindowCloseInterceptor: NSViewRepresentable {
 
   func updateNSView(_ nsView: SQLiteWindowResolvingView, context: Context) {
     context.coordinator.configure(
-      hasUnsavedChanges: hasUnsavedChanges,
+      hasPendingChanges: hasPendingChanges,
       requestClose: requestClose)
     SQLiteWindowCloseCoordinator.shared.update(
-      hasPendingChanges: hasUnsavedChanges,
+      hasPendingChanges: hasPendingChanges,
       requestClose: requestClose)
     if let window = nsView.window {
       context.coordinator.attach(to: window)

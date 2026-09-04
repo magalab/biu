@@ -4,7 +4,6 @@ import GRDB
 public enum SQLiteOpenMode: Sendable, Equatable {
   case readOnly
   case directEdit
-  case editableCopy
 }
 
 public enum SQLiteSchemaKind: String, CaseIterable, Hashable, Sendable {
@@ -319,7 +318,6 @@ public enum SQLiteInspectorError: Error, LocalizedError, Equatable, Sendable {
   case unsupportedStatement(String)
   case multipleStatements
   case destinationExists
-  case originalDatabaseWriteBlocked
   case directEditOfInternalDatabaseBlocked
   case tableCannotBeEdited
   case tableRowNotFound
@@ -334,17 +332,15 @@ public enum SQLiteInspectorError: Error, LocalizedError, Equatable, Sendable {
     case .statementMustBeReadOnly:
       return "Read-only mode only allows read-only SQL statements."
     case .readOnlyDatabase:
-      return "Write SQL is only available in an editable mode."
+      return "Write SQL is only available in direct edit mode."
     case .unsupportedStatement(let statement):
       return "This SQLite statement is not supported: \(statement)."
     case .multipleStatements:
       return "Run one SQL statement at a time."
     case .destinationExists:
       return "The destination file already exists. Choose another path."
-    case .originalDatabaseWriteBlocked:
-      return "The Biu internal database can only be saved as a separate copy."
     case .directEditOfInternalDatabaseBlocked:
-      return "The Biu internal database can only be opened read-only or as an edit copy."
+      return "The Biu internal database can only be opened read-only."
     case .tableCannotBeEdited:
       return "This table does not have a stable row identifier and cannot be edited safely."
     case .tableRowNotFound:
@@ -362,19 +358,16 @@ public enum SQLiteInspectorError: Error, LocalizedError, Equatable, Sendable {
 public final class SQLiteInspectorSession: @unchecked Sendable {
   public let databaseInfo: SQLiteDatabaseInfo
   private let database: DatabaseQueue
-  private let rollbackSource: DatabaseQueue?
   private let limits: SQLiteInspectorLimits
   private let stagingDirectoryURL: URL?
 
   fileprivate init(
     database: DatabaseQueue,
-    rollbackSource: DatabaseQueue?,
     databaseInfo: SQLiteDatabaseInfo,
     limits: SQLiteInspectorLimits,
     stagingDirectoryURL: URL? = nil
   ) {
     self.database = database
-    self.rollbackSource = rollbackSource
     self.databaseInfo = databaseInfo
     self.limits = limits
     self.stagingDirectoryURL = stagingDirectoryURL
@@ -382,7 +375,6 @@ public final class SQLiteInspectorSession: @unchecked Sendable {
 
   deinit {
     try? database.close()
-    try? rollbackSource?.close()
     if let stagingDirectoryURL {
       try? FileManager.default.removeItem(at: stagingDirectoryURL)
     }
@@ -497,7 +489,7 @@ public final class SQLiteInspectorSession: @unchecked Sendable {
 
   public func addColumn(tableName: String, draft: SQLiteColumnDraft) throws -> SQLiteMutationResult
   {
-    guard databaseInfo.mode == .editableCopy || databaseInfo.mode == .directEdit else {
+    guard databaseInfo.mode == .directEdit else {
       throw SQLiteInspectorError.readOnlyDatabase
     }
     let name = try Self.validIdentifier(draft.name, label: "column name")
@@ -516,7 +508,7 @@ public final class SQLiteInspectorSession: @unchecked Sendable {
   }
 
   public func dropColumn(tableName: String, columnName: String) throws -> SQLiteMutationResult {
-    guard databaseInfo.mode == .editableCopy || databaseInfo.mode == .directEdit else {
+    guard databaseInfo.mode == .directEdit else {
       throw SQLiteInspectorError.readOnlyDatabase
     }
     let table = try Self.validIdentifier(tableName, label: "table name")
@@ -532,7 +524,7 @@ public final class SQLiteInspectorSession: @unchecked Sendable {
     columns: [String],
     isUnique: Bool
   ) throws -> SQLiteMutationResult {
-    guard databaseInfo.mode == .editableCopy || databaseInfo.mode == .directEdit else {
+    guard databaseInfo.mode == .directEdit else {
       throw SQLiteInspectorError.readOnlyDatabase
     }
     let table = try Self.validIdentifier(tableName, label: "table name")
@@ -551,7 +543,7 @@ public final class SQLiteInspectorSession: @unchecked Sendable {
   }
 
   public func dropIndex(_ index: SQLiteIndexInfo) throws -> SQLiteMutationResult {
-    guard databaseInfo.mode == .editableCopy || databaseInfo.mode == .directEdit else {
+    guard databaseInfo.mode == .directEdit else {
       throw SQLiteInspectorError.readOnlyDatabase
     }
     guard index.origin == "c" || index.origin == nil else {
@@ -570,7 +562,7 @@ public final class SQLiteInspectorSession: @unchecked Sendable {
       return .query(try executeReadOnly(statementSQL))
     }
 
-    guard databaseInfo.mode == .editableCopy || databaseInfo.mode == .directEdit else {
+    guard databaseInfo.mode == .directEdit else {
       throw SQLiteInspectorError.readOnlyDatabase
     }
     return .mutation(try executeMutation(statementSQL))
@@ -674,7 +666,7 @@ public final class SQLiteInspectorSession: @unchecked Sendable {
     columns: [SQLiteColumnInfo],
     changes: [SQLiteTableRowUpdate]
   ) throws -> SQLiteMutationResult {
-    guard databaseInfo.mode == .editableCopy || databaseInfo.mode == .directEdit else {
+    guard databaseInfo.mode == .directEdit else {
       throw SQLiteInspectorError.readOnlyDatabase
     }
 
@@ -776,22 +768,7 @@ public final class SQLiteInspectorSession: @unchecked Sendable {
             + elapsed.components.attoseconds / 1_000_000_000_000_000)))
   }
 
-  public func rollbackChanges() throws {
-    guard databaseInfo.mode == .editableCopy else {
-      throw SQLiteInspectorError.readOnlyDatabase
-    }
-    guard let rollbackSource else { return }
-
-    try database.erase()
-    try rollbackSource.backup(to: database)
-  }
-
   public func saveCopy(to destinationURL: URL) throws {
-    if databaseInfo.isBiuInternalDatabase
-      && destinationURL.standardizedFileURL == databaseInfo.sourceURL.standardizedFileURL
-    {
-      throw SQLiteInspectorError.originalDatabaseWriteBlocked
-    }
     let fileManager = FileManager.default
     guard !fileManager.fileExists(atPath: destinationURL.path) else {
       throw SQLiteInspectorError.destinationExists
@@ -961,7 +938,6 @@ public enum SQLiteInspectorService {
     let source = try openReadableSource(at: url)
     return try makeSession(
       database: source.database,
-      rollbackSource: nil,
       sourceURL: url,
       mode: .readOnly,
       sourceHasWAL: nil,
@@ -979,7 +955,6 @@ public enum SQLiteInspectorService {
     let database = try DatabaseQueue(path: url.path)
     return try makeSession(
       database: database,
-      rollbackSource: nil,
       sourceURL: url,
       mode: .directEdit,
       sourceHasWAL: nil,
@@ -990,37 +965,8 @@ public enum SQLiteInspectorService {
     !isBiuInternalDatabase(url)
   }
 
-  public static func openEditableCopy(
-    at url: URL,
-    limits: SQLiteInspectorLimits = .default
-  ) throws -> SQLiteInspectorSession {
-    let source = try openReadableSource(at: url)
-    do {
-      let sourceHasWAL = try source.database.read { db in
-        let journalMode: String = try String.fetchOne(db, sql: "PRAGMA journal_mode") ?? ""
-        return journalMode.caseInsensitiveCompare("wal") == .orderedSame
-      }
-      let database = try DatabaseQueue.temporaryCopy(fromPath: source.path)
-      let rollbackSource = try DatabaseQueue.inMemoryCopy(fromPath: source.path)
-      try source.database.close()
-      removeStagingDirectory(source.stagingDirectoryURL)
-      return try makeSession(
-        database: database,
-        rollbackSource: rollbackSource,
-        sourceURL: url,
-        mode: .editableCopy,
-        sourceHasWAL: sourceHasWAL,
-        limits: limits)
-    } catch {
-      try? source.database.close()
-      removeStagingDirectory(source.stagingDirectoryURL)
-      throw error
-    }
-  }
-
   private static func makeSession(
     database: DatabaseQueue,
-    rollbackSource: DatabaseQueue?,
     sourceURL: URL,
     mode: SQLiteOpenMode,
     sourceHasWAL: Bool?,
@@ -1068,13 +1014,11 @@ public enum SQLiteInspectorService {
         userVersion: pragmaInfo.userVersion)
       return SQLiteInspectorSession(
         database: database,
-        rollbackSource: rollbackSource,
         databaseInfo: info,
         limits: limits,
         stagingDirectoryURL: stagingDirectoryURL)
     } catch {
       try? database.close()
-      try? rollbackSource?.close()
       removeStagingDirectory(stagingDirectoryURL)
       throw error
     }
@@ -1175,7 +1119,7 @@ private enum SQLStatementPolicy {
 
   static func validateMutation(statement: Statement, sql: String) throws {
     guard !statement.isReadonly else {
-      throw SQLiteInspectorError.unsupportedStatement("read-only SQL in edit mode")
+      throw SQLiteInspectorError.unsupportedStatement("read-only SQL in direct edit mode")
     }
     try validateMutation(sql: sql)
   }

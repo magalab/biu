@@ -78,8 +78,10 @@ The developer toolbox is a local-only SwiftUI surface. Its views handle input st
 presentation, while JSON, URL, time/ID, encoding, hashing, JWT, cURL parsing, and SQLite inspection
 logic stays in `BiuCore`. The toolbox does not create networking tasks. cURL import returns a
 request document; workspace coordination then performs the normal persistence and selection
-transition. SQLite Inspector uses an independent read-only connection or a consistent temporary
-copy, plus an explicit direct-edit connection for user-selected files. The SQLite Lab is hosted in
+transition. SQLite Inspector uses an independent read-only connection, staging a temporary
+read-only snapshot only when the source directory cannot support that connection. Direct-edit
+connections point at the user-selected file; if that connection cannot be opened, the UI offers an
+explicit read-only retry instead of creating a writable temporary copy. The SQLite Lab is hosted in
 its own resizable SwiftUI window; table row edits are parameterized in `BiuCore` and committed as
 one transaction. It never reuses `LocalDatabase` migrations for user-selected files.
 

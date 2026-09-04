@@ -191,7 +191,7 @@ final class SQLiteInspectorTests: XCTestCase {
     XCTAssertTrue(try session.schemaObjects().isEmpty)
   }
 
-  func testWALDatabaseKeepsLatestCommittedDataInCopy() throws {
+  func testWALDatabaseKeepsLatestCommittedDataInReadOnlySession() throws {
     let databaseURL = temporaryDirectory.appendingPathComponent("wal.sqlite")
     var configuration = Configuration()
     configuration.journalMode = .wal
@@ -201,7 +201,7 @@ final class SQLiteInspectorTests: XCTestCase {
       try db.execute(sql: "INSERT INTO events (value) VALUES ('latest')")
     }
 
-    let session = try SQLiteInspectorService.openEditableCopy(at: databaseURL)
+    let session = try SQLiteInspectorService.openReadOnly(at: databaseURL)
     XCTAssertTrue(session.databaseInfo.hasWAL)
     guard case .query(let result) = try session.execute("SELECT value FROM events") else {
       return XCTFail("Expected a query result")
@@ -217,48 +217,6 @@ final class SQLiteInspectorTests: XCTestCase {
 
     XCTAssertThrowsError(try SQLiteInspectorService.openReadOnly(at: databaseURL))
     XCTAssertEqual(try Data(contentsOf: databaseURL), originalData)
-  }
-
-  func testEditableCopyDoesNotChangeOriginalAndCanRollbackOrSave() throws {
-    let databaseURL = try makeDatabase()
-    let session = try SQLiteInspectorService.openEditableCopy(at: databaseURL)
-
-    guard
-      case .mutation(let mutation) = try session.execute(
-        "INSERT INTO people (name, payload) VALUES ('副本', X'0102')")
-    else {
-      return XCTFail("Expected a mutation result")
-    }
-    XCTAssertEqual(mutation.changes, 1)
-
-    let original = try DatabaseQueue(path: databaseURL.path)
-    XCTAssertEqual(
-      try original.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM people") },
-      2)
-    try original.close()
-
-    try session.rollbackChanges()
-    guard case .query(let rolledBack) = try session.execute("SELECT COUNT(*) AS count FROM people")
-    else {
-      return XCTFail("Expected a query result after rollback")
-    }
-    XCTAssertEqual(rolledBack.rows.first?.values, [.integer(2)])
-
-    guard
-      case .mutation = try session.execute(
-        "INSERT INTO people (name, payload) VALUES ('已保存', NULL)")
-    else {
-      return XCTFail("Expected a mutation result")
-    }
-    let savedURL = temporaryDirectory.appendingPathComponent("saved.sqlite")
-    try session.saveCopy(to: savedURL)
-
-    let saved = try SQLiteInspectorService.openReadOnly(at: savedURL)
-    guard case .query(let savedResult) = try saved.execute("SELECT COUNT(*) FROM people") else {
-      return XCTFail("Expected a saved query result")
-    }
-    XCTAssertEqual(savedResult.rows.first?.values, [.integer(3)])
-    XCTAssertThrowsError(try session.saveCopy(to: savedURL))
   }
 
   func testQueryResultsAreLimitedByRowsAndBytes() throws {

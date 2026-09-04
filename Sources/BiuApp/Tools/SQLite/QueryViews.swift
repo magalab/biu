@@ -44,7 +44,7 @@ struct SQLiteQueryEditor: View {
             .buttonStyle(.borderless)
         }
         Spacer()
-        Text("Read-only SQL is safe; write SQL requires a confirmation and edit mode.")
+        Text("Read-only SQL is safe; write SQL requires a confirmation in direct edit mode.")
           .font(.caption)
           .foregroundStyle(.secondary)
           .lineLimit(1)

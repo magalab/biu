@@ -27,13 +27,16 @@ views have enough space. Databases open directly against the selected file by de
 
 - **Read-only** can be enabled from the toolbar lock control to prevent mutations.
 - **Save copy** explicitly exports the current database state to a new database file.
-- Table changes are staged until **Save changes**; write SQL and schema changes require confirmation.
+- Table row changes are staged until **Save changes**. Write SQL is confirmed and committed
+  immediately in one transaction; schema changes are also committed immediately, with destructive
+  changes requiring confirmation.
 
 Opening a database never runs Biu migrations. Direct edit can write to the selected file, so use it
 only when that is intentional; Biu's own `.biu/local.sqlite` is opened read-only because it is an
 internal database.
-The service layer retains an editable-copy mode for future cases where a source cannot be safely
-edited in place; the current UI does not automatically select that mode.
+Direct editing requires the selected location to be writable and able to create SQLite sidecars when
+needed. If the direct-edit connection cannot be opened, SQLite Lab offers an explicit read-only
+retry; it never silently switches to a writable temporary copy.
 Files chosen from Finder or a sandbox-protected location keep their security-scoped access for the
 whole open session. If a read-only SQLite connection cannot open the source directory (for example,
 when a WAL database cannot create its shared-memory sidecar), SQLite Lab retries from a temporary
@@ -51,7 +54,7 @@ real values. Pending cell edits can be discarded or committed together with **Sa
 `Command-S`; BLOB cells, views, and tables without a stable row identifier remain read-only.
 Use the workspace tabs to switch between **Structure**, **Data**, **Triggers**, **Info**, and
 **SQL query**. The structure workspace has flat field and index panes with refresh controls.
-In an editable session, fields can be added or dropped, and user-created indexes can be added or
+In a direct-edit session, fields can be added or dropped, and user-created indexes can be added or
 dropped; each schema change runs in a transaction and requires confirmation for deletion. SQLite
 managed indexes, views, virtual-table limitations, and unsupported table migrations remain
 protected by SQLite's own validation. Query result grids are read-only. The data grid supports column
