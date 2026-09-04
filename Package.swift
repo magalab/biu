@@ -41,7 +41,12 @@ let package = Package(
     .executableTarget(
       name: "BiuApp", dependencies: ["BiuCore", "BiuCoreGRPC", "BiuCoreMQTT"],
       resources: [.process("Resources")]),
-    .testTarget(name: "BiuCoreTests", dependencies: ["BiuCore"]),
+    .testTarget(
+      name: "BiuCoreTests",
+      dependencies: [
+        "BiuCore",
+        .product(name: "GRDB", package: "GRDB.swift")
+      ]),
     .testTarget(name: "BiuCoreGRPCTests", dependencies: ["BiuCoreGRPC"]),
     .testTarget(
       name: "BiuCoreMQTTTests",

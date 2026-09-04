@@ -9,6 +9,7 @@ enum DeveloperTool: String, CaseIterable, Hashable, Identifiable {
   case timeAndID
   case url
   case curl
+  case sqlite
 
   var id: String { rawValue }
 
@@ -20,6 +21,7 @@ enum DeveloperTool: String, CaseIterable, Hashable, Identifiable {
     case .timeAndID: return "Time & IDs"
     case .url: return "URL Tools"
     case .curl: return "Import cURL"
+    case .sqlite: return "SQLite Lab"
     }
   }
 
@@ -31,21 +33,36 @@ enum DeveloperTool: String, CaseIterable, Hashable, Identifiable {
     case .timeAndID: return "clock.arrow.circlepath"
     case .url: return "link"
     case .curl: return "arrow.down.doc"
+    case .sqlite: return "cylinder.split.1x2"
     }
   }
 }
 
 struct DeveloperToolsView: View {
   let onImportRequest: (RequestDocument) -> Void
+  @SwiftUI.Environment(\.openWindow) private var openWindow
   @SwiftUI.Environment(\.dismiss) private var dismiss
   @State private var selectedTool: DeveloperTool = .json
 
   var body: some View {
     NavigationSplitView {
-      List(DeveloperTool.allCases, selection: $selectedTool) { tool in
-        Label(tool.title, systemImage: tool.systemImage)
-          .tag(tool)
-          .listRowSeparator(.hidden)
+      List(selection: $selectedTool) {
+        Section("Tools") {
+          ForEach(DeveloperTool.allCases.filter { $0 != .sqlite }) { tool in
+            Label(tool.title, systemImage: tool.systemImage)
+              .tag(tool)
+              .listRowSeparator(.hidden)
+          }
+        }
+
+        Section("Database") {
+          Button {
+            dismiss()
+            openWindow(id: "sqlite-lab")
+          } label: {
+            Label(DeveloperTool.sqlite.title, systemImage: DeveloperTool.sqlite.systemImage)
+          }
+        }
       }
       .navigationTitle("Developer Tools")
       .listStyle(.sidebar)
@@ -86,6 +103,11 @@ private struct DeveloperToolDetail: View {
         URLDeveloperToolView()
       case .curl:
         CurlDeveloperToolView(onImportRequest: onImportRequest)
+      case .sqlite:
+        ContentUnavailableView(
+          "SQLite Lab",
+          systemImage: DeveloperTool.sqlite.systemImage,
+          description: Text("Open SQLite Lab in its own window from the Database section."))
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)

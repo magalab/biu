@@ -15,18 +15,13 @@ public struct ContentView: View {
   }
 
   private var appLocale: Locale {
-    if let identifier = appLanguage.localeIdentifier {
-      return Locale(identifier: identifier)
-    }
-    return .current
+    BiuAppEnvironment.locale(for: appLanguage)
   }
 
+  @SwiftUI.Environment(\.openWindow) private var openWindow
+
   private var appColorScheme: ColorScheme? {
-    switch appAppearance {
-    case .system: return nil
-    case .light: return .light
-    case .dark: return .dark
-    }
+    BiuAppEnvironment.colorScheme(for: appAppearance)
   }
 
   private var effectiveColorScheme: ColorScheme {
@@ -386,6 +381,10 @@ public struct ContentView: View {
       onSave: { save() },
       onSend: requestExecution.requestSend,
       onOpenDeveloperTools: { isDeveloperToolsPresented = true },
+      onOpenSQLiteLab: {
+        isCommandPalettePresented = false
+        openWindow(id: "sqlite-lab")
+      },
       onSelectRequest: { request in
         workspaceNavigation.selectRequest(request, flushPendingSave: flushRequestSave)
       })
@@ -401,11 +400,13 @@ public struct ContentView: View {
       let destination = try workspaceCoordinator.importRequest(request)
       isDeveloperToolsPresented = false
       workspaceNavigation.selectRequest(destination, flushPendingSave: flushRequestSave)
+      let format = String(localized: "Imported %@", locale: appLocale)
       workspaceNavigation.reportStatus(
-        String(localized: "Imported \(request.name)", locale: appLocale))
+        String(format: format, request.name))
     } catch {
+      let format = String(localized: "Import failed: %@", locale: appLocale)
       workspaceNavigation.reportStatus(
-        String(localized: "Import failed: \(error.localizedDescription)", locale: appLocale))
+        String(format: format, error.localizedDescription))
     }
   }
 

@@ -17,8 +17,8 @@ be inspected, backed up, and versioned with Git.
 - WebSocket sessions with text/binary frames, subprotocols, close metadata, and ping/pong
 - gRPC unary and server-streaming calls with local proto files or server reflection
 - MQTT 3.1.1/5.0 sessions over TCP/TLS with subscriptions and publish
-- cURL export/import and a local developer toolbox for JSON, JWT/Base64, Hash/HMAC, time/ID, and
-  URL workflows
+- cURL export/import and a local developer toolbox for JSON, JWT/Base64, Hash/HMAC, time/ID, URL,
+  and SQLite workflows
 - Optional full-response capture
 - English and Simplified Chinese UI
 - Native SwiftUI interface for macOS 15 or later

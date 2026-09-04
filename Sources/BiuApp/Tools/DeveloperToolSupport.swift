@@ -28,6 +28,18 @@ enum DeveloperToolStrings {
   static let urlDecoded: LocalizedStringKey = "URL decoded."
   static let urlInspected: LocalizedStringKey = "URL inspected."
   static let curlParsedSuccessfully: LocalizedStringKey = "cURL parsed successfully."
+  static let sqliteLab: LocalizedStringKey = "SQLite Lab"
+  static let sqliteDescription: LocalizedStringKey =
+    "Inspect, query, edit, and export local SQLite databases."
+  static let sqliteQueryCompleted: LocalizedStringKey = "SQLite query completed."
+  static let sqliteRolledBack: LocalizedStringKey = "SQLite changes rolled back."
+  static let sqliteSaved: LocalizedStringKey = "SQLite copy saved."
+  static let sqlitePendingChangesBeforeOpen: LocalizedStringKey =
+    "Save or discard pending changes before opening another database."
+  static let sqliteOperationCancelled: LocalizedStringKey = "Operation cancelled."
+  static let sqlitePendingChanges: LocalizedStringKey =
+    "Save or discard the pending table changes before changing the table or page."
+  static let sqliteTableChangesSaved: LocalizedStringKey = "SQLite table changes saved."
 }
 
 enum DeveloperStatusMessage {

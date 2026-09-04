@@ -16,6 +16,53 @@ the tools do not send input to a network service.
 - **URL Tools** encodes and decodes URL values and displays URL components and query items.
 - **Import cURL** parses common cURL commands and previews the resulting request before adding it
   to the active workspace.
+- **SQLite Lab** opens local SQLite databases in an independent window, browses schema, table data,
+  and structure, runs bounded SQL queries, edits data, and exports query results as CSV or JSON.
+
+## SQLite Lab
+
+SQLite Lab is intended for local development data, migration checks, test fixtures, and cache
+inspection. It opens as a separate, resizable window so the schema, table data, and SQL result
+views have enough space. Databases open directly against the selected file by default:
+
+- **Read-only** can be enabled from the toolbar lock control to prevent mutations.
+- **Save copy** explicitly exports the current database state to a new database file.
+- Table changes are staged until **Save changes**; write SQL and schema changes require confirmation.
+
+Opening a database never runs Biu migrations. Direct edit can write to the selected file, so use it
+only when that is intentional; Biu's own `.biu/local.sqlite` is opened read-only because it is an
+internal database.
+The service layer retains an editable-copy mode for future cases where a source cannot be safely
+edited in place; the current UI does not automatically select that mode.
+Files chosen from Finder or a sandbox-protected location keep their security-scoped access for the
+whole open session. If a read-only SQLite connection cannot open the source directory (for example,
+when a WAL database cannot create its shared-memory sidecar), SQLite Lab retries from a temporary
+snapshot that includes the existing `-wal` and `-shm` files.
+The read-only session accepts one read-only statement at a time; `ATTACH`, `DETACH`, extension
+loading, mutating pragmas, and other write statements are rejected.
+
+The left **Schema** navigator lists tables and views; indexes and triggers are shown in the selected
+table's detail workspace instead of taking up navigation space. The bottom of the navigator shows
+basic database information such as object counts, file size, journal mode, and WAL state. Select a
+table or view to inspect its columns and indexes; double-click it to open its table-data view. Rows
+are paginated, and
+tables with a primary key or usable `rowid` support inline editing for NULL, text, integer, and
+real values. Pending cell edits can be discarded or committed together with **Save changes** /
+`Command-S`; BLOB cells, views, and tables without a stable row identifier remain read-only.
+Use the workspace tabs to switch between **Structure**, **Data**, **Triggers**, **Info**, and
+**SQL query**. The structure workspace has flat field and index panes with refresh controls.
+In an editable session, fields can be added or dropped, and user-created indexes can be added or
+dropped; each schema change runs in a transaction and requires confirmation for deletion. SQLite
+managed indexes, views, virtual-table limitations, and unsupported table migrations remain
+protected by SQLite's own validation. Query result grids are read-only. The data grid supports column
+resizing and temporary column hiding. The Info workspace shows the table definition and explicit
+index definitions as separate semicolon-terminated statements in one CREATE SQL panel.
+
+Query results are limited to 1,000 rows and 10 MiB of displayed values. Long values are truncated
+in the table but can be copied from the cell context menu. CSV exports quote values according to
+the CSV format and encode BLOB values as Base64; JSON exports represent SQL NULL as `null` and
+also encode BLOB values as Base64. Database contents and SQL are kept in the current session and
+are not written to the log.
 
 ## Response Diff
 

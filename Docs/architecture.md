@@ -75,9 +75,13 @@ OSLog lifecycle events use fixed categories and never include request bodies; an
 diagnostics exporter writes only run metadata and already-redacted snapshots.
 
 The developer toolbox is a local-only SwiftUI surface. Its views handle input state and
-presentation, while JSON, URL, time/ID, encoding, hashing, JWT, and cURL parsing logic stays in
-`BiuCore`. The toolbox does not create networking tasks. cURL import returns a request document;
-workspace coordination then performs the normal persistence and selection transition.
+presentation, while JSON, URL, time/ID, encoding, hashing, JWT, cURL parsing, and SQLite inspection
+logic stays in `BiuCore`. The toolbox does not create networking tasks. cURL import returns a
+request document; workspace coordination then performs the normal persistence and selection
+transition. SQLite Inspector uses an independent read-only connection or a consistent temporary
+copy, plus an explicit direct-edit connection for user-selected files. The SQLite Lab is hosted in
+its own resizable SwiftUI window; table row edits are parameterized in `BiuCore` and committed as
+one transaction. It never reuses `LocalDatabase` migrations for user-selected files.
 
 SSE, WebSocket, and MQTT are separate session transports layered beside the R1 HTTP path. Their
 services own the networking tasks and their session panels expose protocol-specific metadata;

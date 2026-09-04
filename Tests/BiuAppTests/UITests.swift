@@ -13,6 +13,38 @@ final class UITests: XCTestCase {
     _ = view.body
   }
 
+  func testDeveloperToolsIncludeSQLiteLab() {
+    XCTAssertTrue(DeveloperTool.allCases.contains(.sqlite))
+    XCTAssertEqual(DeveloperTool.sqlite.systemImage, "cylinder.split.1x2")
+    _ = SQLiteDeveloperToolView().body
+  }
+
+  func testSQLiteWindowCloseCoordinatorRejectsDuplicateTerminationRequests() {
+    let coordinator = SQLiteWindowCloseCoordinator()
+    var requestCount = 0
+    var firstReply: Bool?
+    var secondReply: Bool?
+    coordinator.update(hasPendingChanges: true) {
+      requestCount += 1
+    }
+
+    XCTAssertTrue(
+      coordinator.requestApplicationTermination { allowed in
+        firstReply = allowed
+      })
+    XCTAssertTrue(
+      coordinator.requestApplicationTermination { allowed in
+        secondReply = allowed
+      })
+    XCTAssertEqual(requestCount, 1)
+    XCTAssertNil(firstReply)
+    XCTAssertEqual(secondReply, false)
+
+    coordinator.finishApplicationTermination(allowed: true)
+    XCTAssertEqual(firstReply, true)
+    XCTAssertFalse(coordinator.hasPendingTermination)
+  }
+
   func testRequestTabsMatchProtocolCapabilities() {
     XCTAssertEqual(
       RequestTab.visibleTabs(for: .http, method: .post), RequestTab.allCases)
