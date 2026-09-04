@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 @MainActor
-enum DeveloperToolStrings {
+enum ToolStrings {
   static let validJSON: LocalizedStringKey = "Valid JSON"
   static let jsonIsValid: LocalizedStringKey = "The JSON is valid."
   static let stringEscaped: LocalizedStringKey = "String escaped."
@@ -29,8 +29,6 @@ enum DeveloperToolStrings {
   static let urlInspected: LocalizedStringKey = "URL inspected."
   static let curlParsedSuccessfully: LocalizedStringKey = "cURL parsed successfully."
   static let sqliteLab: LocalizedStringKey = "SQLite Lab"
-  static let sqliteDescription: LocalizedStringKey =
-    "Inspect, query, edit, and export local SQLite databases."
   static let sqliteQueryCompleted: LocalizedStringKey = "SQLite query completed."
   static let sqliteRolledBack: LocalizedStringKey = "SQLite changes rolled back."
   static let sqliteSaved: LocalizedStringKey = "SQLite copy saved."
@@ -54,7 +52,7 @@ func copyDeveloperText(_ value: String) {
   NSPasteboard.general.setString(value, forType: .string)
 }
 
-struct DeveloperToolHeader: View {
+struct ToolHeader: View {
   let title: LocalizedStringKey
   let description: LocalizedStringKey
   let systemImage: String
@@ -80,7 +78,7 @@ struct DeveloperToolHeader: View {
   }
 }
 
-struct DeveloperToolControlBar<Content: View>: View {
+struct ToolControlBar<Content: View>: View {
   private let content: Content
 
   init(@ViewBuilder content: () -> Content) {
@@ -101,7 +99,7 @@ struct DeveloperToolControlBar<Content: View>: View {
   }
 }
 
-struct DeveloperToolPanel<Content: View>: View {
+struct ToolPanel<Content: View>: View {
   private let content: Content
 
   init(@ViewBuilder content: () -> Content) {

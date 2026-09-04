@@ -6,25 +6,31 @@ import SwiftUI
 struct BiuApplication: App {
   @NSApplicationDelegateAdaptor(BiuApplicationDelegate.self)
   private var appDelegate
+  @State private var sqliteLabLaunchState = SQLiteLabLaunchState()
 
   init() {
     ResponseStorage.cleanupStaleSpools()
   }
 
   var body: some Scene {
-    WindowGroup("Biu") { ContentView() }
-      .defaultSize(
-        width: BiuProductInfo.defaultWindowSize.width,
-        height: BiuProductInfo.defaultWindowSize.height
-      )
-      .windowToolbarStyle(.unifiedCompact)
+    WindowGroup("Biu") {
+      ContentView()
+        .environment(\.sqliteLabLaunchState, sqliteLabLaunchState)
+    }
+    .defaultSize(
+      width: BiuProductInfo.defaultWindowSize.width,
+      height: BiuProductInfo.defaultWindowSize.height
+    )
+    .windowToolbarStyle(.unifiedCompact)
 
     Window("SQLite Lab", id: "sqlite-lab") {
       SQLiteLabWindowView()
+        .environment(\.sqliteLabLaunchState, sqliteLabLaunchState)
     }
     .defaultSize(width: 1_200, height: 780)
     .windowToolbarStyle(.unifiedCompact)
     .windowResizability(.contentMinSize)
+    .commandsRemoved()
 
     Settings {
       BiuSettingsSceneView()
@@ -47,7 +53,7 @@ private struct SQLiteLabWindowView: View {
   }
 
   var body: some View {
-    SQLiteDeveloperToolView()
+    SQLiteLabView()
       .environment(\.locale, locale)
       .preferredColorScheme(colorScheme)
   }

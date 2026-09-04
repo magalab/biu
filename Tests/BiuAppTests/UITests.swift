@@ -13,10 +13,23 @@ final class UITests: XCTestCase {
     _ = view.body
   }
 
-  func testDeveloperToolsIncludeSQLiteLab() {
-    XCTAssertTrue(DeveloperTool.allCases.contains(.sqlite))
-    XCTAssertEqual(DeveloperTool.sqlite.systemImage, "cylinder.split.1x2")
-    _ = SQLiteDeveloperToolView().body
+  func testSQLiteLabIsSeparateFromDeveloperTools() {
+    XCTAssertFalse(ToolKind.allCases.contains { $0.rawValue == "sqlite" })
+    _ = SQLiteLabView().body
+  }
+
+  func testSQLiteLabLaunchStateSupportsRepeatedOpenRequests() {
+    let state = SQLiteLabLaunchState()
+    let firstURL = URL(fileURLWithPath: "/tmp/first.sqlite")
+    let secondURL = URL(fileURLWithPath: "/tmp/second.sqlite")
+
+    state.requestOpen(at: firstURL)
+    let firstRequestID = state.requestID
+    state.requestOpen(at: secondURL)
+
+    XCTAssertGreaterThan(state.requestID, firstRequestID)
+    XCTAssertEqual(state.takePendingURL(), secondURL)
+    XCTAssertNil(state.takePendingURL())
   }
 
   func testSQLiteWindowCloseCoordinatorRejectsDuplicateTerminationRequests() {

@@ -1,15 +1,13 @@
-import AppKit
 import BiuCore
 import SwiftUI
 
-enum DeveloperTool: String, CaseIterable, Hashable, Identifiable {
+enum ToolKind: String, CaseIterable, Hashable, Identifiable {
   case json
   case jwtBase64
   case hash
   case timeAndID
   case url
   case curl
-  case sqlite
 
   var id: String { rawValue }
 
@@ -21,7 +19,6 @@ enum DeveloperTool: String, CaseIterable, Hashable, Identifiable {
     case .timeAndID: return "Time & IDs"
     case .url: return "URL Tools"
     case .curl: return "Import cURL"
-    case .sqlite: return "SQLite Lab"
     }
   }
 
@@ -33,34 +30,23 @@ enum DeveloperTool: String, CaseIterable, Hashable, Identifiable {
     case .timeAndID: return "clock.arrow.circlepath"
     case .url: return "link"
     case .curl: return "arrow.down.doc"
-    case .sqlite: return "cylinder.split.1x2"
     }
   }
 }
 
-struct DeveloperToolsView: View {
+struct ToolboxView: View {
   let onImportRequest: (RequestDocument) -> Void
-  @SwiftUI.Environment(\.openWindow) private var openWindow
   @SwiftUI.Environment(\.dismiss) private var dismiss
-  @State private var selectedTool: DeveloperTool = .json
+  @State private var selectedTool: ToolKind = .json
 
   var body: some View {
     NavigationSplitView {
       List(selection: $selectedTool) {
         Section("Tools") {
-          ForEach(DeveloperTool.allCases.filter { $0 != .sqlite }) { tool in
+          ForEach(ToolKind.allCases) { tool in
             Label(tool.title, systemImage: tool.systemImage)
               .tag(tool)
               .listRowSeparator(.hidden)
-          }
-        }
-
-        Section("Database") {
-          Button {
-            dismiss()
-            openWindow(id: "sqlite-lab")
-          } label: {
-            Label(DeveloperTool.sqlite.title, systemImage: DeveloperTool.sqlite.systemImage)
           }
         }
       }
@@ -68,7 +54,7 @@ struct DeveloperToolsView: View {
       .listStyle(.sidebar)
       .frame(minWidth: 200, idealWidth: 220, maxWidth: 250)
     } detail: {
-      DeveloperToolDetail(
+      ToolDetail(
         tool: selectedTool, onImportRequest: onImportRequest
       )
       .background(Color(nsColor: .windowBackgroundColor))
@@ -84,30 +70,25 @@ struct DeveloperToolsView: View {
   }
 }
 
-private struct DeveloperToolDetail: View {
-  let tool: DeveloperTool
+private struct ToolDetail: View {
+  let tool: ToolKind
   let onImportRequest: (RequestDocument) -> Void
 
   var body: some View {
     Group {
       switch tool {
       case .json:
-        JSONDeveloperToolView()
+        JSONView()
       case .jwtBase64:
-        JWTBase64DeveloperToolView()
+        JWTBase64View()
       case .hash:
-        HashDeveloperToolView()
+        HashView()
       case .timeAndID:
-        TimeAndIDDeveloperToolView()
+        TimeAndIDView()
       case .url:
-        URLDeveloperToolView()
+        URLView()
       case .curl:
-        CurlDeveloperToolView(onImportRequest: onImportRequest)
-      case .sqlite:
-        ContentUnavailableView(
-          "SQLite Lab",
-          systemImage: DeveloperTool.sqlite.systemImage,
-          description: Text("Open SQLite Lab in its own window from the Database section."))
+        CurlView(onImportRequest: onImportRequest)
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)

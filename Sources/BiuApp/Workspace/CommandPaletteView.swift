@@ -18,7 +18,7 @@ struct CommandPaletteView: View {
   let onSave: () -> Void
   let onSend: () -> Void
   let onOpenDeveloperTools: () -> Void
-  let onOpenSQLiteLab: () -> Void
+  let onOpenSQLiteDatabase: () -> Void
   let onSelectRequest: (URL) -> Void
 
   @State private var query = ""
@@ -59,8 +59,8 @@ struct CommandPaletteView: View {
             if matchesAction(english: "Developer Tools", chinese: "开发工具箱") {
               command("Developer Tools", action: onOpenDeveloperTools)
             }
-            if matchesAction(english: "SQLite Lab", chinese: "SQLite 工具") {
-              command("SQLite Lab", action: onOpenSQLiteLab)
+            if matchesAction(english: "Open SQLite database", chinese: "打开 SQLite 数据库") {
+              command("Open SQLite database", action: onOpenSQLiteDatabase)
             }
           }
         }
@@ -115,7 +115,7 @@ struct CommandPaletteView: View {
       || (hasSelectedRequest
         && matchesAction(english: "Send current request", chinese: "发送当前请求"))
       || matchesAction(english: "Developer Tools", chinese: "开发工具箱")
-      || matchesAction(english: "SQLite Lab", chinese: "SQLite 工具")
+      || matchesAction(english: "Open SQLite database", chinese: "打开 SQLite 数据库")
   }
 
   private func matchesAction(english: String, chinese: String) -> Bool {

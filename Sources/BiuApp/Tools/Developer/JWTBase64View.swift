@@ -15,12 +15,12 @@ private enum JWTBase64Mode: String, CaseIterable, Identifiable {
   }
 }
 
-struct JWTBase64DeveloperToolView: View {
+struct JWTBase64View: View {
   @State private var mode: JWTBase64Mode = .jwt
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
-      DeveloperToolHeader(
+      ToolHeader(
         title: "JWT / Base64",
         description: "Inspect tokens and encode data without sending it over the network.",
         systemImage: "lock.shield")
@@ -36,9 +36,9 @@ struct JWTBase64DeveloperToolView: View {
       Group {
         switch mode {
         case .jwt:
-          JWTDeveloperToolView()
+          JWTView()
         case .base64:
-          Base64DeveloperToolView()
+          Base64View()
         }
       }
     }
@@ -46,7 +46,7 @@ struct JWTBase64DeveloperToolView: View {
   }
 }
 
-private struct JWTDeveloperToolView: View {
+private struct JWTView: View {
   @State private var token = ""
   @State private var header = #"{"typ":"JWT"}"#
   @State private var payload = #"{"sub":"biu"}"#
@@ -58,7 +58,7 @@ private struct JWTDeveloperToolView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack(alignment: .top, spacing: 12) {
-        DeveloperToolPanel {
+        ToolPanel {
           VStack(alignment: .leading, spacing: 10) {
             Text("Token")
               .font(.subheadline.weight(.semibold))
@@ -93,7 +93,7 @@ private struct JWTDeveloperToolView: View {
         VStack(alignment: .leading, spacing: 10) {
           DeveloperTextEditor(title: "Header JSON", text: $header)
           DeveloperTextEditor(title: "Payload JSON", text: $payload)
-          DeveloperToolControlBar {
+          ToolControlBar {
             HStack(spacing: 8) {
               SecureField("HMAC secret (never saved)", text: $key)
                 .textFieldStyle(.roundedBorder)
@@ -125,8 +125,8 @@ private struct JWTDeveloperToolView: View {
       payload = inspection.payload
       status =
         inspection.isExpired
-        ? .localized(DeveloperToolStrings.tokenExpired)
-        : .localized(DeveloperToolStrings.tokenNotExpired)
+        ? .localized(ToolStrings.tokenExpired)
+        : .localized(ToolStrings.tokenNotExpired)
       isError = false
     } catch {
       status = .verbatim(error.localizedDescription)
@@ -136,7 +136,7 @@ private struct JWTDeveloperToolView: View {
 
   private func verify() {
     guard !key.isEmpty else {
-      status = .localized(DeveloperToolStrings.hmacSecretRequiredForVerification)
+      status = .localized(ToolStrings.hmacSecretRequiredForVerification)
       isError = true
       return
     }
@@ -144,8 +144,8 @@ private struct JWTDeveloperToolView: View {
       let isValid = try JWTDeveloperTools.verifyHMAC(token, key: key)
       status =
         isValid
-        ? .localized(DeveloperToolStrings.signatureValid)
-        : .localized(DeveloperToolStrings.signatureInvalid)
+        ? .localized(ToolStrings.signatureValid)
+        : .localized(ToolStrings.signatureInvalid)
       isError = !isValid
     } catch {
       status = .verbatim(error.localizedDescription)
@@ -155,14 +155,14 @@ private struct JWTDeveloperToolView: View {
 
   private func encode() {
     guard !key.isEmpty else {
-      status = .localized(DeveloperToolStrings.hmacSecretRequiredForEncoding)
+      status = .localized(ToolStrings.hmacSecretRequiredForEncoding)
       isError = true
       return
     }
     do {
       token = try JWTDeveloperTools.encodeHMAC(
         headerJSON: header, payloadJSON: payload, key: key, algorithm: algorithm)
-      status = .localized(DeveloperToolStrings.tokenEncoded)
+      status = .localized(ToolStrings.tokenEncoded)
       isError = false
     } catch {
       status = .verbatim(error.localizedDescription)
@@ -171,7 +171,7 @@ private struct JWTDeveloperToolView: View {
   }
 }
 
-private struct Base64DeveloperToolView: View {
+private struct Base64View: View {
   @State private var input = ""
   @State private var output = ""
   @State private var variant: Base64Variant = .standard
@@ -181,7 +181,7 @@ private struct Base64DeveloperToolView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
-      DeveloperToolControlBar {
+      ToolControlBar {
         HStack(spacing: 10) {
           Picker("Operation", selection: $isEncoding) {
             Text("Encode").tag(true)

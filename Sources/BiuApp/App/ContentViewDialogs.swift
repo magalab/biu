@@ -32,6 +32,7 @@ struct ContentViewDialogs<Content: View, CommandPalette: View>: View {
   let requestProtocol: RequestProtocol
   let rpcMethodPath: String?
   let commandPalette: CommandPalette
+  let onCommandPaletteDismissed: () -> Void
   let accent: Color
   let surfaceRaised: Color
   let inputSurface: Color
@@ -85,6 +86,7 @@ struct ContentViewDialogs<Content: View, CommandPalette: View>: View {
     requestProtocol: RequestProtocol,
     rpcMethodPath: String?,
     @ViewBuilder commandPalette: () -> CommandPalette,
+    onCommandPaletteDismissed: @escaping () -> Void,
     accent: Color,
     surfaceRaised: Color,
     inputSurface: Color,
@@ -136,6 +138,7 @@ struct ContentViewDialogs<Content: View, CommandPalette: View>: View {
     self.requestProtocol = requestProtocol
     self.rpcMethodPath = rpcMethodPath
     self.commandPalette = commandPalette()
+    self.onCommandPaletteDismissed = onCommandPaletteDismissed
     self.accent = accent
     self.surfaceRaised = surfaceRaised
     self.inputSurface = inputSurface
@@ -210,6 +213,7 @@ struct ContentViewDialogs<Content: View, CommandPalette: View>: View {
       }
       .sheet(isPresented: $isCommandPalettePresented) {
         commandPalette
+          .onDisappear(perform: onCommandPaletteDismissed)
       }
       .overlay {
         ZStack {

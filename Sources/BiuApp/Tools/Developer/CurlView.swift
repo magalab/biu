@@ -1,7 +1,7 @@
 import BiuCore
 import SwiftUI
 
-struct CurlDeveloperToolView: View {
+struct CurlView: View {
   let onImportRequest: (RequestDocument) -> Void
   @State private var command = """
     curl --request POST https://api.example.test/users \\
@@ -14,12 +14,12 @@ struct CurlDeveloperToolView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
-      DeveloperToolHeader(
+      ToolHeader(
         title: "Import cURL",
         description: "Turn a common cURL command into a request in the current workspace.",
         systemImage: "arrow.down.doc")
 
-      DeveloperToolControlBar {
+      ToolControlBar {
         HStack(spacing: 8) {
           Button("Parse", systemImage: "doc.text.magnifyingglass", action: parse)
             .buttonStyle(.borderedProminent)
@@ -44,7 +44,7 @@ struct CurlDeveloperToolView: View {
 
       HStack(alignment: .top, spacing: 12) {
         DeveloperTextEditor(title: "cURL command", text: $command)
-        DeveloperToolPanel {
+        ToolPanel {
           VStack(alignment: .leading, spacing: 10) {
             Text("Request preview")
               .font(.subheadline.weight(.semibold))
@@ -84,7 +84,7 @@ struct CurlDeveloperToolView: View {
   private func parse() {
     do {
       parsedRequest = try CurlImporter.parse(command)
-      status = .localized(DeveloperToolStrings.curlParsedSuccessfully)
+      status = .localized(ToolStrings.curlParsedSuccessfully)
       isError = false
     } catch {
       parsedRequest = nil

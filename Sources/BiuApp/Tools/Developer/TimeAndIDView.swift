@@ -1,7 +1,7 @@
 import BiuCore
 import SwiftUI
 
-struct TimeAndIDDeveloperToolView: View {
+struct TimeAndIDView: View {
   @State private var input = ""
   @State private var inspection: TimeInspection?
   @State private var generatedID = ""
@@ -10,12 +10,12 @@ struct TimeAndIDDeveloperToolView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
-      DeveloperToolHeader(
+      ToolHeader(
         title: "Time & IDs",
         description: "Convert timestamps and generate identifiers for test data.",
         systemImage: "clock.arrow.circlepath")
 
-      DeveloperToolControlBar {
+      ToolControlBar {
         HStack(spacing: 10) {
           TextField("Unix seconds, milliseconds, or ISO 8601", text: $input)
             .textFieldStyle(.roundedBorder)
@@ -50,7 +50,7 @@ struct TimeAndIDDeveloperToolView: View {
         .clipShape(.rect(cornerRadius: 12))
       }
 
-      DeveloperToolControlBar {
+      ToolControlBar {
         HStack(spacing: 8) {
           Button("UUID v4") {
             generatedID = TimeAndIDDeveloperTools.uuidV4()
@@ -81,7 +81,7 @@ struct TimeAndIDDeveloperToolView: View {
   private func convert() {
     do {
       inspection = try TimeAndIDDeveloperTools.inspect(input)
-      status = .localized(DeveloperToolStrings.timeConverted)
+      status = .localized(ToolStrings.timeConverted)
       isError = false
     } catch {
       inspection = nil
@@ -94,7 +94,7 @@ struct TimeAndIDDeveloperToolView: View {
     let current = TimeAndIDDeveloperTools.now()
     input = current.unixMilliseconds
     inspection = current
-    status = .localized(DeveloperToolStrings.usingCurrentTime)
+    status = .localized(ToolStrings.usingCurrentTime)
     isError = false
   }
 }

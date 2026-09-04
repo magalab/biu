@@ -17,7 +17,7 @@ private enum URLToolOperation: String, CaseIterable, Identifiable {
   }
 }
 
-struct URLDeveloperToolView: View {
+struct URLView: View {
   @State private var input = ""
   @State private var output = ""
   @State private var operation: URLToolOperation = .inspect
@@ -26,12 +26,12 @@ struct URLDeveloperToolView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
-      DeveloperToolHeader(
+      ToolHeader(
         title: "URL Tools",
         description: "Encode query values or inspect every component of a URL.",
         systemImage: "link")
 
-      DeveloperToolControlBar {
+      ToolControlBar {
         HStack(spacing: 10) {
           Picker("Operation", selection: $operation) {
             ForEach(URLToolOperation.allCases) { operation in
@@ -65,10 +65,10 @@ struct URLDeveloperToolView: View {
       switch operation {
       case .encode:
         output = EncodingDeveloperTools.urlEncode(input)
-        status = .localized(DeveloperToolStrings.urlEncoded)
+        status = .localized(ToolStrings.urlEncoded)
       case .decode:
         output = try EncodingDeveloperTools.urlDecode(input)
-        status = .localized(DeveloperToolStrings.urlDecoded)
+        status = .localized(ToolStrings.urlDecoded)
       case .inspect:
         let value = try URLDeveloperTools.inspect(input)
         var lines = [
@@ -86,7 +86,7 @@ struct URLDeveloperToolView: View {
           lines.append(contentsOf: value.queryItems.map { "\($0.name) = \($0.value ?? "")" })
         }
         output = lines.joined(separator: "\n")
-        status = .localized(DeveloperToolStrings.urlInspected)
+        status = .localized(ToolStrings.urlInspected)
       }
       isError = false
     } catch {

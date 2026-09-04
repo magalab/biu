@@ -12,6 +12,7 @@ struct ContentViewWindowLayer<Content: View>: View {
   let appColorScheme: ColorScheme?
   @Binding var appearanceRaw: String
   let onShowDeveloperTools: () -> Void
+  let onOpenSQLiteDatabase: () -> Void
   let onRestoreWorkspace: () -> Void
   let onDisappear: () -> Void
 
@@ -27,6 +28,7 @@ struct ContentViewWindowLayer<Content: View>: View {
     appColorScheme: ColorScheme?,
     appearanceRaw: Binding<String>,
     onShowDeveloperTools: @escaping () -> Void,
+    onOpenSQLiteDatabase: @escaping () -> Void,
     onRestoreWorkspace: @escaping () -> Void,
     onDisappear: @escaping () -> Void
   ) {
@@ -35,6 +37,7 @@ struct ContentViewWindowLayer<Content: View>: View {
     self.appColorScheme = appColorScheme
     self._appearanceRaw = appearanceRaw
     self.onShowDeveloperTools = onShowDeveloperTools
+    self.onOpenSQLiteDatabase = onOpenSQLiteDatabase
     self.onRestoreWorkspace = onRestoreWorkspace
     self.onDisappear = onDisappear
   }
@@ -63,6 +66,12 @@ struct ContentViewWindowLayer<Content: View>: View {
             onShowDeveloperTools()
           }
           .help("Developer Tools")
+        }
+        ToolbarItem(placement: .automatic) {
+          Button("Open SQLite database", systemImage: "cylinder.split.1x2") {
+            onOpenSQLiteDatabase()
+          }
+          .help("Open SQLite database")
         }
         ToolbarItem(placement: .automatic) {
           BiuAppearanceToggle(appearanceRaw: $appearanceRaw)

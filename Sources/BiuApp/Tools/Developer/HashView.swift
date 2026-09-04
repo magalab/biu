@@ -15,7 +15,7 @@ private enum HashMode: String, CaseIterable, Identifiable {
   }
 }
 
-struct HashDeveloperToolView: View {
+struct HashView: View {
   @State private var mode: HashMode = .digest
   @State private var digestAlgorithm: HashAlgorithm = .sha256
   @State private var hmacAlgorithm: HMACAlgorithm = .sha256
@@ -29,12 +29,12 @@ struct HashDeveloperToolView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
-      DeveloperToolHeader(
+      ToolHeader(
         title: "Hash / HMAC",
         description: "Generate compatibility digests or keyed signatures locally.",
         systemImage: "number")
 
-      DeveloperToolControlBar {
+      ToolControlBar {
         HStack(spacing: 10) {
           Picker("Mode", selection: $mode) {
             ForEach(HashMode.allCases) { mode in
@@ -103,7 +103,7 @@ struct HashDeveloperToolView: View {
     .onChange(of: mode) { _, newMode in
       guard newMode == .hmac, selectedFile != nil else { return }
       selectedFile = nil
-      status = .localized(DeveloperToolStrings.fileSelectionClearedForHMAC)
+      status = .localized(ToolStrings.fileSelectionClearedForHMAC)
       isError = false
     }
     .fileImporter(
@@ -127,18 +127,18 @@ struct HashDeveloperToolView: View {
     do {
       if let selectedFile, mode == .digest {
         output = try HashDeveloperTools.digestFile(at: selectedFile, algorithm: digestAlgorithm)
-        status = .localized(DeveloperToolStrings.fileDigestGenerated)
+        status = .localized(ToolStrings.fileDigestGenerated)
       } else {
         let data = Data(input.utf8)
         if mode == .digest {
           output = HashDeveloperTools.digest(data, algorithm: digestAlgorithm)
-          status = .localized(DeveloperToolStrings.digestGenerated)
+          status = .localized(ToolStrings.digestGenerated)
         } else {
           guard !key.isEmpty else {
             throw DeveloperToolError.unsupported("An HMAC secret is required.")
           }
           output = HashDeveloperTools.hmac(data, key: Data(key.utf8), algorithm: hmacAlgorithm)
-          status = .localized(DeveloperToolStrings.hmacGenerated)
+          status = .localized(ToolStrings.hmacGenerated)
         }
       }
       isError = false

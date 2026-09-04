@@ -579,11 +579,8 @@
 "Query result" = "Query result";
 "No query result" = "No query result";
 "Run a read-only SQL query to see rows here." = "Run a read-only SQL query to see rows here.";
-"Read-only" = "Read-only";
-"Editing a copy" = "Editing a copy";
 "WAL detected" = "WAL detected";
 "Biu internal database" = "Biu internal database";
-"Unsaved changes" = "Unsaved changes";
 "SQLite query completed." = "SQLite query completed.";
 "SQLite changes rolled back." = "SQLite changes rolled back.";
 "SQLite copy saved." = "SQLite copy saved.";
@@ -604,9 +601,6 @@
 "CREATE SQL" = "CREATE SQL";
 "CREATE INDEX" = "CREATE INDEX";
 "Tools" = "Tools";
-"Database" = "Database";
-"Open SQLite Lab in its own window from the Database section." = "Open SQLite Lab in its own window from the Database section.";
-"Editing source" = "Editing source";
 "This will modify the opened database in an atomic transaction." = "This will modify the opened database in an atomic transaction.";
 "Save or discard the pending table changes before closing SQLite Lab?" = "Save or discard the pending table changes before closing SQLite Lab?";
 "Save the pending table changes before closing SQLite Lab?" = "Save the pending table changes before closing SQLite Lab?";

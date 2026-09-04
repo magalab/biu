@@ -579,11 +579,8 @@
 "Query result" = "查询结果";
 "No query result" = "暂无查询结果";
 "Run a read-only SQL query to see rows here." = "执行只读 SQL 查询后，结果会显示在这里。";
-"Read-only" = "只读";
-"Editing a copy" = "正在编辑副本";
 "WAL detected" = "检测到 WAL";
 "Biu internal database" = "Biu 内部数据库";
-"Unsaved changes" = "有未保存修改";
 "SQLite query completed." = "SQLite 查询完成。";
 "SQLite changes rolled back." = "SQLite 修改已回滚。";
 "SQLite copy saved." = "SQLite 副本已保存。";
@@ -604,9 +601,6 @@
 "CREATE SQL" = "CREATE SQL";
 "CREATE INDEX" = "CREATE INDEX";
 "Tools" = "工具";
-"Database" = "数据库";
-"Open SQLite Lab in its own window from the Database section." = "请从“数据库”区域在独立窗口中打开 SQLite 工具。";
-"Editing source" = "正在编辑源文件";
 "This will modify the opened database in an atomic transaction." = "这会在原子事务中修改已打开的数据库。";
 "Save or discard the pending table changes before closing SQLite Lab?" = "关闭 SQLite 工具前要保存或放弃待保存的表格修改吗？";
 "Save the pending table changes before closing SQLite Lab?" = "关闭 SQLite 工具前要保存待保存的表格修改吗？";

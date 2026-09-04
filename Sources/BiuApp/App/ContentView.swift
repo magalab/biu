@@ -1,3 +1,4 @@
+import AppKit
 import BiuCore
 import Foundation
 import SwiftUI
@@ -19,6 +20,7 @@ public struct ContentView: View {
   }
 
   @SwiftUI.Environment(\.openWindow) private var openWindow
+  @SwiftUI.Environment(\.sqliteLabLaunchState) private var sqliteLabLaunchState
 
   private var appColorScheme: ColorScheme? {
     BiuAppEnvironment.colorScheme(for: appAppearance)
@@ -78,6 +80,7 @@ public struct ContentView: View {
 
   @State private var container = AppContainer()
   @State private var isCommandPalettePresented = false
+  @State private var shouldOpenSQLiteDatabaseAfterCommandPaletteDismissal = false
   @State private var isDeveloperToolsPresented = false
   @State private var commandPaletteMode: CommandPaletteMode = .commands
   @State private var isImporterPresented = false
@@ -179,6 +182,11 @@ public struct ContentView: View {
           requestProtocol: requestProtocol,
           rpcMethodPath: rpcMethodPath,
           commandPalette: { commandPalette },
+          onCommandPaletteDismissed: {
+            guard shouldOpenSQLiteDatabaseAfterCommandPaletteDismissal else { return }
+            shouldOpenSQLiteDatabaseAfterCommandPaletteDismissal = false
+            openSQLiteDatabase()
+          },
           accent: Self.accent,
           surfaceRaised: surfaceRaised,
           inputSurface: inputSurface,
@@ -239,6 +247,7 @@ public struct ContentView: View {
       appColorScheme: appColorScheme,
       appearanceRaw: $appearanceRaw,
       onShowDeveloperTools: { isDeveloperToolsPresented = true },
+      onOpenSQLiteDatabase: openSQLiteDatabase,
       onRestoreWorkspace: workspaceLifecycle.restoreWorkspaceOnLaunch,
       onDisappear: {
         flushRequestSave()
@@ -248,7 +257,7 @@ public struct ContentView: View {
       }
     )
     .sheet(isPresented: $isDeveloperToolsPresented) {
-      DeveloperToolsView(
+      ToolboxView(
         onImportRequest: handleImportedRequest)
     }
   }
@@ -276,6 +285,14 @@ public struct ContentView: View {
       treeIndent: Self.sidebarTreeIndent,
       sidebarWidth: Self.sidebarWidth
     )
+  }
+
+  private func openSQLiteDatabase() {
+    let panel = SQLiteDatabaseFileDialog.openPanel(locale: appLocale)
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+
+    sqliteLabLaunchState?.requestOpen(at: url)
+    openWindow(id: "sqlite-lab")
   }
 
   private func handleImportResult(_ result: Result<[URL], Error>) {
@@ -381,9 +398,9 @@ public struct ContentView: View {
       onSave: { save() },
       onSend: requestExecution.requestSend,
       onOpenDeveloperTools: { isDeveloperToolsPresented = true },
-      onOpenSQLiteLab: {
+      onOpenSQLiteDatabase: {
+        shouldOpenSQLiteDatabaseAfterCommandPaletteDismissal = true
         isCommandPalettePresented = false
-        openWindow(id: "sqlite-lab")
       },
       onSelectRequest: { request in
         workspaceNavigation.selectRequest(request, flushPendingSave: flushRequestSave)

@@ -35,6 +35,7 @@ struct ContentViewPresentationLayer<Content: View, CommandPalette: View>: View {
   let rpcMethodPath: String?
   let requestEditorSignature: String
   let commandPalette: CommandPalette
+  let onCommandPaletteDismissed: () -> Void
   let accent: Color
   let surfaceRaised: Color
   let inputSurface: Color
@@ -103,6 +104,7 @@ struct ContentViewPresentationLayer<Content: View, CommandPalette: View>: View {
     requestProtocol: RequestProtocol,
     rpcMethodPath: String?,
     @ViewBuilder commandPalette: () -> CommandPalette,
+    onCommandPaletteDismissed: @escaping () -> Void,
     accent: Color,
     surfaceRaised: Color,
     inputSurface: Color,
@@ -167,6 +169,7 @@ struct ContentViewPresentationLayer<Content: View, CommandPalette: View>: View {
     self.rpcMethodPath = rpcMethodPath
     self.requestEditorSignature = requestEditorSignature
     self.commandPalette = commandPalette()
+    self.onCommandPaletteDismissed = onCommandPaletteDismissed
     self.accent = accent
     self.surfaceRaised = surfaceRaised
     self.inputSurface = inputSurface
@@ -254,6 +257,7 @@ struct ContentViewPresentationLayer<Content: View, CommandPalette: View>: View {
       requestProtocol: requestProtocol,
       rpcMethodPath: rpcMethodPath,
       commandPalette: { commandPalette },
+      onCommandPaletteDismissed: onCommandPaletteDismissed,
       accent: accent,
       surfaceRaised: surfaceRaised,
       inputSurface: inputSurface,
