@@ -54,7 +54,8 @@ let package = Package(
         "BiuCoreMQTT",
         .product(name: "MQTT", package: "swift-mqtt")
       ]),
-    .testTarget(name: "BiuAppTests", dependencies: ["BiuCore", "BiuApp"]),
+    .testTarget(
+      name: "BiuAppTests", dependencies: ["BiuCore", "BiuCoreMQTT", "BiuApp"]),
     .testTarget(name: "BiuIntegrationTests", dependencies: ["BiuCore"]),
   ]
 )

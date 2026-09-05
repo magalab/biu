@@ -39,15 +39,18 @@ public struct MQTTEventStream: AsyncSequence, Sendable {
     Iterator(buffer: buffer)
   }
 
-  var droppedCount: Int {
+  /// The number of events discarded because the bounded buffer was full or the payload was too large.
+  public var droppedCount: Int {
     buffer.droppedCount
   }
 
-  func yield(_ event: MQTTTransportEvent) {
+  /// Enqueues an event for the stream's consumer.
+  public func send(_ event: MQTTTransportEvent) {
     buffer.yield(event)
   }
 
-  func finish() {
+  /// Finishes the stream. Calling this more than once is safe.
+  public func finish() {
     buffer.finish()
   }
 }
@@ -72,7 +75,7 @@ public struct MQTTSubscriptionResult: Sendable, Hashable {
 ///
 /// The client is deliberately kept behind this target so SwiftUI and BiuCore do not depend on
 /// the third-party MQTT packet types. It also leaves TLS verification at the system default.
-public final class MQTTClientSession: @unchecked Sendable {
+public final class MQTTClientSession: MQTTSessionTransport, @unchecked Sendable {
   public let events: MQTTEventStream
 
   private let prepared: PreparedMQTTRequest
@@ -87,7 +90,13 @@ public final class MQTTClientSession: @unchecked Sendable {
     eventStream.droppedCount
   }
 
-  public init(prepared: PreparedMQTTRequest, timeout: TimeInterval = 30) throws {
+  public convenience init(prepared: PreparedMQTTRequest, timeout: TimeInterval = 30) throws {
+    try self.init(prepared: prepared, timeout: timeout, tlsOptions: nil)
+  }
+
+  init(
+    prepared: PreparedMQTTRequest, timeout: TimeInterval = 30, tlsOptions: TLSOptions?
+  ) throws {
     guard let host = prepared.endpoint.host, !host.isEmpty else {
       throw BiuError.invalidURL(prepared.endpoint.absoluteString)
     }
@@ -105,7 +114,7 @@ public final class MQTTClientSession: @unchecked Sendable {
     case "mqtt":
       endpoint = .tcp(host: host, port: port)
     case "mqtts":
-      endpoint = .tls(host: host, port: port)
+      endpoint = .tls(host: host, port: port, tls: tlsOptions)
     default:
       throw BiuError.validation("MQTT endpoint must use mqtt:// or mqtts://")
     }
@@ -118,6 +127,9 @@ public final class MQTTClientSession: @unchecked Sendable {
     }
     self.prepared = prepared
     self.timeout = timeout.isFinite && timeout > 0 ? timeout : 30
+    // The MVP owns reconnect policy at the session layer. Do not allow a future
+    // swift-mqtt default to reconnect behind the service and duplicate publishes.
+    client.stopRetrier()
     let stream = MQTTEventStream()
     events = stream
     eventStream = stream
@@ -226,13 +238,13 @@ public final class MQTTClientSession: @unchecked Sendable {
     }
     guard shouldDisconnect else { return }
 
-    eventStream.yield(.status(.closing))
+    eventStream.send(.status(.closing))
     do {
       try await waitForPromise(closeUnderlying())
     } catch {
-      eventStream.yield(.error(String(describing: error)))
+      eventStream.send(.error(String(describing: error)))
     }
-    eventStream.yield(.status(.closed))
+    eventStream.send(.status(.closed))
   }
 
   private var isConnected: Bool {
@@ -308,22 +320,22 @@ private final class MQTTDelegateBridge: MQTTDelegate, @unchecked Sendable {
   func mqtt(_ mqtt: MQTTClient, didUpdate status: Status, prev: Status) {
     switch status {
     case .opening:
-      stream.yield(.status(.opening))
+      stream.send(.status(.opening))
     case .opened:
-      stream.yield(.status(.opened))
+      stream.send(.status(.opened))
     case .closing:
-      stream.yield(.status(.closing))
+      stream.send(.status(.closing))
     case .closed(let reason):
       if let reason, !isExpectedClientClose(reason) {
-        stream.yield(.error(reason.description))
+        stream.send(.error(reason.description))
       }
-      stream.yield(.status(.closed))
+      stream.send(.status(.closed))
     }
   }
 
   func mqtt(_ mqtt: MQTTClient, didReceive message: Message) {
     let qos = MQTTQoSLevel(rawValue: Int(message.qos.rawValue))
-    stream.yield(
+    stream.send(
       .message(
         BiuCore.MQTTMessage(
           direction: .incoming, topic: message.topic, payload: message.payload, qos: qos,
@@ -331,7 +343,7 @@ private final class MQTTDelegateBridge: MQTTDelegate, @unchecked Sendable {
   }
 
   func mqtt(_ mqtt: MQTTClient, didReceive error: any Error) {
-    stream.yield(.error(String(describing: error)))
+    stream.send(.error(String(describing: error)))
   }
 
   private func isExpectedClientClose(_ reason: CloseReason) -> Bool {

@@ -45,8 +45,22 @@ display. The app resolves request/environment/Keychain variables before construc
 the session retains the resolved environment identity for production publish confirmation and
 redacts resolved broker, topic, payload, and error values before presentation or history storage.
 The event stream is bounded by both 1,000 events and 5 MiB of payload data; an individual payload
-larger than 5 MiB is dropped. The MVP leaves automatic reconnect, MQTT over WebSocket/QUIC,
-custom certificate trust configuration, and configured HTTP proxy support out of scope.
+larger than 5 MiB is dropped. `MQTTSessionTransport` is the session service boundary:
+`events`, `droppedEventCount`, `connect`, `subscribe`, `publish`, and `disconnect` are the only
+transport operations. `MQTTSessionService` has a production default using `MQTTClientSession` and
+`KeychainSecretStore`, while tests can inject a transport factory and a secret lookup without
+touching a broker or the real Keychain. The adapter explicitly leaves swift-mqtt's retrier
+disabled, so the MVP has no automatic reconnect and never implicitly retries a publish. MQTT over
+WebSocket/QUIC, custom certificate trust configuration, and configured HTTP proxy support remain
+out of scope.
+
+The session service intentionally keeps three related but distinct outcomes. `MQTTSessionState`
+is the internal lifecycle (`idle`, `connecting`, `connected`, `subscribed`, `stopping`, or
+`failed`); `MQTTSessionStatus` is the user-facing status text such as `subscribing`, `published`,
+or `received`; and execution history stores terminal strings such as `completed`, `cancelled`,
+or `failed`. A normal broker close ends in `idle`/`disconnected`, while an explicit stop records a
+cancelled history entry. Preparation failures occur before an execution snapshot is started and
+therefore do not create a history record; connection and session failures after start do.
 
 An MQTT request starts one session: subscriptions are sent after the connection opens, the
 optional publish-on-connect message is sent after subscriptions succeed, and the session panel

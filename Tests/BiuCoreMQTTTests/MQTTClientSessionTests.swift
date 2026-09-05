@@ -7,10 +7,10 @@ import XCTest
 final class MQTTClientSessionTests: XCTestCase {
   func testEventStreamEnforcesPayloadByteBudget() async {
     let stream = MQTTEventStream(maximumEvents: 1_000, maximumBytes: 10)
-    stream.yield(
+    stream.send(
       .message(
         BiuCore.MQTTMessage(direction: .incoming, payload: Data(repeating: 1, count: 6))))
-    stream.yield(
+    stream.send(
       .message(
         BiuCore.MQTTMessage(direction: .incoming, payload: Data(repeating: 2, count: 6))))
 
@@ -27,7 +27,7 @@ final class MQTTClientSessionTests: XCTestCase {
 
   func testEventStreamDropsOversizedPayloadBeforeQueueing() async {
     let stream = MQTTEventStream(maximumEvents: 10, maximumBytes: 10)
-    stream.yield(
+    stream.send(
       .message(
         BiuCore.MQTTMessage(direction: .incoming, payload: Data(repeating: 1, count: 11))))
 
@@ -36,6 +36,21 @@ final class MQTTClientSessionTests: XCTestCase {
     var iterator = stream.makeAsyncIterator()
     let event = await iterator.next()
     XCTAssertNil(event)
+  }
+
+  func testEventStreamFinishesIdempotentlyForSingleConsumer() async {
+    let stream = MQTTEventStream()
+    stream.send(.status(.opened))
+    stream.finish()
+    stream.finish()
+
+    var iterator = stream.makeAsyncIterator()
+    let firstEvent = await iterator.next()
+    let secondEvent = await iterator.next()
+    let thirdEvent = await iterator.next()
+    XCTAssertNotNil(firstEvent)
+    XCTAssertNil(secondEvent)
+    XCTAssertNil(thirdEvent)
   }
 
   func testTCPAndTLSEndpointsCanBeConstructedWithoutDisablingTrust() throws {

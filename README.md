@@ -76,6 +76,7 @@ MQTT requests open a long-lived session. Configure subscriptions and an optional
 message in the request file; once connected, the MQTT session panel can publish additional messages.
 See [`Docs/file-format.md`](Docs/file-format.md) for the MQTT TOML schema and
 [`Docs/architecture.md`](Docs/architecture.md) for transport boundaries and limits.
+See [`Docs/mqtt-testing.md`](Docs/mqtt-testing.md) for the local broker integration test setup.
 See [`Docs/developer-tools.md`](Docs/developer-tools.md) for the local developer toolbox and
 cURL import behavior.
 

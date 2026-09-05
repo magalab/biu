@@ -452,6 +452,46 @@ final class DomainTests: XCTestCase {
     XCTAssertFalse(snapshot.url.contains("token=plain-secret"))
   }
 
+  func testMQTTSnapshotContainsOnlyRedactedMetadata() throws {
+    let request = RequestDocument(
+      name: "MQTT snapshot",
+      protocolName: "mqtt",
+      url: "mqtt://{{secret:broker}}:1883",
+      mqtt: MQTTRequestConfiguration(
+        clientID: "{{secret:client_id}}",
+        subscriptions: [
+          MQTTSubscription(topicFilter: "devices/{{secret:device_id}}/events")
+        ],
+        publish: MQTTPublishConfiguration(
+          topic: "devices/{{secret:device_id}}/commands",
+          payload: "{{secret:mqtt_payload}}",
+          payloadEncoding: .base64)))
+    let secrets = [
+      "broker-secret", "client-secret", "device-secret", "c2VjcmV0",
+    ]
+    let prepared = try RequestPreparer().prepareMQTT(
+      request,
+      secretLookup: { name in
+        [
+          "broker": "broker-secret",
+          "client_id": "client-secret",
+          "device_id": "device-secret",
+          "mqtt_payload": "c2VjcmV0",
+        ][name]
+      })
+    let snapshot = try SnapshotFactory().make(
+      for: request, preparedMQTTRequest: prepared, secretValues: secrets)
+
+    let encoded = try JSONEncoder().encode(snapshot)
+    let serialized = String(decoding: encoded, as: UTF8.self)
+    XCTAssertFalse(serialized.contains("broker-secret"))
+    XCTAssertFalse(serialized.contains("client-secret"))
+    XCTAssertFalse(serialized.contains("device-secret"))
+    XCTAssertFalse(serialized.contains("c2VjcmV0"))
+    XCTAssertEqual(snapshot.mqtt?.publishPayloadByteCount, 6)
+    XCTAssertNotNil(snapshot.mqtt?.publishPayloadSHA256)
+  }
+
   func testJSONBuilderRoundTripsScalarObjectAndNestedValues() {
     let builder = JSONBodyBuilder()
     let items = builder.parse(#"{"active":true,"name":"Biu","count":2,"empty":null}"#)

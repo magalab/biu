@@ -3,6 +3,14 @@ import BiuCoreMQTT
 import Foundation
 import Observation
 
+typealias MQTTSessionTransportFactory = @Sendable (
+  _ prepared: PreparedMQTTRequest, _ timeout: TimeInterval
+) throws -> any MQTTSessionTransport
+
+typealias MQTTKeychainSecretLookup = @Sendable (
+  _ workspaceID: UUID, _ environment: String, _ name: String
+) -> String?
+
 enum MQTTSessionStatus: Equatable {
   case ready
   case preparing
@@ -79,7 +87,9 @@ final class MQTTSessionService {
 
   @ObservationIgnored private var runTask: Task<Void, Never>?
   @ObservationIgnored private var publishTasks: [UUID: Task<Void, Never>] = [:]
-  @ObservationIgnored private var transport: MQTTClientSession?
+  @ObservationIgnored private var transport: (any MQTTSessionTransport)?
+  @ObservationIgnored private let transportFactory: MQTTSessionTransportFactory
+  @ObservationIgnored private let keychainSecretLookup: MQTTKeychainSecretLookup
   @ObservationIgnored private var runToken = UUID()
   @ObservationIgnored private var secretValues: [String] = []
   @ObservationIgnored private var secretCollector: SecretValueCollector?
@@ -93,6 +103,24 @@ final class MQTTSessionService {
   @ObservationIgnored private var historyCoordinator: ExecutionCoordinator?
   @ObservationIgnored private var historySnapshot: ExecutionSnapshot?
   @ObservationIgnored private var historyState: MQTTSessionHistoryState?
+
+  init() {
+    transportFactory = { prepared, timeout in
+      try MQTTClientSession(prepared: prepared, timeout: timeout)
+    }
+    keychainSecretLookup = { workspaceID, environment, name in
+      KeychainSecretStore().get(
+        workspaceID: workspaceID, environment: environment, name: name)
+    }
+  }
+
+  init(
+    transportFactory: @escaping MQTTSessionTransportFactory,
+    keychainSecretLookup: @escaping MQTTKeychainSecretLookup
+  ) {
+    self.transportFactory = transportFactory
+    self.keychainSecretLookup = keychainSecretLookup
+  }
 
   func start(
     request: RequestDocument, environment: BiuCore.Environment?, environmentName: String,
@@ -126,16 +154,16 @@ final class MQTTSessionService {
       if proxy != nil {
         throw BiuError.unsupported("MQTT connections do not support the configured HTTP proxy")
       }
-      let keychain = KeychainSecretStore()
+      let keychainSecretLookup = keychainSecretLookup
       let secretLookup: VariableResolver.SecretLookup = { name in
         guard let manifest, !environmentName.isEmpty else { return nil }
         return secretCollector.lookup(name) {
-          keychain.get(workspaceID: manifest.id, environment: environmentName, name: $0)
+          keychainSecretLookup(manifest.id, environmentName, $0)
         }
       }
       let prepared = try RequestPreparer().prepareMQTT(
         request, environment: environment, secretLookup: secretLookup)
-      let client = try MQTTClientSession(prepared: prepared, timeout: timeout)
+      let client = try transportFactory(prepared, timeout)
       let redactor = Redactor()
       broker = redactor.redactURL(prepared.endpoint.absoluteString, secrets: secretCollector.values)
       protocolVersion = prepared.protocolVersion
@@ -296,7 +324,9 @@ final class MQTTSessionService {
     }
   }
 
-  private func run(client: MQTTClientSession, prepared: PreparedMQTTRequest, token: UUID) async {
+  private func run(
+    client: any MQTTSessionTransport, prepared: PreparedMQTTRequest, token: UUID
+  ) async {
     var transportErrorMessage: String?
     do {
       try await client.connect()
@@ -400,7 +430,7 @@ final class MQTTSessionService {
     }
   }
 
-  private func recordTransportDrops(from client: MQTTClientSession) {
+  private func recordTransportDrops(from client: any MQTTSessionTransport) {
     let newDrops = client.droppedEventCount
     let additionalDrops = newDrops - transportDroppedCount
     guard additionalDrops > 0 else { return }
