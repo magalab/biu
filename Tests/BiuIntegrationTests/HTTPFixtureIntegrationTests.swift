@@ -106,7 +106,7 @@ final class HTTPFixtureIntegrationTests: XCTestCase {
       maximumDelay: .milliseconds(1), jitterFraction: 0)
 
     let result = try await SSESessionRunner().run(
-      request: request, policy: configuration, onUpdate: { _ in await Task.yield() })
+      request: request, policy: configuration, onUpdate: { _ in })
 
     XCTAssertEqual(result.eventCount, 4)
     XCTAssertEqual(result.reconnectCount, 1)
@@ -440,10 +440,10 @@ private final class LocalSSEFixtureServer: @unchecked Sendable {
       self.storedLastEventIDHeaders.append(lastEventID)
       let reconnect = self.storedLastEventIDHeaders.count > 1
       self.lock.unlock()
-      let body =
+      let eventChunks =
         reconnect
-        ? "id: three\ndata: replayed\n\nid: four\ndata: fourth\n\n"
-        : "id: one\ndata: first\n\nid: two\ndata: second\n\n"
+        ? [Data("id: three\ndata: replayed\n\n".utf8), Data("id: four\ndata: fourth\n\n".utf8)]
+        : [Data("id: one\ndata: first\n\n".utf8), Data("id: two\ndata: second\n\n".utf8)]
       if request.split(separator: " ").dropFirst().first == "/hold" {
         let response = Data(
           "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: keep-alive\r\n\r\n"
@@ -451,11 +451,40 @@ private final class LocalSSEFixtureServer: @unchecked Sendable {
         connection.send(content: response, completion: .contentProcessed { _ in })
         return
       }
-      let response = Data(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n\(body)"
+      let headers = Data(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
           .utf8)
-      connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
+      let connectionForBody = connection
+      connection.send(
+        content: headers,
+        completion: .contentProcessed { [weak self] _ in
+          guard let self else { return }
+          self.queue.asyncAfter(deadline: .now() + 0.02) {
+            self.sendEventChunks(eventChunks, on: connectionForBody, index: 0)
+          }
+        })
     }
+  }
+
+  private func sendEventChunks(_ chunks: [Data], on connection: NWConnection, index: Int) {
+    guard chunks.indices.contains(index) else {
+      connection.cancel()
+      return
+    }
+    let connectionForSend = connection
+    connectionForSend.send(
+      content: chunks[index],
+      completion: .contentProcessed { [weak self] _ in
+        let nextIndex = index + 1
+        guard nextIndex < chunks.count else {
+          connectionForSend.cancel()
+          return
+        }
+        guard let self else { return }
+        self.queue.asyncAfter(deadline: .now() + 0.02) {
+          self.sendEventChunks(chunks, on: connectionForSend, index: nextIndex)
+        }
+      })
   }
 }
 
