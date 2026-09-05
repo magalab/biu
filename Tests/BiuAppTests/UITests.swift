@@ -18,6 +18,18 @@ final class UITests: XCTestCase {
     _ = SQLiteLabView().body
   }
 
+  func testMQTTConnectionEditorCanBeConstructedWithSessionAndLastWillSettings() {
+    let configuration = MQTTRequestConfiguration(
+      protocolVersion: .v5,
+      sessionExpirySeconds: 300,
+      will: MQTTWillConfiguration(topic: "biu/status", payload: "offline"))
+    let view = MQTTConnectionEditorView(
+      configuration: .constant(configuration), queryParameters: .constant([]), surface: .black,
+      onDeleteAllQueryParameters: {})
+
+    _ = view.body
+  }
+
   func testSQLiteLabLaunchStateSupportsRepeatedOpenRequests() {
     let state = SQLiteLabLaunchState()
     let firstURL = URL(fileURLWithPath: "/tmp/first.sqlite")

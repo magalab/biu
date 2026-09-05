@@ -13,6 +13,7 @@ public enum MQTTTransportStatus: Sendable, Equatable {
 public enum MQTTTransportEvent: Sendable {
   case status(MQTTTransportStatus)
   case message(BiuCore.MQTTMessage)
+  case disconnect(MQTTDisconnectDetails)
   case error(String)
 }
 
@@ -55,19 +56,29 @@ public struct MQTTEventStream: AsyncSequence, Sendable {
   }
 }
 
-public struct MQTTSubscriptionResult: Sendable, Hashable {
+public struct MQTTSubscriptionResult: Sendable, Hashable, Identifiable {
+  public let id: String
   public let topicFilter: String
   public let requestedQoS: MQTTQoSLevel
-  public let reasonCode: UInt8
+  public let reason: MQTTReasonCode
+  public let properties: [MQTTPropertyDetail]
+
+  /// The raw SUBACK reason code. Kept as a compatibility accessor for existing consumers.
+  public var reasonCode: UInt8 { reason.rawValue }
 
   public var isAccepted: Bool {
-    reasonCode <= 2
+    reason.kind == .subscription && reason.rawValue <= 2
   }
 
-  public init(topicFilter: String, requestedQoS: MQTTQoSLevel, reasonCode: UInt8) {
+  public init(
+    topicFilter: String, requestedQoS: MQTTQoSLevel, reasonCode: UInt8,
+    properties: [MQTTPropertyDetail] = [], id: String = UUID().uuidString
+  ) {
+    self.id = id
     self.topicFilter = topicFilter
     self.requestedQoS = requestedQoS
-    self.reasonCode = reasonCode
+    reason = MQTTReasonCode(kind: .subscription, rawValue: reasonCode)
+    self.properties = properties
   }
 }
 
@@ -145,34 +156,63 @@ public final class MQTTClientSession: MQTTSessionTransport, @unchecked Sendable 
     eventStream.finish()
   }
 
-  public func connect() async throws {
+  public func connect() async throws -> MQTTConnectionDetails {
     let identity = Identity(
       prepared.clientID, username: prepared.username, password: prepared.password)
     stateLock.withLock { state in
       state.connectStarted = true
-      state.disconnectRequested = false
+      state.phase = .connecting
     }
 
     do {
       try Task.checkCancellation()
+      let connectionDetails: MQTTConnectionDetails
       switch client {
       case let client as MQTTClient.V3:
-        _ = try await waitForPromise(client.open(identity, cleanStart: prepared.cleanSession))
+        let sessionPresent = try await waitForPromise(
+          client.open(
+            identity,
+            will: prepared.will.map {
+              (topic: $0.topic, payload: $0.payload, retain: $0.retain)
+            },
+            cleanStart: prepared.cleanSession))
+        // swift-mqtt's MQTT 3.1.1 API returns only sessionPresent. A successful open means the
+        // broker accepted the connection, so 0 is the only available CONNACK code.
+        connectionDetails = MQTTConnectionDetails(
+          reasonCode: 0, sessionPresent: sessionPresent)
       case let client as MQTTClient.V5:
-        _ = try await waitForPromise(client.open(identity, cleanStart: prepared.cleanSession))
+        var connectProperties: Properties = []
+        if prepared.cleanSession, let sessionExpirySeconds = prepared.sessionExpirySeconds {
+          connectProperties.append(.sessionExpiryInterval(sessionExpirySeconds))
+        }
+        let response = try await waitForPromise(
+          client.open(
+            identity,
+            will: prepared.will.map {
+              (topic: $0.topic, payload: $0.payload, retain: $0.retain, properties: [])
+            },
+            cleanStart: prepared.cleanSession,
+            properties: connectProperties))
+        connectionDetails = MQTTConnectionDetails(
+          reasonCode: response.code.rawValue, sessionPresent: response.sessionPresent,
+          properties: Self.propertyDetails(response.properties))
       default:
         throw BiuError.unsupported("Unsupported MQTT protocol version")
       }
       try Task.checkCancellation()
       let wasDisconnected = stateLock.withLock { state in
-        if !state.disconnectRequested {
-          state.hasConnected = true
+        switch state.phase {
+        case .closing, .closed:
+          return true
+        case .idle, .connecting, .connected:
+          state.phase = .connected
+          return false
         }
-        return state.disconnectRequested
       }
       if wasDisconnected {
         throw CancellationError()
       }
+      return connectionDetails
     } catch {
       if Task.isCancelled {
         abortConnection()
@@ -183,58 +223,70 @@ public final class MQTTClientSession: MQTTSessionTransport, @unchecked Sendable 
   }
 
   public func subscribe() async throws -> [MQTTSubscriptionResult] {
-    guard isConnected else { throw BiuError.transport("MQTT client is not connected") }
+    try ensureCanOperate()
     var results: [MQTTSubscriptionResult] = []
     for subscription in prepared.subscriptions {
       try Task.checkCancellation()
       let qos = MQTTQoS(rawValue: UInt8(subscription.qos.rawValue)) ?? .atMostOnce
-      let reasonCodes: [UInt8]
+      let result: MQTTSubscriptionResult
       switch client {
       case let client as MQTTClient.V3:
         let response = try await waitForPromise(
           client.subscribe(to: subscription.topicFilter, qos: qos))
-        reasonCodes = response.codes.map(\.rawValue)
+        result = MQTTSubscriptionResult(
+          topicFilter: subscription.topicFilter, requestedQoS: subscription.qos,
+          reasonCode: response.codes.first?.rawValue ?? 0xFF)
       case let client as MQTTClient.V5:
         let response = try await waitForPromise(
           client.subscribe(to: subscription.topicFilter, qos: qos))
-        reasonCodes = response.codes.map(\.rawValue)
+        result = MQTTSubscriptionResult(
+          topicFilter: subscription.topicFilter, requestedQoS: subscription.qos,
+          reasonCode: response.codes.first?.rawValue ?? 0xFF,
+          properties: Self.propertyDetails(response.properties))
       default:
         throw BiuError.unsupported("Unsupported MQTT protocol version")
       }
-      results.append(
-        MQTTSubscriptionResult(
-          topicFilter: subscription.topicFilter, requestedQoS: subscription.qos,
-          reasonCode: reasonCodes.first ?? 0xFF))
+      try ensureCanOperate()
+      results.append(result)
     }
     try Task.checkCancellation()
     return results
   }
 
-  public func publish(_ message: PreparedMQTTPublish) async throws {
-    guard isConnected else { throw BiuError.transport("MQTT client is not connected") }
+  public func publish(_ message: PreparedMQTTPublish) async throws -> MQTTPublishDetails? {
+    try ensureCanOperate()
     try Task.checkCancellation()
     let qos = MQTTQoS(rawValue: UInt8(message.qos.rawValue)) ?? .atMostOnce
+    let publishDetails: MQTTPublishDetails?
     switch client {
     case let client as MQTTClient.V3:
       _ = try await waitForPromise(
         client.publish(
           to: message.topic, payload: message.payload, qos: qos, retain: message.retain))
+      publishDetails = nil
     case let client as MQTTClient.V5:
-      _ = try await waitForPromise(
+      let response = try await waitForPromise(
         client.publish(
           to: message.topic, payload: message.payload, qos: qos, retain: message.retain))
+      publishDetails = response.map {
+        MQTTPublishDetails(
+          reasonCode: $0.code.rawValue, properties: Self.propertyDetails($0.properties))
+      }
     default:
       throw BiuError.unsupported("Unsupported MQTT protocol version")
     }
     try Task.checkCancellation()
+    try ensureCanOperate()
+    return publishDetails
   }
 
   public func disconnect() async {
     let shouldDisconnect = stateLock.withLock { state in
-      let shouldDisconnect = state.connectStarted && !state.disconnectRequested
-      state.disconnectRequested = true
-      state.hasConnected = false
-      return shouldDisconnect
+      guard state.connectStarted, state.phase != .closing, state.phase != .closed else {
+        return false
+      }
+      state.phase = .closing
+      return true
     }
     guard shouldDisconnect else { return }
 
@@ -244,19 +296,29 @@ public final class MQTTClientSession: MQTTSessionTransport, @unchecked Sendable 
     } catch {
       eventStream.send(.error(String(describing: error)))
     }
+    stateLock.withLock { $0.phase = .closed }
     eventStream.send(.status(.closed))
   }
 
-  private var isConnected: Bool {
-    stateLock.withLock { $0.hasConnected && !$0.disconnectRequested }
+  private func ensureCanOperate() throws {
+    let phase = stateLock.withLock { $0.phase }
+    switch phase {
+    case .idle, .connecting:
+      throw BiuError.transport("MQTT client is not connected")
+    case .closing, .closed:
+      throw CancellationError()
+    case .connected:
+      return
+    }
   }
 
   private func abortConnection() {
     let shouldClose = stateLock.withLock { state in
-      let shouldClose = state.connectStarted && !state.disconnectRequested
-      state.disconnectRequested = true
-      state.hasConnected = false
-      return shouldClose
+      guard state.connectStarted, state.phase != .closing, state.phase != .closed else {
+        return false
+      }
+      state.phase = .closing
+      return true
     }
     guard shouldClose else { return }
     _ = closeUnderlying()
@@ -281,13 +343,120 @@ public final class MQTTClientSession: MQTTSessionTransport, @unchecked Sendable 
   }
 
   private func closeUnderlying() -> Promise<Void> {
+    closeUnderlying(publishWill: false)
+  }
+
+  private func closeUnderlying(publishWill: Bool) -> Promise<Void> {
     switch client {
     case let client as MQTTClient.V3:
-      return client.close()
+      return client.close(publishWill ? .disconnectWithWill : .normal)
     case let client as MQTTClient.V5:
-      return client.close()
+      return client.close(publishWill ? .disconnectWithWill : .normal)
     default:
       return .init(())
+    }
+  }
+
+  /// Closes with MQTT's disconnect-with-will reason for broker integration tests and diagnostics.
+  /// The normal user stop path intentionally sends a normal DISCONNECT and suppresses the Will.
+  func disconnect(publishWill: Bool) async {
+    let shouldDisconnect = stateLock.withLock { state in
+      guard state.connectStarted, state.phase != .closing, state.phase != .closed else {
+        return false
+      }
+      state.phase = .closing
+      return true
+    }
+    guard shouldDisconnect else { return }
+
+    eventStream.send(.status(.closing))
+    do {
+      try await waitForPromise(closeUnderlying(publishWill: publishWill))
+    } catch {
+      eventStream.send(.error(String(describing: error)))
+    }
+    stateLock.withLock { $0.phase = .closed }
+    eventStream.send(.status(.closed))
+  }
+
+  static func propertyDetails(_ properties: Property.Connack?) -> [MQTTPropertyDetail] {
+    guard let properties else { return [] }
+    var details: [MQTTPropertyDetail] = []
+    func append(_ name: String, _ value: String?, sensitive: Bool = false) {
+      guard let value else { return }
+      details.append(MQTTPropertyDetail(name: name, value: value, isSensitive: sensitive))
+    }
+
+    append("Session expiry interval", properties.sessionExpiryInterval.map(String.init))
+    append("Receive maximum", properties.receiveMaximum.map(String.init))
+    append("Maximum QoS", properties.maximumQoS.map { String($0.rawValue) })
+    append("Retain available", properties.retainAvailable.map(String.init))
+    append("Maximum packet size", properties.maximumPacketSize.map(String.init))
+    append("Assigned client identifier", properties.assignedClientIdentifier)
+    append("Topic alias maximum", properties.topicAliasMaximum.map(String.init))
+    append("Reason string", properties.reasonString)
+    if let userProperty = properties.userProperty {
+      for _ in userProperty {
+        append("User property", "<redacted>", sensitive: true)
+      }
+    }
+    append(
+      "Wildcard subscriptions available", properties.wildcardSubscriptionAvailable.map(String.init))
+    append(
+      "Subscription identifiers available",
+      properties.subscriptionIdentifiersAvailable.map(String.init))
+    append(
+      "Shared subscriptions available", properties.sharedSubscriptionAvailable.map(String.init))
+    append("Server keep alive", properties.serverKeepAlive.map(String.init))
+    append("Response information", properties.responseInformation)
+    append("Server reference", properties.serverReference)
+    append("Authentication method", properties.authenticationMethod)
+    if properties.authenticationData != nil {
+      append("Authentication data", "<redacted>", sensitive: true)
+    }
+    return details
+  }
+
+  static func propertyDetails(_ properties: Property.ACK?) -> [MQTTPropertyDetail] {
+    guard let properties else { return [] }
+    var details: [MQTTPropertyDetail] = []
+    if let reasonString = properties.reasonString {
+      details.append(MQTTPropertyDetail(name: "Reason string", value: reasonString))
+    }
+    if let userProperty = properties.userProperty {
+      for _ in userProperty {
+        details.append(
+          MQTTPropertyDetail(name: "User property", value: "<redacted>", isSensitive: true))
+      }
+    }
+    return details
+  }
+
+  static func disconnectDetails(for reason: CloseReason) -> MQTTDisconnectDetails {
+    switch reason {
+    case .pingTimeout:
+      return MQTTDisconnectDetails(source: .timeout)
+    case .unsatisfied:
+      return MQTTDisconnectDetails(source: .network)
+    case .serverClose(let code):
+      return MQTTDisconnectDetails(source: .server, reasonCode: code.rawValue)
+    case .clientClose(let code):
+      return MQTTDisconnectDetails(source: .client, reasonCode: code.rawValue)
+    case .mqttError(let error):
+      switch error {
+      case .serverClose(let code):
+        return MQTTDisconnectDetails(source: .server, reasonCode: code.rawValue)
+      case .clientClose(let code):
+        return MQTTDisconnectDetails(source: .client, reasonCode: code.rawValue)
+      case .timeout:
+        return MQTTDisconnectDetails(source: .timeout)
+      default:
+        return MQTTDisconnectDetails(source: .error)
+      }
+    case .otherError:
+      return MQTTDisconnectDetails(source: .error)
+    case .networkError:
+      return MQTTDisconnectDetails(source: .network)
     }
   }
 
@@ -306,8 +475,15 @@ public final class MQTTClientSession: MQTTSessionTransport, @unchecked Sendable 
 
 private struct LifecycleState: Sendable {
   var connectStarted = false
-  var hasConnected = false
-  var disconnectRequested = false
+  var phase: LifecyclePhase = .idle
+}
+
+private enum LifecyclePhase: Sendable {
+  case idle
+  case connecting
+  case connected
+  case closing
+  case closed
 }
 
 private final class MQTTDelegateBridge: MQTTDelegate, @unchecked Sendable {
@@ -326,8 +502,11 @@ private final class MQTTDelegateBridge: MQTTDelegate, @unchecked Sendable {
     case .closing:
       stream.send(.status(.closing))
     case .closed(let reason):
-      if let reason, !isExpectedClientClose(reason) {
-        stream.send(.error(reason.description))
+      if let reason {
+        stream.send(.disconnect(MQTTClientSession.disconnectDetails(for: reason)))
+        if !isExpectedClientClose(reason) {
+          stream.send(.error(reason.description))
+        }
       }
       stream.send(.status(.closed))
     }
@@ -456,7 +635,7 @@ extension MQTTTransportEvent {
   fileprivate var payloadByteCount: Int {
     switch self {
     case .message(let message): return message.payload.count
-    case .status, .error: return 0
+    case .status, .disconnect, .error: return 0
     }
   }
 }

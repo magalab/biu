@@ -458,16 +458,19 @@ final class DomainTests: XCTestCase {
       protocolName: "mqtt",
       url: "mqtt://{{secret:broker}}:1883",
       mqtt: MQTTRequestConfiguration(
+        protocolVersion: .v5,
         clientID: "{{secret:client_id}}",
+        sessionExpirySeconds: 300,
         subscriptions: [
           MQTTSubscription(topicFilter: "devices/{{secret:device_id}}/events")
         ],
         publish: MQTTPublishConfiguration(
           topic: "devices/{{secret:device_id}}/commands",
-          payload: "{{secret:mqtt_payload}}",
-          payloadEncoding: .base64)))
+          payload: "{{secret:mqtt_payload}}", payloadEncoding: .base64),
+        will: MQTTWillConfiguration(
+          topic: "devices/{{secret:device_id}}/status", payload: "{{secret:will_payload}}")))
     let secrets = [
-      "broker-secret", "client-secret", "device-secret", "c2VjcmV0",
+      "broker-secret", "client-secret", "device-secret", "c2VjcmV0", "will-secret",
     ]
     let prepared = try RequestPreparer().prepareMQTT(
       request,
@@ -477,6 +480,7 @@ final class DomainTests: XCTestCase {
           "client_id": "client-secret",
           "device_id": "device-secret",
           "mqtt_payload": "c2VjcmV0",
+          "will_payload": "will-secret",
         ][name]
       })
     let snapshot = try SnapshotFactory().make(
@@ -490,6 +494,11 @@ final class DomainTests: XCTestCase {
     XCTAssertFalse(serialized.contains("c2VjcmV0"))
     XCTAssertEqual(snapshot.mqtt?.publishPayloadByteCount, 6)
     XCTAssertNotNil(snapshot.mqtt?.publishPayloadSHA256)
+    XCTAssertEqual(snapshot.mqtt?.cleanSession, true)
+    XCTAssertEqual(snapshot.mqtt?.sessionExpirySeconds, 300)
+    XCTAssertEqual(snapshot.mqtt?.willTopic, "devices/<redacted>/status")
+    XCTAssertEqual(snapshot.mqtt?.willPayloadByteCount, 11)
+    XCTAssertNotNil(snapshot.mqtt?.willPayloadSHA256)
   }
 
   func testJSONBuilderRoundTripsScalarObjectAndNestedValues() {

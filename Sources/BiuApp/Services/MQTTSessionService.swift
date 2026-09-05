@@ -61,7 +61,10 @@ final class MQTTSessionService {
   private(set) var clientID = ""
   private(set) var sessionEnvironmentName: String?
   private(set) var sessionID = UUID()
-  private(set) var subscriptionResultMessage = ""
+  private(set) var connectionDetails: MQTTConnectionDetails?
+  private(set) var subscriptionResults: [MQTTSubscriptionResult] = []
+  private(set) var lastPublishDetails: MQTTPublishDetails?
+  private(set) var lastDisconnectDetails: MQTTDisconnectDetails?
   private(set) var subscriptionResultAccepted: Bool?
   private(set) var receivedCount = 0
   private(set) var sentCount = 0
@@ -83,6 +86,11 @@ final class MQTTSessionService {
 
   var isProductionSession: Bool {
     EnvironmentSafety().isProduction(sessionEnvironmentName)
+  }
+
+  var hasProtocolDetails: Bool {
+    connectionDetails != nil || !subscriptionResults.isEmpty || lastPublishDetails != nil
+      || lastDisconnectDetails != nil
   }
 
   @ObservationIgnored private var runTask: Task<Void, Never>?
@@ -139,7 +147,10 @@ final class MQTTSessionService {
     broker = ""
     protocolVersion = .v311
     clientID = ""
-    subscriptionResultMessage = ""
+    connectionDetails = nil
+    subscriptionResults = []
+    lastPublishDetails = nil
+    lastDisconnectDetails = nil
     subscriptionResultAccepted = nil
     receivedCount = 0
     sentCount = 0
@@ -255,11 +266,14 @@ final class MQTTSessionService {
     let task = Task { [weak self, transport] in
       do {
         try Task.checkCancellation()
-        try await transport.publish(message)
+        let publishDetails = try await transport.publish(message)
         try Task.checkCancellation()
         guard let self else { return }
         self.publishTasks[publishID] = nil
         guard self.runToken == token else { return }
+        let safePublishDetails = publishDetails.map(redactedPublishDetails)
+        self.lastPublishDetails = safePublishDetails
+        self.historyState?.recordPublish(safePublishDetails)
         self.recordOutgoing(
           message, displayTopic: safeTopic, displayPayload: Data(safePayload.utf8))
         self.status = .published
@@ -287,7 +301,10 @@ final class MQTTSessionService {
     broker = ""
     protocolVersion = .v311
     clientID = ""
-    subscriptionResultMessage = ""
+    connectionDetails = nil
+    subscriptionResults = []
+    lastPublishDetails = nil
+    lastDisconnectDetails = nil
     receivedCount = 0
     sentCount = 0
     droppedCount = 0
@@ -322,6 +339,8 @@ final class MQTTSessionService {
       state = .idle
       status = .disconnected
     }
+    // Keep the last protocol details visible after a user-initiated stop so the session panel can
+    // explain the final connection state. A new request or request switch clears them.
   }
 
   private func run(
@@ -329,15 +348,20 @@ final class MQTTSessionService {
   ) async {
     var transportErrorMessage: String?
     do {
-      try await client.connect()
+      let connectionDetails = try await client.connect()
       guard runToken == token else { return }
+      let safeConnectionDetails = redactedConnectionDetails(connectionDetails)
+      self.connectionDetails = safeConnectionDetails
+      historyState?.recordConnection(safeConnectionDetails)
       state = .connected
       status = .subscribing
       let subscriptionResults = try await client.subscribe()
       guard runToken == token else { return }
-      let allSubscriptionsAccepted = subscriptionResults.allSatisfy(\.isAccepted)
-      subscriptionResultAccepted = subscriptionResults.isEmpty ? nil : allSubscriptionsAccepted
-      subscriptionResultMessage = formatSubscriptionResults(subscriptionResults)
+      let safeSubscriptionResults = subscriptionResults.map(redactedSubscriptionResult)
+      self.subscriptionResults = safeSubscriptionResults
+      historyState?.recordSubscriptions(safeSubscriptionResults)
+      let allSubscriptionsAccepted = safeSubscriptionResults.allSatisfy(\.isAccepted)
+      subscriptionResultAccepted = safeSubscriptionResults.isEmpty ? nil : allSubscriptionsAccepted
       guard allSubscriptionsAccepted else {
         invalidateSessionOperations()
         state = .failed
@@ -351,8 +375,11 @@ final class MQTTSessionService {
       status = .connected
       if let publish = prepared.publish {
         try Task.checkCancellation()
-        try await client.publish(publish)
+        let publishDetails = try await client.publish(publish)
         guard runToken == token, canPublish else { return }
+        let safePublishDetails = publishDetails.map(redactedPublishDetails)
+        self.lastPublishDetails = safePublishDetails
+        historyState?.recordPublish(safePublishDetails)
         recordOutgoing(publish)
         status = .published
       }
@@ -380,6 +407,10 @@ final class MQTTSessionService {
           transport = nil
           sessionEnvironmentName = nil
           return
+        case .disconnect(let details):
+          let safeDetails = redactedDisconnectDetails(details)
+          lastDisconnectDetails = safeDetails
+          historyState?.recordDisconnect(safeDetails)
         case .message(let message):
           receivedCount += 1
           append(redactedMessage(message))
@@ -441,14 +472,43 @@ final class MQTTSessionService {
     }
   }
 
-  private func formatSubscriptionResults(_ results: [MQTTSubscriptionResult]) -> String {
-    guard !results.isEmpty else { return "" }
+  private func redactedProperties(_ properties: [MQTTPropertyDetail]) -> [MQTTPropertyDetail] {
     let redactor = Redactor()
-    let details = results.map { result in
-      let topic = redactor.redact(result.topicFilter, secrets: secretValues)
-      return "\(topic) · reason \(result.reasonCode)"
+    return properties.map { property in
+      MQTTPropertyDetail(
+        name: redactor.redact(property.name, secrets: secretValues),
+        value: property.isSensitive
+          ? "<redacted>" : redactor.redact(property.value, secrets: secretValues),
+        isSensitive: property.isSensitive, id: property.id)
     }
-    return details.joined(separator: ", ")
+  }
+
+  private func redactedConnectionDetails(_ details: MQTTConnectionDetails) -> MQTTConnectionDetails
+  {
+    MQTTConnectionDetails(
+      reasonCode: details.reasonCode, sessionPresent: details.sessionPresent,
+      properties: redactedProperties(details.properties))
+  }
+
+  private func redactedSubscriptionResult(_ result: MQTTSubscriptionResult)
+    -> MQTTSubscriptionResult
+  {
+    MQTTSubscriptionResult(
+      topicFilter: Redactor().redact(result.topicFilter, secrets: secretValues),
+      requestedQoS: result.requestedQoS, reasonCode: result.reasonCode,
+      properties: redactedProperties(result.properties), id: result.id)
+  }
+
+  private func redactedPublishDetails(_ details: MQTTPublishDetails) -> MQTTPublishDetails {
+    MQTTPublishDetails(
+      reasonCode: details.reasonCode, properties: redactedProperties(details.properties))
+  }
+
+  private func redactedDisconnectDetails(_ details: MQTTDisconnectDetails) -> MQTTDisconnectDetails
+  {
+    MQTTDisconnectDetails(
+      source: details.source, reasonCode: details.reasonCode,
+      properties: redactedProperties(details.properties))
   }
 
   private func recordOutgoing(
@@ -514,6 +574,14 @@ private final class MQTTSessionHistoryState: @unchecked Sendable {
   private var received = 0
   private var sent = 0
   private var dropped = 0
+  private var connectionReason: UInt8?
+  private var connectionPropertyCount = 0
+  private var subscriptionReasons: [UInt8] = []
+  private var subscriptionPropertyCount = 0
+  private var publishReason: UInt8?
+  private var publishPropertyCount = 0
+  private var disconnectReason: UInt8?
+  private var disconnectPropertyCount = 0
 
   init(subscriptionCount: Int) {
     self.subscriptionCount = subscriptionCount
@@ -537,10 +605,54 @@ private final class MQTTSessionHistoryState: @unchecked Sendable {
     lock.unlock()
   }
 
+  func recordConnection(_ details: MQTTConnectionDetails) {
+    lock.lock()
+    connectionReason = details.reasonCode
+    connectionPropertyCount = details.properties.count
+    lock.unlock()
+  }
+
+  func recordSubscriptions(_ results: [MQTTSubscriptionResult]) {
+    lock.lock()
+    subscriptionReasons = results.map(\.reasonCode)
+    subscriptionPropertyCount = results.reduce(0) { $0 + $1.properties.count }
+    lock.unlock()
+  }
+
+  func recordPublish(_ details: MQTTPublishDetails?) {
+    guard let details else { return }
+    lock.lock()
+    publishReason = details.reasonCode
+    publishPropertyCount = details.properties.count
+    lock.unlock()
+  }
+
+  func recordDisconnect(_ details: MQTTDisconnectDetails) {
+    lock.lock()
+    disconnectReason = details.reasonCode
+    disconnectPropertyCount = details.properties.count
+    lock.unlock()
+  }
+
   func summary(status: String) -> String {
     lock.lock()
     defer { lock.unlock() }
-    return
+    var details =
       "protocol=mqtt state=\(status) subscribed=\(subscriptionCount) received=\(received) sent=\(sent) dropped=\(dropped)"
+    if let connectionReason {
+      details += " connect_reason=\(connectionReason) connect_properties=\(connectionPropertyCount)"
+    }
+    if !subscriptionReasons.isEmpty {
+      details +=
+        " subscription_reasons=\(subscriptionReasons.map(String.init).joined(separator: ",")) subscription_properties=\(subscriptionPropertyCount)"
+    }
+    if let publishReason {
+      details += " publish_reason=\(publishReason) publish_properties=\(publishPropertyCount)"
+    }
+    if let disconnectReason {
+      details +=
+        " disconnect_reason=\(disconnectReason) disconnect_properties=\(disconnectPropertyCount)"
+    }
+    return details
   }
 }

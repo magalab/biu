@@ -70,10 +70,19 @@ public struct MQTTExecutionSnapshot: Codable, Hashable, Sendable {
   public let publishTopic: String?
   public let publishPayloadByteCount: Int?
   public let publishPayloadSHA256: String?
+  public let cleanSession: Bool?
+  public let sessionExpirySeconds: UInt32?
+  public let willTopic: String?
+  public let willPayloadByteCount: Int?
+  public let willPayloadSHA256: String?
+  public let willRetain: Bool?
 
   public init(
     protocolVersion: MQTTProtocolVersion, clientID: String, subscriptionCount: Int,
-    publishTopic: String?, publishPayloadByteCount: Int?, publishPayloadSHA256: String?
+    publishTopic: String?, publishPayloadByteCount: Int?, publishPayloadSHA256: String?,
+    cleanSession: Bool? = nil, sessionExpirySeconds: UInt32? = nil,
+    willTopic: String? = nil, willPayloadByteCount: Int? = nil,
+    willPayloadSHA256: String? = nil, willRetain: Bool? = nil
   ) {
     self.protocolVersion = protocolVersion
     self.clientID = clientID
@@ -81,6 +90,12 @@ public struct MQTTExecutionSnapshot: Codable, Hashable, Sendable {
     self.publishTopic = publishTopic
     self.publishPayloadByteCount = publishPayloadByteCount
     self.publishPayloadSHA256 = publishPayloadSHA256
+    self.cleanSession = cleanSession
+    self.sessionExpirySeconds = sessionExpirySeconds
+    self.willTopic = willTopic
+    self.willPayloadByteCount = willPayloadByteCount
+    self.willPayloadSHA256 = willPayloadSHA256
+    self.willRetain = willRetain
   }
 }
 

@@ -19,6 +19,10 @@ final class MQTTSessionServiceTests: XCTestCase {
       request: firstRequest, environment: nil, environmentName: "", manifest: nil,
       workspaceRoot: nil, proxy: nil, timeout: 1)
     await waitUntil { service.state == .subscribed }
+    XCTAssertEqual(service.connectionDetails?.reason.kind, .connection)
+    XCTAssertTrue(service.connectionDetails?.reason.isSuccess == true)
+    XCTAssertEqual(service.subscriptionResults.first?.reason.kind, .subscription)
+    XCTAssertEqual(service.subscriptionResults.first?.reasonCode, 0)
 
     guard let firstTransport = factory.transport(at: 0) else {
       return XCTFail("The first transport was not created")
@@ -75,7 +79,8 @@ final class MQTTSessionServiceTests: XCTestCase {
     async
     throws
   {
-    let factory = FakeMQTTTransportFactory()
+    let factory = FakeMQTTTransportFactory(
+      includeProtocolDetails: true, protocolDetailValue: "password-secret")
     let secrets = [
       "client-id": "client-secret",
       "username": "user-secret",
@@ -109,6 +114,16 @@ final class MQTTSessionServiceTests: XCTestCase {
     await waitUntil { service.status == .published }
 
     XCTAssertEqual(service.clientID, "<redacted>")
+    XCTAssertEqual(service.connectionDetails?.properties.first?.value, "<redacted>")
+    XCTAssertEqual(service.subscriptionResults.first?.properties.first?.value, "<redacted>")
+    XCTAssertTrue(
+      service.connectionDetails?.properties.contains {
+        $0.isSensitive && $0.value == "<redacted>"
+      } == true)
+    XCTAssertTrue(
+      service.subscriptionResults.first?.properties.contains {
+        $0.isSensitive && $0.value == "<redacted>"
+      } == true)
     XCTAssertFalse(service.broker.contains("client-secret"))
     guard let transport = factory.transport(at: 0) else {
       return XCTFail("The transport was not created")
@@ -132,9 +147,35 @@ final class MQTTSessionServiceTests: XCTestCase {
     XCTAssertEqual(runs.count, 1)
     XCTAssertTrue(runs[0].summary?.contains("sent=1") == true)
     XCTAssertTrue(runs[0].summary?.contains("received=1") == true)
+    XCTAssertFalse(runs[0].summary?.contains("password-secret") == true)
     XCTAssertFalse(
       String(decoding: try JSONEncoder().encode(runs[0].snapshot), as: UTF8.self)
         .contains("payload-secret"))
+  }
+
+  func testSessionServiceExposesProtocolDetailsAndDisconnectReason() async {
+    let factory = FakeMQTTTransportFactory(includeProtocolDetails: true)
+    let service = MQTTSessionService(
+      transportFactory: { prepared, _ in factory.make(for: prepared) },
+      keychainSecretLookup: { _, _, _ in nil })
+    service.start(
+      request: Self.makeRequest(topic: "biu/details"), environment: nil, environmentName: "",
+      manifest: nil, workspaceRoot: nil, proxy: nil, timeout: 1)
+    await waitUntil { service.state == .subscribed }
+
+    XCTAssertEqual(service.connectionDetails?.reason.name, "Connection accepted")
+    XCTAssertEqual(service.connectionDetails?.properties.first?.value, "accepted")
+    XCTAssertEqual(service.subscriptionResults.first?.properties.first?.name, "Reason string")
+
+    guard let transport = factory.transport(at: 0) else {
+      return XCTFail("The transport was not created")
+    }
+    transport.emit(.disconnect(MQTTDisconnectDetails(source: .server, reasonCode: 0x8E)))
+    transport.emit(.status(.closed))
+    await waitUntil { service.status == .disconnected }
+
+    XCTAssertEqual(service.lastDisconnectDetails?.source, .server)
+    XCTAssertEqual(service.lastDisconnectDetails?.reason?.name, "Session taken over")
   }
 
   func testSessionServiceRecordsTransportAndAppDropsAndStopsTransport() async {
@@ -217,15 +258,20 @@ private final class FakeMQTTTransportFactory: @unchecked Sendable {
   private let maximumEvents: Int
   private let maximumBytes: Int
   private let connectWaitsForCancellation: Bool
+  private let includeProtocolDetails: Bool
+  private let protocolDetailValue: String
   private var transports: [FakeMQTTTransport] = []
 
   init(
     maximumEvents: Int = 1_000, maximumBytes: Int = 5 * 1024 * 1024,
-    connectWaitsForCancellation: Bool = false
+    connectWaitsForCancellation: Bool = false, includeProtocolDetails: Bool = false,
+    protocolDetailValue: String = "accepted"
   ) {
     self.maximumEvents = maximumEvents
     self.maximumBytes = maximumBytes
     self.connectWaitsForCancellation = connectWaitsForCancellation
+    self.includeProtocolDetails = includeProtocolDetails
+    self.protocolDetailValue = protocolDetailValue
   }
 
   func make(for prepared: PreparedMQTTRequest) -> any MQTTSessionTransport {
@@ -233,9 +279,23 @@ private final class FakeMQTTTransportFactory: @unchecked Sendable {
       subscriptionResults: prepared.subscriptions.map {
         MQTTSubscriptionResult(
           topicFilter: $0.topicFilter, requestedQoS: $0.qos,
-          reasonCode: UInt8($0.qos.rawValue))
+          reasonCode: UInt8($0.qos.rawValue),
+          properties: includeProtocolDetails
+            ? [
+              MQTTPropertyDetail(name: "Reason string", value: protocolDetailValue),
+              MQTTPropertyDetail(name: "User property", value: "<redacted>", isSensitive: true),
+            ]
+            : [])
       }, maximumEvents: maximumEvents, maximumBytes: maximumBytes,
-      connectWaitsForCancellation: connectWaitsForCancellation)
+      connectWaitsForCancellation: connectWaitsForCancellation,
+      connectionDetails: MQTTConnectionDetails(
+        reasonCode: 0, sessionPresent: false,
+        properties: includeProtocolDetails
+          ? [
+            MQTTPropertyDetail(name: "Receive maximum", value: protocolDetailValue),
+            MQTTPropertyDetail(name: "Authentication data", value: "<redacted>", isSensitive: true),
+          ]
+          : []))
     lock.lock()
     transports.append(transport)
     lock.unlock()
@@ -254,6 +314,7 @@ private final class FakeMQTTTransport: MQTTSessionTransport, @unchecked Sendable
   let events: MQTTEventStream
   private let subscriptionResults: [MQTTSubscriptionResult]
   private let connectWaitsForCancellation: Bool
+  private let connectionDetails: MQTTConnectionDetails
   private let lock = NSLock()
   private var _disconnectCount = 0
   private var _publishedMessages: [PreparedMQTTPublish] = []
@@ -272,30 +333,33 @@ private final class FakeMQTTTransport: MQTTSessionTransport, @unchecked Sendable
 
   init(
     subscriptionResults: [MQTTSubscriptionResult], maximumEvents: Int, maximumBytes: Int,
-    connectWaitsForCancellation: Bool
+    connectWaitsForCancellation: Bool, connectionDetails: MQTTConnectionDetails
   ) {
     self.subscriptionResults = subscriptionResults
     self.connectWaitsForCancellation = connectWaitsForCancellation
+    self.connectionDetails = connectionDetails
     events = MQTTEventStream(maximumEvents: maximumEvents, maximumBytes: maximumBytes)
   }
 
-  func connect() async throws {
+  func connect() async throws -> MQTTConnectionDetails {
     if connectWaitsForCancellation {
       try await Task.sleep(nanoseconds: 60_000_000_000)
-      return
+      return connectionDetails
     }
     events.send(.status(.opening))
     events.send(.status(.opened))
+    return connectionDetails
   }
 
   func subscribe() async throws -> [MQTTSubscriptionResult] {
     subscriptionResults
   }
 
-  func publish(_ message: PreparedMQTTPublish) async throws {
+  func publish(_ message: PreparedMQTTPublish) async throws -> MQTTPublishDetails? {
     lock.withLock {
       _publishedMessages.append(message)
     }
+    return message.qos == .atMostOnce ? nil : MQTTPublishDetails(reasonCode: 0)
   }
 
   func disconnect() async {

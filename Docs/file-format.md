@@ -54,10 +54,15 @@ Disabled metadata rows are retained for editing but are not sent or validated.
 MQTT requests store their broker endpoint in `url` using the `mqtt://` or `mqtts://` scheme and
 their connection settings in `[mqtt]`. The table contains `protocol_version` (`3.1.1` or `5.0`),
 `client_id`, `keep_alive_seconds` (1–65535 seconds), `clean_session`, and optional
-`username`/`password` values.
+`session_expiry_seconds` and `username`/`password` values. `clean_session = false` requests a
+persistent session. With the current `swift-mqtt` 1.5.2 public API, persistent sessions use the
+maximum session expiry; a custom expiry can be set for MQTT 5 clean-start sessions by setting
+`session_expiry_seconds`.
 Subscriptions use repeated `[[mqtt.subscriptions]]` tables with stable `id`, `topic_filter`,
 `qos`, and `enabled` fields. An optional `[mqtt.publish]` table contains `topic`, `payload`,
-`payload_encoding` (`utf8` or `base64`), `qos`, and `retain`.
+`payload_encoding` (`utf8` or `base64`), `qos`, and `retain`. An optional `[mqtt.will]` table
+contains `topic`, `payload`, `payload_encoding`, and `retain`. Last Will QoS is currently fixed to
+QoS 0 by the current `swift-mqtt` 1.5.2 public API.
 
 For example:
 
@@ -70,6 +75,7 @@ protocol_version = "5.0"
 client_id = "biu-client"
 keep_alive_seconds = 60
 clean_session = true
+session_expiry_seconds = 300
 username = "{{secret:mqtt_username}}"
 password = "{{secret:mqtt_password}}"
 
@@ -85,6 +91,12 @@ payload = "{\"source\":\"Biu\"}"
 payload_encoding = "utf8"
 qos = 1
 retain = false
+
+[mqtt.will]
+topic = "biu/status"
+payload = "offline"
+payload_encoding = "utf8"
+retain = true
 ```
 
 `mqtt://` defaults to port 1883 and `mqtts://` to 8883. The endpoint cannot contain URL
@@ -95,9 +107,9 @@ final level). Enabled filters must also be unique. Disabled subscription rows ar
 editing and are not sent.
 
 Variable references are resolved in the endpoint, client ID, credentials, subscription filters,
-publish topic, and publish payload before the MQTT adapter is called. Base64 payloads are decoded
-after resolution. Resolved secret payloads are displayed as redacted in the session UI and
-execution history.
+publish topic/payload, and Last Will topic/payload before the MQTT adapter is called. Base64
+payloads are decoded after resolution. Resolved secret payloads are displayed as redacted in the
+session UI and execution history.
 
 MQTT requests do not use HTTP headers, HTTP authentication, query parameters, or HTTP bodies.
 The saved publish payload and credentials may contain variable or Keychain secret references;

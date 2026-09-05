@@ -72,8 +72,11 @@ A workspace is a directory containing `workspace.toml`, request collections, and
 environment files. Biu keeps local execution history and response captures under `.biu/`; that
 directory is ignored by Git by default.
 
-MQTT requests open a long-lived session. Configure subscriptions and an optional publish-on-connect
-message in the request file; once connected, the MQTT session panel can publish additional messages.
+MQTT requests open a long-lived session. Configure subscriptions, an optional publish-on-connect
+message, Last Will, and MQTT 5 session behavior in the request file; once connected, the MQTT
+session panel can publish additional messages. Persistent sessions use `clean_session = false`;
+custom MQTT 5 expiry is available for clean-start sessions. The current adapter sends Last Will at
+QoS 0.
 See [`Docs/file-format.md`](Docs/file-format.md) for the MQTT TOML schema and
 [`Docs/architecture.md`](Docs/architecture.md) for transport boundaries and limits.
 See [`Docs/mqtt-testing.md`](Docs/mqtt-testing.md) for the local broker integration test setup.

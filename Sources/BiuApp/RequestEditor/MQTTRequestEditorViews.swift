@@ -6,6 +6,7 @@ struct MQTTConnectionEditorView: View {
   @Binding var queryParameters: [QueryParameter]
   let surface: Color
   let onDeleteAllQueryParameters: () -> Void
+  @State private var rememberedWill: MQTTWillConfiguration?
 
   var body: some View {
     Form {
@@ -27,12 +28,43 @@ struct MQTTConnectionEditorView: View {
         ) {
           LabeledContent("Keep-alive", value: "\(configuration.keepAliveSeconds) s")
         }
-        Toggle("Clean session", isOn: $configuration.cleanSession)
+        Toggle(cleanSessionLabel, isOn: $configuration.cleanSession)
+        if configuration.protocolVersion == .v5 {
+          if configuration.cleanSession {
+            Stepper(value: sessionExpiryBinding, in: 0...Int(UInt32.max), step: 60) {
+              LabeledContent(
+                "Session expiry",
+                value: sessionExpiryBinding.wrappedValue == 0
+                  ? "0 s" : "\(sessionExpiryBinding.wrappedValue) s")
+            }
+            Text("The session expires this many seconds after disconnecting.")
+              .font(.caption)
+              .foregroundStyle(.secondary)
+          } else {
+            LabeledContent("Session expiry", value: "Persistent")
+            Text("Persistent sessions use the broker's maximum expiry.")
+              .font(.caption)
+              .foregroundStyle(.secondary)
+          }
+        }
       }
 
       Section("Credentials") {
         TextField("Username (optional)", text: optionalText($configuration.username))
         SecureField("Password (optional)", text: optionalText($configuration.password))
+      }
+
+      Section("Last Will") {
+        Toggle("Publish a Last Will", isOn: willEnabledBinding)
+        Text("The broker publishes this message when the connection ends unexpectedly.")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+        if configuration.will != nil {
+          MQTTWillFields(configuration: willBinding)
+          Text("Last Will QoS is fixed at QoS 0 by the current MQTT adapter.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
       }
 
       if !queryParameters.isEmpty {
@@ -53,12 +85,88 @@ struct MQTTConnectionEditorView: View {
     .scrollContentBackground(.hidden)
     .background(surface)
     .padding(.horizontal, 8)
+    .onChange(of: configuration.cleanSession) { _, isCleanStart in
+      if !isCleanStart {
+        configuration.sessionExpirySeconds = nil
+      }
+    }
+    .onChange(of: configuration.protocolVersion) { _, protocolVersion in
+      if protocolVersion == .v311 {
+        configuration.sessionExpirySeconds = nil
+      }
+    }
+  }
+
+  private var cleanSessionLabel: LocalizedStringKey {
+    configuration.protocolVersion == .v5 ? "Clean start" : "Clean session"
+  }
+
+  private var sessionExpiryBinding: Binding<Int> {
+    Binding(
+      get: { Int(configuration.sessionExpirySeconds ?? 0) },
+      set: { configuration.sessionExpirySeconds = UInt32(clamping: $0) })
+  }
+
+  private var willEnabledBinding: Binding<Bool> {
+    Binding(
+      get: { configuration.will != nil },
+      set: { isEnabled in
+        if isEnabled {
+          configuration.will = configuration.will ?? rememberedWill ?? MQTTWillConfiguration()
+        } else {
+          rememberedWill = configuration.will
+          configuration.will = nil
+        }
+      })
+  }
+
+  private var willBinding: Binding<MQTTWillConfiguration> {
+    Binding(
+      get: { configuration.will ?? MQTTWillConfiguration() },
+      set: { configuration.will = $0 })
   }
 
   private func optionalText(_ value: Binding<String?>) -> Binding<String> {
     Binding(
       get: { value.wrappedValue ?? "" },
       set: { value.wrappedValue = $0.isEmpty ? nil : $0 })
+  }
+}
+
+private struct MQTTWillFields: View {
+  @Binding var configuration: MQTTWillConfiguration
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      TextField("Topic", text: $configuration.topic)
+        .textFieldStyle(.roundedBorder)
+      HStack {
+        Picker("Encoding", selection: $configuration.payloadEncoding) {
+          ForEach(MQTTPayloadEncoding.allCases, id: \.self) { encoding in
+            Text(encoding.displayName).tag(encoding)
+          }
+        }
+        .pickerStyle(.menu)
+        Toggle("Retain", isOn: $configuration.retain)
+      }
+      Text("Payload")
+        .font(.headline)
+      TextEditor(text: $configuration.payload)
+        .font(.system(.body, design: .monospaced))
+        .frame(minHeight: 120)
+        .padding(6)
+        .background(Color(nsColor: .textBackgroundColor))
+        .clipShape(.rect(cornerRadius: 8))
+        .overlay {
+          RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .stroke(Color.primary.opacity(0.12), lineWidth: 1)
+        }
+      if configuration.payloadEncoding == .base64 {
+        Text("Base64 payload is decoded before publishing.")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+      }
+    }
   }
 }
 

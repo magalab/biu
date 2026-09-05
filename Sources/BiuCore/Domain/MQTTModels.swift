@@ -64,34 +64,64 @@ public struct MQTTPublishConfiguration: Codable, Hashable, Sendable {
   }
 }
 
+/// The MQTT Last Will published by the broker after an unexpected disconnect.
+///
+/// swift-mqtt 1.5.2 exposes Last Will QoS as QoS 0, so this configuration intentionally keeps
+/// the supported surface to topic, payload, encoding, and retain.
+public struct MQTTWillConfiguration: Codable, Hashable, Sendable {
+  public var topic: String
+  public var payload: String
+  public var payloadEncoding: MQTTPayloadEncoding
+  public var retain: Bool
+
+  public init(
+    topic: String = "biu/status",
+    payload: String = "offline",
+    payloadEncoding: MQTTPayloadEncoding = .utf8,
+    retain: Bool = false
+  ) {
+    self.topic = topic
+    self.payload = payload
+    self.payloadEncoding = payloadEncoding
+    self.retain = retain
+  }
+}
+
 public struct MQTTRequestConfiguration: Codable, Hashable, Sendable {
   public var protocolVersion: MQTTProtocolVersion
   public var clientID: String
   public var keepAliveSeconds: Int
   public var cleanSession: Bool
+  /// MQTT 5 session expiry for a clean-start session.
+  public var sessionExpirySeconds: UInt32?
   public var username: String?
   public var password: String?
   public var subscriptions: [MQTTSubscription]
   public var publish: MQTTPublishConfiguration?
+  public var will: MQTTWillConfiguration?
 
   public init(
     protocolVersion: MQTTProtocolVersion = .v311,
     clientID: String = "biu-client",
     keepAliveSeconds: Int = 60,
     cleanSession: Bool = true,
+    sessionExpirySeconds: UInt32? = nil,
     username: String? = nil,
     password: String? = nil,
     subscriptions: [MQTTSubscription] = [MQTTSubscription(topicFilter: "biu/events")],
-    publish: MQTTPublishConfiguration? = MQTTPublishConfiguration()
+    publish: MQTTPublishConfiguration? = MQTTPublishConfiguration(),
+    will: MQTTWillConfiguration? = nil
   ) {
     self.protocolVersion = protocolVersion
     self.clientID = clientID
     self.keepAliveSeconds = keepAliveSeconds
     self.cleanSession = cleanSession
+    self.sessionExpirySeconds = sessionExpirySeconds
     self.username = username
     self.password = password
     self.subscriptions = subscriptions
     self.publish = publish
+    self.will = will
   }
 
   public func validate(endpoint: String) throws {
@@ -113,6 +143,13 @@ public struct MQTTRequestConfiguration: Codable, Hashable, Sendable {
     }
     guard (1...65_535).contains(keepAliveSeconds) else {
       throw BiuError.validation("MQTT keep-alive must be between 1 and 65535 seconds")
+    }
+    if protocolVersion == .v311, sessionExpirySeconds != nil {
+      throw BiuError.validation("MQTT session expiry requires MQTT 5.0")
+    }
+    if protocolVersion == .v5, !cleanSession, sessionExpirySeconds != nil {
+      throw BiuError.validation(
+        "MQTT persistent sessions use maximum expiry; enable clean start to set a custom expiry")
     }
     if let username { try Self.validateUTF8Field(username, name: "MQTT username") }
     if let password { try Self.validateUTF8Field(password, name: "MQTT password") }
@@ -136,8 +173,15 @@ public struct MQTTRequestConfiguration: Codable, Hashable, Sendable {
         throw BiuError.validation("MQTT publish payload is not valid Base64")
       }
     }
-    guard hasEnabledSubscription || publish != nil else {
-      throw BiuError.validation("MQTT request must contain a subscription or publish message")
+    if let will {
+      try Self.validateTopicName(will.topic)
+      if will.payloadEncoding == .base64 && Data(base64Encoded: will.payload) == nil {
+        throw BiuError.validation("MQTT Last Will payload is not valid Base64")
+      }
+    }
+    guard hasEnabledSubscription || publish != nil || will != nil else {
+      throw BiuError.validation(
+        "MQTT request must contain a subscription, publish message, or Last Will")
     }
   }
 
@@ -178,6 +222,17 @@ public struct MQTTRequestConfiguration: Codable, Hashable, Sendable {
       publishContainsSecret = resolvedPayload.containsSecret
       return resolvedPublish
     }
+    var willContainsSecret = false
+    resolved.will = try will.map { will in
+      var resolvedWill = will
+      resolvedWill.topic = try resolver.resolve(
+        will.topic, scopes: scopes, secretLookup: secretLookup)
+      let resolvedPayload = try resolver.resolveWithSecretUsage(
+        will.payload, scopes: scopes, secretLookup: secretLookup)
+      resolvedWill.payload = resolvedPayload.value
+      willContainsSecret = resolvedPayload.containsSecret
+      return resolvedWill
+    }
     try resolved.validate(endpoint: resolvedEndpoint)
 
     let preparedSubscriptions = resolved.subscriptions.filter(\.enabled).map {
@@ -198,14 +253,29 @@ public struct MQTTRequestConfiguration: Codable, Hashable, Sendable {
         topic: publish.topic, payload: payload, qos: publish.qos, retain: publish.retain,
         isSensitive: publishContainsSecret)
     }
+    let preparedWill = try resolved.will.map { will in
+      let payload: Data
+      switch will.payloadEncoding {
+      case .utf8:
+        payload = Data(will.payload.utf8)
+      case .base64:
+        guard let decoded = Data(base64Encoded: will.payload) else {
+          throw BiuError.validation("MQTT Last Will payload is not valid Base64")
+        }
+        payload = decoded
+      }
+      return PreparedMQTTWill(
+        topic: will.topic, payload: payload, retain: will.retain, isSensitive: willContainsSecret)
+    }
     guard let endpointURL = URL(string: resolvedEndpoint) else {
       throw BiuError.invalidURL(resolvedEndpoint)
     }
     return PreparedMQTTRequest(
       endpoint: endpointURL, protocolVersion: resolved.protocolVersion,
       clientID: resolved.clientID, keepAliveSeconds: resolved.keepAliveSeconds,
-      cleanSession: resolved.cleanSession, username: resolved.username, password: resolved.password,
-      subscriptions: preparedSubscriptions, publish: preparedPublish)
+      cleanSession: resolved.cleanSession, sessionExpirySeconds: resolved.sessionExpirySeconds,
+      username: resolved.username, password: resolved.password,
+      subscriptions: preparedSubscriptions, publish: preparedPublish, will: preparedWill)
   }
 
   private static func validateUTF8Field(_ value: String, name: String) throws {
@@ -273,31 +343,51 @@ public struct PreparedMQTTPublish: Sendable, Hashable {
   }
 }
 
+public struct PreparedMQTTWill: Sendable, Hashable {
+  public let topic: String
+  public let payload: Data
+  public let retain: Bool
+  public let isSensitive: Bool
+
+  public init(topic: String, payload: Data, retain: Bool, isSensitive: Bool = false) {
+    self.topic = topic
+    self.payload = payload
+    self.retain = retain
+    self.isSensitive = isSensitive
+  }
+}
+
 public struct PreparedMQTTRequest: Sendable, Hashable {
   public let endpoint: URL
   public let protocolVersion: MQTTProtocolVersion
   public let clientID: String
   public let keepAliveSeconds: Int
   public let cleanSession: Bool
+  public let sessionExpirySeconds: UInt32?
   public let username: String?
   public let password: String?
   public let subscriptions: [PreparedMQTTSubscription]
   public let publish: PreparedMQTTPublish?
+  public let will: PreparedMQTTWill?
 
   public init(
     endpoint: URL, protocolVersion: MQTTProtocolVersion, clientID: String, keepAliveSeconds: Int,
-    cleanSession: Bool, username: String?, password: String?,
-    subscriptions: [PreparedMQTTSubscription], publish: PreparedMQTTPublish?
+    cleanSession: Bool, sessionExpirySeconds: UInt32? = nil,
+    username: String?, password: String?,
+    subscriptions: [PreparedMQTTSubscription], publish: PreparedMQTTPublish?,
+    will: PreparedMQTTWill? = nil
   ) {
     self.endpoint = endpoint
     self.protocolVersion = protocolVersion
     self.clientID = clientID
     self.keepAliveSeconds = keepAliveSeconds
     self.cleanSession = cleanSession
+    self.sessionExpirySeconds = sessionExpirySeconds
     self.username = username
     self.password = password
     self.subscriptions = subscriptions
     self.publish = publish
+    self.will = will
   }
 }
 

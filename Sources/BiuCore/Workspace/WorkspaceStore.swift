@@ -553,6 +553,17 @@ public struct WorkspaceStore: Sendable {
       else {
         throw BiuError.validation("MQTT request must contain a valid mqtt table")
       }
+      let sessionExpirySeconds: UInt32?
+      if let rawSessionExpiry = mqttTable["session_expiry_seconds"] {
+        guard let value = Int(rawSessionExpiry), value >= 0,
+          let expiry = UInt32(exactly: value)
+        else {
+          throw BiuError.validation("Invalid MQTT session expiry")
+        }
+        sessionExpirySeconds = expiry
+      } else {
+        sessionExpirySeconds = nil
+      }
       let subscriptions = try reader.arrayTables("mqtt.subscriptions").map {
         table -> MQTTSubscription in
         guard let rawID = table["id"], let id = UUID(uuidString: rawID),
@@ -582,10 +593,26 @@ public struct WorkspaceStore: Sendable {
           topic: topic, payload: payload, payloadEncoding: payloadEncoding, qos: qos,
           retain: retain)
       }
+      let willTable = reader.table("mqtt.will")
+      let will: MQTTWillConfiguration?
+      if willTable.isEmpty {
+        will = nil
+      } else {
+        guard let topic = willTable["topic"], let payload = willTable["payload"],
+          let encodingRaw = willTable["payload_encoding"],
+          let payloadEncoding = MQTTPayloadEncoding(rawValue: encodingRaw),
+          let retainRaw = willTable["retain"], let retain = Bool(retainRaw)
+        else {
+          throw BiuError.validation("Invalid MQTT Last Will configuration")
+        }
+        will = MQTTWillConfiguration(
+          topic: topic, payload: payload, payloadEncoding: payloadEncoding, retain: retain)
+      }
       let configuration = MQTTRequestConfiguration(
         protocolVersion: protocolVersion, clientID: clientID, keepAliveSeconds: keepAlive,
-        cleanSession: cleanSession, username: mqttTable["username"],
-        password: mqttTable["password"], subscriptions: subscriptions, publish: publish)
+        cleanSession: cleanSession, sessionExpirySeconds: sessionExpirySeconds,
+        username: mqttTable["username"], password: mqttTable["password"],
+        subscriptions: subscriptions, publish: publish, will: will)
       mqtt = configuration
     } else {
       mqtt = nil
@@ -675,9 +702,20 @@ public struct WorkspaceStore: Sendable {
         "keep_alive_seconds = \(mqtt.keepAliveSeconds)",
         "clean_session = \(mqtt.cleanSession)",
       ]
+      if let sessionExpirySeconds = mqtt.sessionExpirySeconds {
+        lines.append("session_expiry_seconds = \(sessionExpirySeconds)")
+      }
       if let username = mqtt.username { lines.append("username = \"\(escape(username))\"") }
       if let password = mqtt.password { lines.append("password = \"\(escape(password))\"") }
       lines.append("")
+      if let will = mqtt.will {
+        lines += [
+          "[mqtt.will]", "topic = \"\(escape(will.topic))\"",
+          "payload = \"\(escape(will.payload))\"",
+          "payload_encoding = \"\(will.payloadEncoding.rawValue)\"",
+          "retain = \(will.retain)", "",
+        ]
+      }
       for subscription in mqtt.subscriptions {
         lines += [
           "[[mqtt.subscriptions]]", "id = \"\(subscription.id.uuidString.lowercased())\"",
@@ -830,6 +868,12 @@ public struct WorkspaceStore: Sendable {
         publish.topic = Redactor().redact(publish.topic)
         publish.payload = "<redacted>"
         return publish
+      }
+      mqtt.will = mqtt.will.map { will in
+        var will = will
+        will.topic = Redactor().redact(will.topic)
+        will.payload = "<redacted>"
+        return will
       }
       return mqtt
     }

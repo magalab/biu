@@ -47,12 +47,26 @@ redacts resolved broker, topic, payload, and error values before presentation or
 The event stream is bounded by both 1,000 events and 5 MiB of payload data; an individual payload
 larger than 5 MiB is dropped. `MQTTSessionTransport` is the session service boundary:
 `events`, `droppedEventCount`, `connect`, `subscribe`, `publish`, and `disconnect` are the only
-transport operations. `MQTTSessionService` has a production default using `MQTTClientSession` and
-`KeychainSecretStore`, while tests can inject a transport factory and a secret lookup without
-touching a broker or the real Keychain. The adapter explicitly leaves swift-mqtt's retrier
-disabled, so the MVP has no automatic reconnect and never implicitly retries a publish. MQTT over
-WebSocket/QUIC, custom certificate trust configuration, and configured HTTP proxy support remain
-out of scope.
+transport operations. `connect` returns safe CONNACK details, `subscribe` returns one structured
+SUBACK result per prepared filter, and `publish` returns optional PUBACK details (QoS 0 has no
+PUBACK). `MQTTReasonCode` keeps the packet family, raw code, standard name, and success state;
+`MQTTPropertyDetail` is a display-ready property value. The adapter redacts authentication data
+and user-property values before creating property details, while the App service applies the
+request secret redactor to the remaining broker-provided text. Disconnect events include their
+source and reason code when swift-mqtt exposes one. History stores only reason codes and property
+counts, never property values; the live App service may retain the complete redacted property list
+for the current session panel.
+
+`MQTTSessionService` has a production default using `MQTTClientSession` and `KeychainSecretStore`,
+while tests can inject a transport factory and a secret lookup without touching a broker or the
+real Keychain. The adapter explicitly leaves swift-mqtt's retrier disabled, so the MVP has no
+automatic reconnect and never implicitly retries a publish. MQTT over WebSocket/QUIC, custom
+certificate trust configuration, and configured HTTP proxy support remain out of scope. MQTT
+requests can configure an MQTT Last Will and MQTT 5 session expiry. A clean session requests a new
+session; a persistent session resumes by client ID and uses the maximum expiry supported by the
+current swift-mqtt API. A custom MQTT 5 expiry is available for clean-start sessions. The public
+swift-mqtt 1.5.2 API exposes Last Will QoS as QoS 0, so Biu does not present an unsupported Will QoS
+control in the editor.
 
 The session service intentionally keeps three related but distinct outcomes. `MQTTSessionState`
 is the internal lifecycle (`idle`, `connecting`, `connected`, `subscribed`, `stopping`, or
@@ -66,8 +80,9 @@ An MQTT request starts one session: subscriptions are sent after the connection 
 optional publish-on-connect message is sent after subscriptions succeed, and the session panel
 can issue additional publishes while the session remains connected. Session operations carry a
 generation token so a stop, request switch, or remote close cannot append late publish results to
-a newer session. Production publish confirmation is shared by the request send action and the
-session-panel publish action.
+a newer session. A normal disconnect preserves a persistent session but suppresses its Last Will;
+an unexpected broker-visible disconnect allows the configured Last Will to be published. Production
+publish confirmation is shared by the request send action and the session-panel publish action.
 
 The gRPC execution path validates and resolves the request, loads a local proto or server
 reflection schema, then uses the dynamic codec and NIO transport:

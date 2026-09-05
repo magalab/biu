@@ -1,4 +1,5 @@
 import BiuCore
+import BiuCoreMQTT
 import SwiftUI
 
 struct MQTTSessionPanelView: View {
@@ -7,6 +8,7 @@ struct MQTTSessionPanelView: View {
   let surfaceRaised: Color
   let accent: Color
   let onPublish: () -> Void
+  @State private var isProtocolDetailsExpanded = false
 
   init(
     service: MQTTSessionService, surface: Color, surfaceRaised: Color, accent: Color,
@@ -63,7 +65,7 @@ struct MQTTSessionPanelView: View {
           .foregroundStyle(.secondary)
           .lineLimit(1)
       }
-      if service.state != .idle && !service.subscriptionResultMessage.isEmpty {
+      if service.state != .idle && !service.subscriptionResults.isEmpty {
         Label {
           subscriptionResultText
             .lineLimit(2)
@@ -81,6 +83,14 @@ struct MQTTSessionPanelView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(surface)
         .clipShape(.rect(cornerRadius: 6))
+      }
+
+      if service.hasProtocolDetails {
+        DisclosureGroup("Protocol details", isExpanded: $isProtocolDetailsExpanded) {
+          protocolDetails
+            .padding(.top, 4)
+        }
+        .font(.caption)
       }
 
       HStack(spacing: 8) {
@@ -134,10 +144,131 @@ struct MQTTSessionPanelView: View {
 
   @ViewBuilder
   private var subscriptionResultText: some View {
-    if service.subscriptionResultAccepted == true {
-      Text("Subscribed · \(service.subscriptionResultMessage)")
-    } else {
-      Text("Subscription result · \(service.subscriptionResultMessage)")
+    VStack(alignment: .leading, spacing: 2) {
+      Text(service.subscriptionResultAccepted == true ? "Subscribed" : "Subscription result")
+      ForEach(service.subscriptionResults) { result in
+        HStack(spacing: 4) {
+          Text(verbatim: result.topicFilter)
+          Text(verbatim: "·")
+          localizedReasonName(result.reason)
+          Text(verbatim: "(\(result.reason.rawValue))")
+        }
+      }
+    }
+  }
+
+  private func localizedReasonName(_ reason: MQTTReasonCode) -> Text {
+    if reason.name.hasPrefix("Unknown reason (0x") {
+      let hex = String(format: "%02X", reason.rawValue)
+      return Text("Unknown reason (0x\(hex))")
+    }
+    return Text(LocalizedStringKey(reason.name))
+  }
+
+  private var protocolDetails: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      if let details = service.connectionDetails {
+        packetDetails(
+          title: "CONNACK", reason: details.reason, properties: details.properties,
+          metadata: [
+            ("Session present", details.sessionPresent ? "Yes" : "No")
+          ])
+      }
+      ForEach(service.subscriptionResults) { result in
+        packetDetails(
+          title: "SUBACK", reason: result.reason, properties: result.properties,
+          metadata: [
+            ("Topic filter", result.topicFilter),
+            ("Requested QoS", String(result.requestedQoS.rawValue)),
+          ])
+      }
+      if let details = service.lastPublishDetails {
+        packetDetails(title: "PUBACK", reason: details.reason, properties: details.properties)
+      }
+      if let details = service.lastDisconnectDetails {
+        packetDetails(
+          title: "DISCONNECT", reason: details.reason, properties: details.properties,
+          source: details.source)
+      }
+    }
+    .padding(8)
+    .background(surface)
+    .clipShape(.rect(cornerRadius: 6))
+  }
+
+  private func packetDetails(
+    title: String, reason: MQTTReasonCode?, properties: [MQTTPropertyDetail],
+    metadata: [(String, String)] = [], source: MQTTDisconnectSource? = nil
+  ) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      HStack {
+        Text(verbatim: title)
+          .font(.caption.weight(.semibold).monospaced())
+        Spacer()
+        if let reason {
+          HStack(spacing: 2) {
+            localizedReasonName(reason)
+            Text(verbatim: "(\(reason.rawValue))")
+          }
+          .font(.caption2.monospaced())
+          .foregroundStyle(reason.isSuccess ? .green : .orange)
+        } else {
+          Text("No reason code")
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+        }
+      }
+      ForEach(metadata, id: \.0) { item in
+        detailRow(label: item.0, value: item.1)
+      }
+      if let source {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+          Text("Source")
+            .foregroundStyle(.secondary)
+          Spacer(minLength: 8)
+          disconnectSourceName(source)
+        }
+      }
+      if !properties.isEmpty {
+        Text("Properties")
+          .font(.caption2.weight(.medium))
+          .foregroundStyle(.secondary)
+        ForEach(properties) { property in
+          detailRow(label: property.name, value: property.value)
+        }
+      } else {
+        Text("No properties")
+          .font(.caption2)
+          .foregroundStyle(.secondary)
+      }
+    }
+  }
+
+  private func detailRow(label: String, value: String) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: 8) {
+      Text(label)
+        .foregroundStyle(.secondary)
+      Spacer(minLength: 8)
+      Text(verbatim: value)
+        .multilineTextAlignment(.trailing)
+        .lineLimit(2)
+    }
+    .font(.caption2)
+  }
+
+  @ViewBuilder
+  private func disconnectSourceName(_ source: MQTTDisconnectSource) -> some View {
+    switch source {
+    case .client:
+      Text("Client")
+    case .server:
+      Text("Server")
+    case .network:
+      Text("Network")
+    case .timeout:
+      Text("Timeout")
+    case .error:
+      Text("Error")
     }
   }
 

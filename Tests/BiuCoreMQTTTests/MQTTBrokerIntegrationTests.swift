@@ -22,10 +22,14 @@ final class MQTTBrokerIntegrationTests: XCTestCase {
           PreparedMQTTSubscription(topicFilter: binaryTopic, qos: .atLeastOnce),
           PreparedMQTTSubscription(topicFilter: base64Topic, qos: .atLeastOnce),
         ])
-      try await subscriber.connect()
+      let connectionDetails = try await subscriber.connect()
+      XCTAssertEqual(connectionDetails.reason.kind, .connection)
+      XCTAssertTrue(connectionDetails.reason.isSuccess)
       let results = try await subscriber.subscribe()
       XCTAssertEqual(results.count, 3)
       XCTAssertTrue(results.allSatisfy(\.isAccepted))
+      XCTAssertTrue(results.allSatisfy { $0.reason.kind == .subscription })
+      XCTAssertTrue(results.allSatisfy { $0.reasonCode <= 2 })
 
       for qos in MQTTQoSLevel.allCases {
         let payload = Data("qos-\(qos.rawValue)".utf8)
@@ -34,10 +38,14 @@ final class MQTTBrokerIntegrationTests: XCTestCase {
           clientID:
             "biu-r4-pub-\(version.rawValue.replacingOccurrences(of: ".", with: "-"))-\(qos.rawValue)"
         )
-        try await publisher.connect()
-        try await publisher.publish(
+        _ = try await publisher.connect()
+        let publishDetails = try await publisher.publish(
           PreparedMQTTPublish(
             topic: topic, payload: payload, qos: qos, retain: false))
+        if version == .v5 && qos != .atMostOnce {
+          XCTAssertEqual(publishDetails?.reason.kind, .publish)
+          XCTAssertTrue(publishDetails?.reason.isSuccess == true)
+        }
         let message = try await Self.waitForMessage(from: subscriber.events, topic: topic)
         XCTAssertEqual(message.payload, payload)
         XCTAssertEqual(message.topic, topic)
@@ -50,8 +58,8 @@ final class MQTTBrokerIntegrationTests: XCTestCase {
         endpoint: fixture.tcpEndpoint, version: version,
         clientID:
           "biu-r4-binary-\(version.rawValue.replacingOccurrences(of: ".", with: "-"))")
-      try await binaryPublisher.connect()
-      try await binaryPublisher.publish(
+      _ = try await binaryPublisher.connect()
+      _ = try await binaryPublisher.publish(
         PreparedMQTTPublish(
           topic: binaryTopic, payload: binaryPayload, qos: .atLeastOnce, retain: false))
       let binaryMessage = try await Self.waitForMessage(
@@ -82,8 +90,8 @@ final class MQTTBrokerIntegrationTests: XCTestCase {
         endpoint: fixture.tcpEndpoint, version: version,
         clientID:
           "biu-r4-base64-pub-\(version.rawValue.replacingOccurrences(of: ".", with: "-"))")
-      try await base64Publisher.connect()
-      try await base64Publisher.publish(preparedBase64Publish)
+      _ = try await base64Publisher.connect()
+      _ = try await base64Publisher.publish(preparedBase64Publish)
       let base64Message = try await Self.waitForMessage(
         from: subscriber.events, topic: base64Topic)
       XCTAssertEqual(base64Message.payload, base64Payload)
@@ -102,8 +110,8 @@ final class MQTTBrokerIntegrationTests: XCTestCase {
     let publisher = try makeSession(
       endpoint: fixture.tlsEndpoint, version: .v5, clientID: "biu-r4-tls-publisher",
       tlsOptions: .trustAll())
-    try await publisher.connect()
-    try await publisher.publish(
+    _ = try await publisher.connect()
+    _ = try await publisher.publish(
       PreparedMQTTPublish(
         topic: topic, payload: Data("retained".utf8), qos: .atLeastOnce, retain: true))
     await publisher.disconnect()
@@ -114,7 +122,7 @@ final class MQTTBrokerIntegrationTests: XCTestCase {
       subscriptions: [
         PreparedMQTTSubscription(topicFilter: topic, qos: .atLeastOnce)
       ])
-    try await subscriber.connect()
+    _ = try await subscriber.connect()
     let results = try await subscriber.subscribe()
     XCTAssertEqual(results.count, 1)
     XCTAssertTrue(results[0].isAccepted)
@@ -132,7 +140,7 @@ final class MQTTBrokerIntegrationTests: XCTestCase {
       endpoint: fixture.authenticatedEndpoint, version: .v5, clientID: "biu-r4-invalid-auth",
       username: "biu-r4", password: "wrong-password")
     do {
-      try await session.connect()
+      _ = try await session.connect()
       XCTFail("The broker should reject invalid credentials")
     } catch {
       XCTAssertFalse(error.localizedDescription.isEmpty)
@@ -146,23 +154,116 @@ final class MQTTBrokerIntegrationTests: XCTestCase {
 
     let session = try makeSession(
       endpoint: fixture.tcpEndpoint, version: .v5, clientID: "biu-r4-active-disconnect")
-    try await session.connect()
+    _ = try await session.connect()
 
     fixture.terminateBroker()
 
     try await waitForClosedStatus(from: session.events)
   }
 
+  func testPublishingDuringDisconnectIsCancelled() async throws {
+    let fixture = try MQTTBrokerFixture()
+    defer { fixture.stop() }
+
+    let session = try makeSession(
+      endpoint: fixture.tcpEndpoint, version: .v5,
+      clientID: "biu-r5-closing-publish-\(UUID().uuidString.lowercased())")
+    _ = try await session.connect()
+
+    let disconnectTask = Task {
+      await session.disconnect(publishWill: false)
+    }
+    var iterator = session.events.makeAsyncIterator()
+    while let event = await iterator.next() {
+      if case .status(.closing) = event {
+        break
+      }
+    }
+
+    do {
+      _ = try await session.publish(
+        PreparedMQTTPublish(
+          topic: "biu/r5/closing", payload: Data("ignored".utf8), qos: .atLeastOnce,
+          retain: false))
+      XCTFail("Publishing during disconnect should be cancelled")
+    } catch is CancellationError {
+      // Expected: the transport has entered its closing phase.
+    } catch {
+      XCTFail("Expected CancellationError, got \(error)")
+    }
+
+    await disconnectTask.value
+  }
+
+  func testLocalBrokerSupportsLastWillPersistentSessionsAndSessionExpiry() async throws {
+    let fixture = try MQTTBrokerFixture()
+    defer { fixture.stop() }
+
+    let willTopic = "biu/r5/will/\(UUID().uuidString.lowercased())"
+    let observer = try makeSession(
+      endpoint: fixture.tcpEndpoint, version: .v5, clientID: "biu-r5-will-observer",
+      subscriptions: [PreparedMQTTSubscription(topicFilter: willTopic, qos: .atLeastOnce)])
+    _ = try await observer.connect()
+    _ = try await observer.subscribe()
+
+    let willPublisher = try makeSession(
+      endpoint: fixture.tcpEndpoint, version: .v5, clientID: "biu-r5-will-publisher",
+      will: PreparedMQTTWill(
+        topic: willTopic, payload: Data("offline".utf8), retain: true))
+    _ = try await willPublisher.connect()
+    await willPublisher.disconnect(publishWill: true)
+
+    let willMessage = try await Self.waitForMessage(from: observer.events, topic: willTopic)
+    XCTAssertEqual(willMessage.payload, Data("offline".utf8))
+    XCTAssertTrue(willMessage.retain)
+    await observer.disconnect()
+
+    let persistentClientID = "biu-r5-persistent-\(UUID().uuidString.lowercased())"
+    let firstSession = try makeSession(
+      endpoint: fixture.tcpEndpoint, version: .v5, clientID: persistentClientID,
+      subscriptions: [
+        PreparedMQTTSubscription(topicFilter: "biu/r5/persistent/#", qos: .atLeastOnce)
+      ], cleanSession: false)
+    _ = try await firstSession.connect()
+    _ = try await firstSession.subscribe()
+    await firstSession.disconnect()
+
+    let resumedSession = try makeSession(
+      endpoint: fixture.tcpEndpoint, version: .v5, clientID: persistentClientID,
+      cleanSession: false)
+    let resumedDetails = try await resumedSession.connect()
+    XCTAssertTrue(resumedDetails.sessionPresent)
+    await resumedSession.disconnect()
+
+    let expiringClientID = "biu-r5-expiring-\(UUID().uuidString.lowercased())"
+    let expiringSession = try makeSession(
+      endpoint: fixture.tcpEndpoint, version: .v5, clientID: expiringClientID,
+      sessionExpirySeconds: 1)
+    _ = try await expiringSession.connect()
+    await expiringSession.disconnect()
+    // Mosquitto's expiry check is asynchronous; leave a full second of scheduling slack.
+    try await Task.sleep(nanoseconds: 2_000_000_000)
+
+    let expiredSession = try makeSession(
+      endpoint: fixture.tcpEndpoint, version: .v5, clientID: expiringClientID,
+      cleanSession: false)
+    let expiredDetails = try await expiredSession.connect()
+    XCTAssertFalse(expiredDetails.sessionPresent)
+    await expiredSession.disconnect()
+  }
+
   private func makeSession(
     endpoint: URL, version: MQTTProtocolVersion, clientID: String,
     tlsOptions: TLSOptions? = nil,
     subscriptions: [PreparedMQTTSubscription] = [], username: String? = nil,
-    password: String? = nil
+    password: String? = nil, cleanSession: Bool = true,
+    sessionExpirySeconds: UInt32? = nil, will: PreparedMQTTWill? = nil
   ) throws -> MQTTClientSession {
     let request = PreparedMQTTRequest(
       endpoint: endpoint, protocolVersion: version, clientID: clientID,
-      keepAliveSeconds: 30, cleanSession: true, username: username, password: password,
-      subscriptions: subscriptions, publish: nil)
+      keepAliveSeconds: 30, cleanSession: cleanSession,
+      sessionExpirySeconds: sessionExpirySeconds, username: username, password: password,
+      subscriptions: subscriptions, publish: nil, will: will)
     return try MQTTClientSession(prepared: request, timeout: 5, tlsOptions: tlsOptions)
   }
 

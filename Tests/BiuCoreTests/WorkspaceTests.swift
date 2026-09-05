@@ -44,13 +44,19 @@ final class WorkspaceTests: XCTestCase {
     let request = RequestDocument(
       name: "MQTT", protocolName: "mqtt", url: "mqtt://broker.example.test:1883",
       mqtt: MQTTRequestConfiguration(
+        protocolVersion: .v5,
         clientID: "client-{{secret:client_id}}",
+        sessionExpirySeconds: 120,
         subscriptions: [MQTTSubscription(topicFilter: "devices/{{secret:device_id}}/events")],
-        publish: MQTTPublishConfiguration(topic: "devices/{{secret:device_id}}/commands")))
+        publish: MQTTPublishConfiguration(topic: "devices/{{secret:device_id}}/commands"),
+        will: MQTTWillConfiguration(
+          topic: "devices/{{secret:device_id}}/status", payload: "offline", retain: true)))
 
     let rendered = WorkspaceStore().renderRequest(request, redacted: true)
 
     XCTAssertFalse(rendered.contains("{{secret:"))
+    XCTAssertTrue(rendered.contains("session_expiry_seconds = 120"))
+    XCTAssertTrue(rendered.contains("[mqtt.will]"))
     XCTAssertTrue(rendered.contains("<redacted>"))
   }
 

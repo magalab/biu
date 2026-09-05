@@ -31,6 +31,7 @@ public struct SnapshotFactory: Sendable {
     let mqttSnapshot: MQTTExecutionSnapshot?
     if let preparedMQTTRequest {
       let publish = preparedMQTTRequest.publish
+      let will = preparedMQTTRequest.will
       mqttSnapshot = MQTTExecutionSnapshot(
         protocolVersion: preparedMQTTRequest.protocolVersion,
         clientID: Redactor().redact(preparedMQTTRequest.clientID, secrets: secretValues),
@@ -39,9 +40,19 @@ public struct SnapshotFactory: Sendable {
           Redactor().redact($0.topic, secrets: secretValues)
         },
         publishPayloadByteCount: publish?.payload.count,
-        publishPayloadSHA256: publish.map { Self.digest($0.payload) })
+        publishPayloadSHA256: publish.map { Self.digest($0.payload) },
+        cleanSession: preparedMQTTRequest.cleanSession,
+        sessionExpirySeconds: preparedMQTTRequest.sessionExpirySeconds,
+        willTopic: will.map { Redactor().redact($0.topic, secrets: secretValues) },
+        willPayloadByteCount: will?.payload.count,
+        willPayloadSHA256: will.map { Self.digest($0.payload) },
+        willRetain: will?.retain)
     } else if request.requestProtocol == .mqtt, let configuration = request.mqtt {
       let publish = configuration.publish
+      let will = configuration.will
+      let willPayload = will.flatMap {
+        Self.payloadData($0.payload, encoding: $0.payloadEncoding)
+      }
       mqttSnapshot = MQTTExecutionSnapshot(
         protocolVersion: configuration.protocolVersion,
         clientID: Redactor().redact(configuration.clientID, secrets: secretValues),
@@ -50,7 +61,13 @@ public struct SnapshotFactory: Sendable {
           Redactor().redact($0.topic, secrets: secretValues)
         },
         publishPayloadByteCount: publish.map { Data($0.payload.utf8).count },
-        publishPayloadSHA256: publish.map { Self.digest($0.payload) })
+        publishPayloadSHA256: publish.map { Self.digest($0.payload) },
+        cleanSession: configuration.cleanSession,
+        sessionExpirySeconds: configuration.sessionExpirySeconds,
+        willTopic: will.map { Redactor().redact($0.topic, secrets: secretValues) },
+        willPayloadByteCount: willPayload?.count,
+        willPayloadSHA256: willPayload.map(Self.digest),
+        willRetain: will?.retain)
     } else {
       mqttSnapshot = nil
     }
@@ -97,6 +114,15 @@ public struct SnapshotFactory: Sendable {
 
   private static func digest(_ value: String) -> String {
     digest(Data(value.utf8))
+  }
+
+  private static func payloadData(_ value: String, encoding: MQTTPayloadEncoding) -> Data? {
+    switch encoding {
+    case .utf8:
+      return Data(value.utf8)
+    case .base64:
+      return Data(base64Encoded: value)
+    }
   }
 
   private static func isSensitiveHeader(_ name: String) -> Bool {

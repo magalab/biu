@@ -11,7 +11,8 @@ final class MQTTModelsTests: XCTestCase {
       protocolVersion: .v5,
       clientID: "biu-telemetry",
       keepAliveSeconds: 30,
-      cleanSession: false,
+      cleanSession: true,
+      sessionExpirySeconds: 300,
       username: "{{mqtt_user}}",
       password: "{{secret:mqtt_password}}",
       subscriptions: [
@@ -20,7 +21,10 @@ final class MQTTModelsTests: XCTestCase {
       ],
       publish: MQTTPublishConfiguration(
         topic: "devices/one/commands", payload: "AQI=", payloadEncoding: .base64,
-        qos: .exactlyOnce, retain: true))
+        qos: .exactlyOnce, retain: true),
+      will: MQTTWillConfiguration(
+        topic: "devices/one/status", payload: "b2ZmbGluZQ==", payloadEncoding: .base64,
+        retain: true))
     let request = RequestDocument(
       name: "Telemetry", protocolName: "mqtt", url: "mqtts://broker.example.test:8883",
       mqtt: configuration)
@@ -30,6 +34,55 @@ final class MQTTModelsTests: XCTestCase {
 
     XCTAssertEqual(loaded.requestProtocol, .mqtt)
     XCTAssertEqual(loaded.mqtt, configuration)
+  }
+
+  func testMQTTValidationRejectsUnsupportedSessionExpiryCombinations() {
+    XCTAssertThrowsError(
+      try MQTTRequestConfiguration(
+        protocolVersion: .v311, sessionExpirySeconds: 60, subscriptions: [], publish: nil
+      ).validate(endpoint: "mqtt://localhost:1883")
+    )
+    XCTAssertThrowsError(
+      try MQTTRequestConfiguration(
+        protocolVersion: .v5, cleanSession: false, sessionExpirySeconds: 60,
+        subscriptions: [], publish: nil
+      ).validate(endpoint: "mqtt://localhost:1883")
+    )
+  }
+
+  func testPrepareMQTTResolvesSessionExpiryAndLastWill() throws {
+    let configuration = MQTTRequestConfiguration(
+      protocolVersion: .v5,
+      cleanSession: true,
+      sessionExpirySeconds: 120,
+      subscriptions: [],
+      publish: nil,
+      will: MQTTWillConfiguration(
+        topic: "devices/{{device}}/status", payload: "{{secret:will}}", retain: true))
+
+    let prepared = try configuration.prepared(
+      endpoint: "mqtt://broker.example.test:1883",
+      requestVariables: ["device": "one"],
+      secretLookup: { name in name == "will" ? "offline" : nil })
+
+    XCTAssertEqual(prepared.sessionExpirySeconds, 120)
+    XCTAssertEqual(prepared.will?.topic, "devices/one/status")
+    XCTAssertEqual(prepared.will?.payload, Data("offline".utf8))
+    XCTAssertTrue(prepared.will?.isSensitive == true)
+    XCTAssertTrue(prepared.will?.retain == true)
+  }
+
+  func testMQTTValidationRejectsInvalidLastWillPayload() {
+    XCTAssertThrowsError(
+      try MQTTRequestConfiguration(
+        subscriptions: [], publish: nil,
+        will: MQTTWillConfiguration(payload: "not-base64", payloadEncoding: .base64)
+      ).validate(endpoint: "mqtt://localhost:1883")
+    ) { error in
+      XCTAssertEqual(
+        (error as? BiuError)?.localizedDescription,
+        "MQTT Last Will payload is not valid Base64")
+    }
   }
 
   func testPrepareMQTTResolvesVariablesAndDecodesPayload() throws {
