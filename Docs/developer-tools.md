@@ -84,7 +84,7 @@ selected file, disables the file picker, and leaves HMAC operating on the text i
 HMAC secrets are held by the view for the current operation and are not saved by the tool.
 
 cURL import preserves the request protocol for `ws://`, `wss://`, `mqtt://`, `mqtts://`,
-`mqtt+ws://`, and `mqtt+wss://`
+`mqtt+ws://`, `mqtt+wss://`, and `mqtt+quic://`
 schemes. An `Accept: text/event-stream` header is recognized as an SSE request; other supported
 URLs are imported as HTTP requests. Imported requests are written using the same workspace
 storage path as requests created in the main editor.

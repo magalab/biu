@@ -209,7 +209,7 @@ public enum CurlImporter {
   private static func protocolFor(url: String, headers: [HeaderField]) -> RequestProtocol {
     switch URL(string: url)?.scheme?.lowercased() {
     case "ws", "wss": return .websocket
-    case "mqtt", "mqtts", "mqtt+ws", "mqtt+wss": return .mqtt
+    case "mqtt", "mqtts", "mqtt+ws", "mqtt+wss", "mqtt+quic": return .mqtt
     default:
       let isServerSentEvents = headers.contains {
         $0.name.caseInsensitiveCompare("Accept") == .orderedSame

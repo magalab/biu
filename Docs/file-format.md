@@ -52,7 +52,7 @@ For server reflection, set `schema_kind = "server_reflection"` and omit the loca
 Disabled metadata rows are retained for editing but are not sent or validated.
 
 MQTT requests store their broker endpoint in `url` using one of the `mqtt://`, `mqtts://`,
-`mqtt+ws://`, or `mqtt+wss://` schemes and their connection settings in `[mqtt]`. The table contains
+`mqtt+ws://`, `mqtt+wss://`, or `mqtt+quic://` schemes and their connection settings in `[mqtt]`. The table contains
 `protocol_version` (`3.1.1` or `5.0`),
 `client_id`, `keep_alive_seconds` (1–65535 seconds), `clean_session`, and optional
 `session_expiry_seconds` and `username`/`password` values. `clean_session = false` requests a
@@ -65,7 +65,7 @@ Subscriptions use repeated `[[mqtt.subscriptions]]` tables with stable `id`, `to
 contains `topic`, `payload`, `payload_encoding`, and `retain`. Last Will QoS is currently fixed to
 QoS 0 by the current `swift-mqtt` 1.5.2 public API.
 
-An optional `[mqtt.tls]` table is valid only for `mqtts://` and `mqtt+wss://` endpoints. Its
+An optional `[mqtt.tls]` table is valid only for `mqtts://`, `mqtt+wss://`, and `mqtt+quic://` endpoints. Its
 `server_name` field overrides the TLS SNI name when needed. `ca_certificate`, `client_identity`,
 and `client_identity_password` must be `{{secret:name}}` references resolved from Keychain
 secrets; the CA value is Base64-encoded DER and the client identity is Base64-encoded PKCS#12.
@@ -126,8 +126,8 @@ payload_encoding = "utf8"
 retain = true
 ```
 
-`mqtt://` defaults to port 1883, `mqtts://` to 8883, `mqtt+ws://` to 8083, and `mqtt+wss://` to
-8084. TCP/TLS endpoints cannot contain a path other than `/`; WebSocket endpoints default to the
+`mqtt://` defaults to port 1883, `mqtts://` to 8883, `mqtt+ws://` to 8083, `mqtt+wss://` to
+8084, and `mqtt+quic://` to 14567. TCP/TLS/QUIC endpoints cannot contain a path other than `/`; WebSocket endpoints default to the
 `/mqtt` path when omitted and may use a broker-specific path. No endpoint may contain URL
 credentials, query parameters, or fragments; HTTP headers, HTTP auth, and HTTP proxy settings do not
 apply. Enabled subscription filters must be non-empty, have no leading or trailing whitespace, and

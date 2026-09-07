@@ -181,6 +181,7 @@ final class MQTTClientSessionTests: XCTestCase {
         URL(string: "mqtt+wss://localhost:8084/mqtt")!, MQTTProtocolVersion.v5,
         TLSOptions.trustAll()
       ),
+      (URL(string: "mqtt+quic://localhost:14567")!, MQTTProtocolVersion.v5, nil),
     ] as [(URL, MQTTProtocolVersion, TLSOptions?)] {
       let request = PreparedMQTTRequest(
         endpoint: endpoint,

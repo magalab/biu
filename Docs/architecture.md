@@ -40,9 +40,10 @@ selection changes use the same controlled selection path.
 
 `BiuCoreMQTT` owns the EMQX `swift-mqtt` adapter and exposes only prepared MQTT values and
 ordered session events to `BiuApp`; it does not leak third-party packet types into the editor.
-MQTT supports TCP/TLS and MQTT over WebSocket endpoints, MQTT 3.1.1/5.0, subscriptions, publish,
-and bounded message display. Endpoint schemes are `mqtt://`, `mqtts://`, `mqtt+ws://`, and
-`mqtt+wss://`; WebSocket paths are passed to the broker and default to `/mqtt`. The app resolves
+MQTT supports TCP/TLS, QUIC, and MQTT over WebSocket endpoints, MQTT 3.1.1/5.0, subscriptions,
+publish, and bounded message display. Endpoint schemes are `mqtt://`, `mqtts://`, `mqtt+ws://`,
+`mqtt+wss://`, and `mqtt+quic://`; WebSocket paths are passed to the broker and default to `/mqtt`.
+The app resolves
 request/environment/Keychain variables before constructing the adapter;
 the session retains the resolved environment identity for production publish confirmation and
 redacts resolved broker, topic, payload, and error values before presentation or history storage.
@@ -71,8 +72,8 @@ connection is ready; if a queued publish fails during a flush, it is put back at
 queue and the failed connection consumes a reconnect attempt. An initial publish-on-connect
 failure is reported as a terminal session failure rather than retried, because the broker may
 have received the publish before its result became uncertain. MQTT custom CA trust and mutual TLS
-are configured through Keychain secret references; raw certificate material never enters TOML, snapshots, or history. MQTT over QUIC and
-configured HTTP proxy support remain out of scope. MQTT
+are configured through Keychain secret references; raw certificate material never enters TOML, snapshots, or history. Configured HTTP proxy support
+remains out of scope. MQTT
 requests can configure an MQTT Last Will and MQTT 5 session expiry. A clean session requests a new
 session; a persistent session resumes by client ID and uses the maximum expiry supported by the
 current swift-mqtt API. A custom MQTT 5 expiry is available for clean-start sessions. The public

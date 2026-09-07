@@ -121,10 +121,11 @@ public final class MQTTClientSession: MQTTSessionTransport, @unchecked Sendable 
       let endpointTransport = MQTTEndpointTransport(scheme: scheme)
     else {
       throw BiuError.validation(
-        "MQTT endpoint must use mqtt://, mqtts://, mqtt+ws://, or mqtt+wss://")
+        "MQTT endpoint must use mqtt://, mqtts://, mqtt+ws://, mqtt+wss://, or mqtt+quic://")
     }
     guard prepared.tls == nil || endpointTransport.usesTLS else {
-      throw BiuError.validation("MQTT TLS settings require mqtts:// or mqtt+wss://")
+      throw BiuError.validation(
+        "MQTT TLS settings require mqtts://, mqtt+wss://, or mqtt+quic://")
     }
     let portValue = prepared.endpoint.port ?? endpointTransport.defaultPort
     guard (1...65_535).contains(portValue), let port = UInt16(exactly: portValue) else {
@@ -142,6 +143,8 @@ public final class MQTTClientSession: MQTTSessionTransport, @unchecked Sendable 
       endpoint = .wss(
         host: Self.webSocketHost(host), port: port, path: Self.webSocketPath(prepared),
         tls: tlsOptions)
+    case .quic:
+      endpoint = .quic(host: host, port: port, tls: tlsOptions)
     }
 
     switch prepared.protocolVersion {

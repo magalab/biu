@@ -414,7 +414,7 @@
 "Password (optional)" = "Password (optional)";
 "TLS security" = "TLS security";
 "Use custom TLS settings" = "Use custom TLS settings";
-"Only applies to mqtts:// and mqtt+wss:// endpoints." = "Only applies to mqtts:// and mqtt+wss:// endpoints.";
+"Only applies to mqtts://, mqtt+wss://, and mqtt+quic:// endpoints." = "Only applies to mqtts://, mqtt+wss://, and mqtt+quic:// endpoints.";
 "Server name override (optional)" = "Server name override (optional)";
 "CA certificate secret (Base64 DER)" = "CA certificate secret (Base64 DER)";
 "Client identity secret (Base64 PKCS#12)" = "Client identity secret (Base64 PKCS#12)";
@@ -449,7 +449,7 @@
 "Session publish" = "Session publish";
 "Publishes immediately while this session is connected." = "Publishes immediately while this session is connected.";
 "Messages are queued in memory while reconnecting." = "Messages are queued in memory while reconnecting.";
-"Change the endpoint to mqtts:// or mqtt+wss:// before enabling custom TLS settings." = "Change the endpoint to mqtts:// or mqtt+wss:// before enabling custom TLS settings.";
+"Change the endpoint to mqtts://, mqtt+wss://, or mqtt+quic:// before enabling custom TLS settings." = "Change the endpoint to mqtts://, mqtt+wss://, or mqtt+quic:// before enabling custom TLS settings.";
 "Publish message" = "Publish message";
 "QoS" = "QoS";
 "Clear" = "Clear";

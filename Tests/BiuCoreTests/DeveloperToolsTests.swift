@@ -177,6 +177,10 @@ final class DeveloperToolsTests: XCTestCase {
     XCTAssertEqual(mqttWebSocket.protocolName, RequestProtocol.mqtt.rawValue)
     XCTAssertEqual(mqttWebSocket.requestProtocol, .mqtt)
     XCTAssertNotNil(mqttWebSocket.mqtt)
+
+    let mqttQUIC = try CurlImporter.parse("curl mqtt+quic://broker.example.test:14567")
+    XCTAssertEqual(mqttQUIC.requestProtocol, .mqtt)
+    XCTAssertNotNil(mqttQUIC.mqtt)
   }
 
   func testCurlImporterMapsMQTTPublishAndCredentialsIntoConnectionSettings() throws {

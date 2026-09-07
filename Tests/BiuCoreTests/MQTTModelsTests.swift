@@ -7,9 +7,13 @@ final class MQTTModelsTests: XCTestCase {
     XCTAssertEqual(MQTTEndpointTransport(scheme: "MQTT+WSS"), .secureWebSocket)
     XCTAssertEqual(MQTTEndpointTransport.webSocket.defaultPort, 8083)
     XCTAssertEqual(MQTTEndpointTransport.secureWebSocket.defaultPort, 8084)
+    XCTAssertEqual(MQTTEndpointTransport.quic.defaultPort, 14567)
     XCTAssertTrue(MQTTEndpointTransport.webSocket.usesWebSocket)
     XCTAssertTrue(MQTTEndpointTransport.secureWebSocket.usesTLS)
+    XCTAssertTrue(MQTTEndpointTransport.quic.usesTLS)
+    XCTAssertFalse(MQTTEndpointTransport.quic.usesWebSocket)
     XCTAssertFalse(MQTTEndpointTransport.tcp.usesWebSocket)
+    XCTAssertEqual(MQTTEndpointTransport(scheme: "MQTT+QUIC"), .quic)
     XCTAssertNil(MQTTEndpointTransport(scheme: "http"))
   }
 
@@ -18,6 +22,7 @@ final class MQTTModelsTests: XCTestCase {
       subscriptions: [MQTTSubscription(topicFilter: "events/#")], publish: nil)
     try configuration.validate(endpoint: "mqtt+ws://localhost")
     try configuration.validate(endpoint: "mqtt+wss://localhost:9443/mqtt/v5")
+    try configuration.validate(endpoint: "mqtt+quic://localhost")
   }
 
   func testMQTTValidationRejectsPathsOnTCPAndTLSEndpoints() {
@@ -56,6 +61,17 @@ final class MQTTModelsTests: XCTestCase {
     XCTAssertEqual(prepared.tls?.caCertificate, Data([1, 2, 3]))
     XCTAssertEqual(prepared.tls?.clientIdentity, Data([4, 5, 6]))
     XCTAssertEqual(prepared.tls?.clientIdentityPassword, "password")
+
+    let quicPrepared = try configuration.prepared(
+      endpoint: "mqtt+quic://broker.example.test",
+      secretLookup: { name in
+        [
+          "mqtt-ca": caCertificate,
+          "mqtt-identity": clientIdentity,
+          "mqtt-identity-password": "password",
+        ][name]
+      })
+    XCTAssertEqual(quicPrepared.tls?.serverName, "broker.example.test")
   }
 
   func testMQTTTLSConfigurationRejectsInlineMaterialAndInsecureEndpoints() {
@@ -68,6 +84,11 @@ final class MQTTModelsTests: XCTestCase {
       subscriptions: [MQTTSubscription(topicFilter: "events/#")], publish: nil,
       tls: MQTTTLSConfiguration(caCertificate: "{{secret:mqtt-ca}}"))
     XCTAssertThrowsError(try insecure.validate(endpoint: "mqtt+ws://localhost/mqtt"))
+
+    let secure = MQTTRequestConfiguration(
+      subscriptions: [MQTTSubscription(topicFilter: "events/#")], publish: nil,
+      tls: MQTTTLSConfiguration(caCertificate: "{{secret:mqtt-ca}}"))
+    XCTAssertNoThrow(try secure.validate(endpoint: "mqtt+quic://localhost"))
   }
 
   func testMQTTReconnectConfigurationUsesBoundedExponentialBackoff() {

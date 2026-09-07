@@ -414,7 +414,7 @@
 "Password (optional)" = "密码（可选）";
 "TLS security" = "TLS 安全";
 "Use custom TLS settings" = "使用自定义 TLS 设置";
-"Only applies to mqtts:// and mqtt+wss:// endpoints." = "仅适用于 mqtts:// 和 mqtt+wss:// 端点。";
+"Only applies to mqtts://, mqtt+wss://, and mqtt+quic:// endpoints." = "仅适用于 mqtts://、mqtt+wss:// 和 mqtt+quic:// 端点。";
 "Server name override (optional)" = "服务器名称覆盖（可选）";
 "CA certificate secret (Base64 DER)" = "CA 证书密钥（Base64 DER）";
 "Client identity secret (Base64 PKCS#12)" = "客户端身份密钥（Base64 PKCS#12）";
@@ -449,7 +449,7 @@
 "Session publish" = "会话发布";
 "Publishes immediately while this session is connected." = "会话连接期间立即发布。";
 "Messages are queued in memory while reconnecting." = "重连期间消息会暂存在内存中。";
-"Change the endpoint to mqtts:// or mqtt+wss:// before enabling custom TLS settings." = "启用自定义 TLS 设置前，请先将端点改为 mqtts:// 或 mqtt+wss://。";
+"Change the endpoint to mqtts://, mqtt+wss://, or mqtt+quic:// before enabling custom TLS settings." = "启用自定义 TLS 设置前，请先将端点改为 mqtts://、mqtt+wss:// 或 mqtt+quic://。";
 "Publish message" = "发布消息";
 "QoS" = "服务质量";
 "Clear" = "清空";

@@ -60,12 +60,12 @@ struct MQTTConnectionEditorView: View {
       Section("TLS security") {
         Toggle("Use custom TLS settings", isOn: tlsEnabledBinding)
           .disabled(configuration.tls == nil && !endpoint.isEmpty && !endpointUsesTLS)
-        Text("Only applies to mqtts:// and mqtt+wss:// endpoints.")
+        Text("Only applies to mqtts://, mqtt+wss://, and mqtt+quic:// endpoints.")
           .font(.caption)
           .foregroundStyle(.secondary)
         if !endpoint.isEmpty && !endpointUsesTLS {
           Text(
-            "Change the endpoint to mqtts:// or mqtt+wss:// before enabling custom TLS settings."
+            "Change the endpoint to mqtts://, mqtt+wss://, or mqtt+quic:// before enabling custom TLS settings."
           )
           .font(.caption)
           .foregroundStyle(.orange)

@@ -16,7 +16,7 @@ be inspected, backed up, and versioned with Git.
 - SSE event sessions with reconnect, bounded buffering, and connection metadata
 - WebSocket sessions with text/binary frames, subprotocols, close metadata, and ping/pong
 - gRPC unary and server-streaming calls with local proto files or server reflection
-- MQTT 3.1.1/5.0 sessions over TCP/TLS and WebSocket/WSS with subscriptions, publish, custom CA,
+- MQTT 3.1.1/5.0 sessions over TCP/TLS, WebSocket/WSS, and QUIC with subscriptions, publish, custom CA,
   mTLS via Keychain references, bounded opt-in reconnect with optional in-memory publish queue,
   per-message assertions, filtering, and CSV/JSON export
 - cURL export/import and a local developer toolbox for JSON, JWT/Base64, Hash/HMAC, time/ID, URL,
@@ -74,7 +74,8 @@ A workspace is a directory containing `workspace.toml`, request collections, and
 environment files. Biu keeps local execution history and response captures under `.biu/`; that
 directory is ignored by Git by default.
 
-MQTT requests open a long-lived session. Configure subscriptions, an optional publish-on-connect
+MQTT requests open a long-lived session. Configure `mqtt://`, `mqtts://`, `mqtt+ws://`,
+`mqtt+wss://`, or `mqtt+quic://` endpoints, subscriptions, and an optional publish-on-connect
 message, Last Will, MQTT 5 session behavior, and optional TLS/PKCS#12 settings in the request file;
 certificate material must be stored in Keychain secrets. Once connected, the MQTT session panel can
 publish additional messages. Persistent sessions use `clean_session = false`; custom MQTT 5 expiry

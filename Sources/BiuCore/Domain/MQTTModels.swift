@@ -33,6 +33,7 @@ public enum MQTTEndpointTransport: String, CaseIterable, Hashable, Sendable {
   case tls = "mqtts"
   case webSocket = "mqtt+ws"
   case secureWebSocket = "mqtt+wss"
+  case quic = "mqtt+quic"
 
   public init?(scheme: String) {
     self.init(rawValue: scheme.lowercased())
@@ -44,6 +45,7 @@ public enum MQTTEndpointTransport: String, CaseIterable, Hashable, Sendable {
     case .tls: return 8883
     case .webSocket: return 8083
     case .secureWebSocket: return 8084
+    case .quic: return 14567
     }
   }
 
@@ -51,13 +53,14 @@ public enum MQTTEndpointTransport: String, CaseIterable, Hashable, Sendable {
     switch self {
     case .tcp, .tls: return false
     case .webSocket, .secureWebSocket: return true
+    case .quic: return false
     }
   }
 
   public var usesTLS: Bool {
     switch self {
     case .tcp, .webSocket: return false
-    case .tls, .secureWebSocket: return true
+    case .tls, .secureWebSocket, .quic: return true
     }
   }
 }
@@ -241,7 +244,8 @@ public struct MQTTRequestConfiguration: Codable, Hashable, Sendable {
     }
     if let tls {
       guard endpointTransport.usesTLS else {
-        throw BiuError.validation("MQTT TLS settings require mqtts:// or mqtt+wss://")
+        throw BiuError.validation(
+          "MQTT TLS settings require mqtts://, mqtt+wss://, or mqtt+quic://")
       }
       try Self.validateSecretReference(tls.caCertificate, name: "MQTT CA certificate")
       try Self.validateSecretReference(tls.clientIdentity, name: "MQTT client identity")
