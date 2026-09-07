@@ -304,6 +304,27 @@ final class DomainTests: XCTestCase {
     XCTAssertTrue(redacted.message.contains("<redacted>"))
   }
 
+  func testMQTTAssertionsEvaluateMessageFieldsAndJSONPayloads() {
+    let message = MQTTMessage(
+      direction: .incoming,
+      topic: "biu/events",
+      payload: Data(#"{"ok":true}"#.utf8),
+      qos: .atLeastOnce,
+      retain: true)
+    let assertions = [
+      Assertion(target: "topic", operatorName: "contains", value: "events"),
+      Assertion(target: "payload", operatorName: "contains", value: "true"),
+      Assertion(target: "json", path: "/ok", operatorName: "equals", value: "true"),
+      Assertion(target: "qos", operatorName: "equals", value: "1"),
+      Assertion(target: "retain", operatorName: "equals", value: "true"),
+    ]
+
+    let evaluations = AssertionEvaluator().evaluateMQTT(assertions, message: message)
+
+    XCTAssertEqual(evaluations.count, assertions.count)
+    XCTAssertTrue(evaluations.allSatisfy(\.passed))
+  }
+
   func testRequestPreparerUsesRuntimeOverrideAndWorkspaceFileBase() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }

@@ -3,6 +3,7 @@ import SwiftUI
 
 struct AssertionResultsView: View {
   let evaluations: [AssertionEvaluation]
+  @SwiftUI.Environment(\.locale) private var locale: Locale
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
@@ -19,7 +20,7 @@ struct AssertionResultsView: View {
                 "\(evaluation.assertion.target) · \(evaluation.assertion.operatorName)"
               )
               .font(.system(.body, design: .monospaced).weight(.semibold))
-              Text(evaluation.message)
+              Text(verbatim: localizedMessage(evaluation.message))
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
@@ -28,6 +29,31 @@ struct AssertionResultsView: View {
         }
       }
     }
+  }
+
+  private func localizedMessage(_ message: String) -> String {
+    let messagePrefix = "message "
+    if message.hasPrefix(messagePrefix), let separator = message.firstIndex(of: ":") {
+      let numberStart = message.index(message.startIndex, offsetBy: messagePrefix.count)
+      if let number = Int(message[numberStart..<separator]) {
+        let detailStart = message.index(after: separator)
+        let detail = message[detailStart...].trimmingCharacters(in: .whitespaces)
+        let format = String(localized: "Message %lld: %@", locale: locale)
+        return String(format: format, Int64(number), detail)
+      }
+    }
+
+    let passedPrefix = "passed for all "
+    let passedSuffix = " messages"
+    if message.hasPrefix(passedPrefix), message.hasSuffix(passedSuffix) {
+      let numberStart = message.index(message.startIndex, offsetBy: passedPrefix.count)
+      let numberEnd = message.index(message.endIndex, offsetBy: -passedSuffix.count)
+      if let number = Int(message[numberStart..<numberEnd]) {
+        let format = String(localized: "Passed for all %lld messages", locale: locale)
+        return String(format: format, Int64(number))
+      }
+    }
+    return message
   }
 }
 

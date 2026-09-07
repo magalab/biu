@@ -22,6 +22,35 @@ public struct AssertionEvaluation: Identifiable, Sendable, Equatable {
 public struct AssertionEvaluator: Sendable {
   public init() {}
 
+  /// Evaluates assertions against one incoming MQTT message.
+  ///
+  /// Supported targets are `topic`, `payload`, `json`, `qos`, and `retain`. A session service can
+  /// call this for every received message and aggregate the results for a long-lived session.
+  public func evaluateMQTT(
+    _ assertions: [Assertion], message: MQTTMessage
+  ) -> [AssertionEvaluation] {
+    assertions.map { assertion in
+      let target = assertion.target.lowercased()
+      if target == "json" {
+        return evaluate(
+          [assertion], statusCode: 0, headers: [:], body: message.payload
+        )[0]
+      }
+
+      let actual: String?
+      switch target {
+      case "topic": actual = message.topic
+      case "payload":
+        actual =
+          String(data: message.payload, encoding: .utf8) ?? message.payload.base64EncodedString()
+      case "qos": actual = message.qos.map { String($0.rawValue) }
+      case "retain": actual = String(message.retain)
+      default: actual = nil
+      }
+      return evaluateScalar(assertion, actual: actual)
+    }
+  }
+
   public func evaluate(
     _ assertions: [Assertion], statusCode: Int, headers: [String: String], body: Data,
     bodyIsTruncated: Bool = false
@@ -39,8 +68,7 @@ public struct AssertionEvaluator: Sendable {
       case "json" where bodyIsTruncated:
         actual = nil
       case "json":
-        actual = json.flatMap { value(at: assertion.path ?? "", in: $0) }.map(
-          String.init(describing:))
+        actual = json.flatMap { value(at: assertion.path ?? "", in: $0) }.flatMap(scalarString)
       default: actual = nil
       }
       let passed: Bool
@@ -61,6 +89,28 @@ public struct AssertionEvaluator: Sendable {
       }
       return AssertionEvaluation(assertion: assertion, passed: passed, message: message)
     }
+  }
+
+  private func evaluateScalar(_ assertion: Assertion, actual: String?) -> AssertionEvaluation {
+    let passed: Bool
+    switch assertion.operatorName.lowercased() {
+    case "equals": passed = actual == assertion.value
+    case "contains": passed = actual?.contains(assertion.value) == true
+    case "exists": passed = actual != nil
+    default: passed = false
+    }
+    let message =
+      passed
+      ? "passed"
+      : "expected \(assertion.operatorName) \(assertion.value), got \(actual ?? "<missing>")"
+    return AssertionEvaluation(assertion: assertion, passed: passed, message: message)
+  }
+
+  private func scalarString(_ value: Any) -> String? {
+    if let value = value as? Bool { return value ? "true" : "false" }
+    if let value = value as? String { return value }
+    if let value = value as? NSNumber { return value.stringValue }
+    return String(describing: value)
   }
 
   private func value(at pointer: String, in root: Any) -> Any? {

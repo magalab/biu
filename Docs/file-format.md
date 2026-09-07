@@ -51,8 +51,9 @@ is_binary = false
 For server reflection, set `schema_kind = "server_reflection"` and omit the local file fields.
 Disabled metadata rows are retained for editing but are not sent or validated.
 
-MQTT requests store their broker endpoint in `url` using the `mqtt://` or `mqtts://` scheme and
-their connection settings in `[mqtt]`. The table contains `protocol_version` (`3.1.1` or `5.0`),
+MQTT requests store their broker endpoint in `url` using one of the `mqtt://`, `mqtts://`,
+`mqtt+ws://`, or `mqtt+wss://` schemes and their connection settings in `[mqtt]`. The table contains
+`protocol_version` (`3.1.1` or `5.0`),
 `client_id`, `keep_alive_seconds` (1–65535 seconds), `clean_session`, and optional
 `session_expiry_seconds` and `username`/`password` values. `clean_session = false` requests a
 persistent session. With the current `swift-mqtt` 1.5.2 public API, persistent sessions use the
@@ -63,6 +64,19 @@ Subscriptions use repeated `[[mqtt.subscriptions]]` tables with stable `id`, `to
 `payload_encoding` (`utf8` or `base64`), `qos`, and `retain`. An optional `[mqtt.will]` table
 contains `topic`, `payload`, `payload_encoding`, and `retain`. Last Will QoS is currently fixed to
 QoS 0 by the current `swift-mqtt` 1.5.2 public API.
+
+An optional `[mqtt.tls]` table is valid only for `mqtts://` and `mqtt+wss://` endpoints. Its
+`server_name` field overrides the TLS SNI name when needed. `ca_certificate`, `client_identity`,
+and `client_identity_password` must be `{{secret:name}}` references resolved from Keychain
+secrets; the CA value is Base64-encoded DER and the client identity is Base64-encoded PKCS#12.
+The password is optional when the PKCS#12 archive uses an empty password. Certificate material is
+never stored inline in the request file or included in snapshots.
+
+An optional `[mqtt.reconnect]` table enables a bounded reconnect policy after an established
+connection is lost. `maximum_attempts` is limited to 1–10, the delays use capped exponential
+backoff, and `queue_publishes_while_reconnecting` can keep up to `maximum_queued_publishes` manual
+publishes in memory. Queued publishes are not persisted and are sent once after a connection is
+restored; a publish whose delivery result is uncertain is never retried automatically.
 
 For example:
 
@@ -78,6 +92,19 @@ clean_session = true
 session_expiry_seconds = 300
 username = "{{secret:mqtt_username}}"
 password = "{{secret:mqtt_password}}"
+
+[mqtt.tls]
+server_name = "broker.example.test"
+ca_certificate = "{{secret:mqtt_ca_der_base64}}"
+client_identity = "{{secret:mqtt_client_pkcs12_base64}}"
+client_identity_password = "{{secret:mqtt_client_pkcs12_password}}"
+
+[mqtt.reconnect]
+maximum_attempts = 3
+initial_delay_seconds = 1
+maximum_delay_seconds = 30
+queue_publishes_while_reconnecting = true
+maximum_queued_publishes = 20
 
 [[mqtt.subscriptions]]
 id = "00000000-0000-7000-8000-000000000001"
@@ -99,12 +126,13 @@ payload_encoding = "utf8"
 retain = true
 ```
 
-`mqtt://` defaults to port 1883 and `mqtts://` to 8883. The endpoint cannot contain URL
-credentials, query parameters, fragments, or a path other than `/`; HTTP headers, HTTP auth,
-and HTTP proxy settings do not apply. Enabled subscription filters must be non-empty, have no
-leading or trailing whitespace, and use `+` or `#` only as MQTT wildcard levels (`#` must be the
-final level). Enabled filters must also be unique. Disabled subscription rows are retained for
-editing and are not sent.
+`mqtt://` defaults to port 1883, `mqtts://` to 8883, `mqtt+ws://` to 8083, and `mqtt+wss://` to
+8084. TCP/TLS endpoints cannot contain a path other than `/`; WebSocket endpoints default to the
+`/mqtt` path when omitted and may use a broker-specific path. No endpoint may contain URL
+credentials, query parameters, or fragments; HTTP headers, HTTP auth, and HTTP proxy settings do not
+apply. Enabled subscription filters must be non-empty, have no leading or trailing whitespace, and
+use `+` or `#` only as MQTT wildcard levels (`#` must be the final level). Enabled filters must also
+be unique. Disabled subscription rows are retained for editing and are not sent.
 
 Variable references are resolved in the endpoint, client ID, credentials, subscription filters,
 publish topic/payload, and Last Will topic/payload before the MQTT adapter is called. Base64
@@ -114,6 +142,18 @@ session UI and execution history.
 MQTT requests do not use HTTP headers, HTTP authentication, query parameters, or HTTP bodies.
 The saved publish payload and credentials may contain variable or Keychain secret references;
 execution history stores only redacted MQTT metadata, never the message payload.
+
+Assertions are request-level `[[assertions]]` tables and use the same `id`, `target`, `path`,
+`operator`, and `value` fields as other protocols. MQTT sessions evaluate them for each incoming
+message. Supported targets are `topic`, `payload`, `json`, `qos`, and `retain`; `path` is used only
+for the `json` target as a JSON Pointer. `payload` compares UTF-8 text when the payload is valid
+UTF-8 and its Base64 representation otherwise. The session panel keeps the first failure and
+continues counting subsequent messages.
+
+The MQTT session panel can filter its bounded message list and export the currently visible,
+already-redacted rows as CSV or JSON. UTF-8 payloads use `payload_encoding = "utf8"`; binary
+payloads use `payload_encoding = "base64"`. Exported messages are not written to execution
+history.
 
 R1 rewrites only fields owned by the Biu schema. Unknown fields, comments, blank-line layout,
 and original field order are not currently guaranteed to survive a Builder save; this boundary

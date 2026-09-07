@@ -361,7 +361,6 @@ extension RequestTab {
       {
         return false
       }
-      if requestProtocol == .mqtt && tab == .tests { return false }
       return true
     }
   }

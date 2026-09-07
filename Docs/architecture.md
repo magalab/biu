@@ -40,8 +40,10 @@ selection changes use the same controlled selection path.
 
 `BiuCoreMQTT` owns the EMQX `swift-mqtt` adapter and exposes only prepared MQTT values and
 ordered session events to `BiuApp`; it does not leak third-party packet types into the editor.
-MQTT supports TCP/TLS endpoints, MQTT 3.1.1/5.0, subscriptions, publish, and bounded message
-display. The app resolves request/environment/Keychain variables before constructing the adapter;
+MQTT supports TCP/TLS and MQTT over WebSocket endpoints, MQTT 3.1.1/5.0, subscriptions, publish,
+and bounded message display. Endpoint schemes are `mqtt://`, `mqtts://`, `mqtt+ws://`, and
+`mqtt+wss://`; WebSocket paths are passed to the broker and default to `/mqtt`. The app resolves
+request/environment/Keychain variables before constructing the adapter;
 the session retains the resolved environment identity for production publish confirmation and
 redacts resolved broker, topic, payload, and error values before presentation or history storage.
 The event stream is bounded by both 1,000 events and 5 MiB of payload data; an individual payload
@@ -57,19 +59,35 @@ source and reason code when swift-mqtt exposes one. History stores only reason c
 counts, never property values; the live App service may retain the complete redacted property list
 for the current session panel.
 
+The prepared request carries the validated reconnect policy alongside the resolved connection
+values, so the service does not re-read retry behavior from the editable request after preparation.
 `MQTTSessionService` has a production default using `MQTTClientSession` and `KeychainSecretStore`,
 while tests can inject a transport factory and a secret lookup without touching a broker or the
-real Keychain. The adapter explicitly leaves swift-mqtt's retrier disabled, so the MVP has no
-automatic reconnect and never implicitly retries a publish. MQTT over WebSocket/QUIC, custom
-certificate trust configuration, and configured HTTP proxy support remain out of scope. MQTT
+real Keychain. The adapter explicitly leaves swift-mqtt's retrier disabled; when a request opts into
+the bounded reconnect policy, the session service owns the limited attempts and capped exponential
+backoff. It never implicitly retries a publish whose delivery result is uncertain. Optional manual
+publishes may be kept in a bounded in-memory queue while reconnecting, then sent once after a new
+connection is ready; if a queued publish fails during a flush, it is put back at the front of the
+queue and the failed connection consumes a reconnect attempt. An initial publish-on-connect
+failure is reported as a terminal session failure rather than retried, because the broker may
+have received the publish before its result became uncertain. MQTT custom CA trust and mutual TLS
+are configured through Keychain secret references; raw certificate material never enters TOML, snapshots, or history. MQTT over QUIC and
+configured HTTP proxy support remain out of scope. MQTT
 requests can configure an MQTT Last Will and MQTT 5 session expiry. A clean session requests a new
 session; a persistent session resumes by client ID and uses the maximum expiry supported by the
 current swift-mqtt API. A custom MQTT 5 expiry is available for clean-start sessions. The public
 swift-mqtt 1.5.2 API exposes Last Will QoS as QoS 0, so Biu does not present an unsupported Will QoS
 control in the editor.
 
+MQTT request assertions are evaluated by `MQTTSessionService` for every incoming message and are
+aggregated for the lifetime of the session. The supported message targets are topic, UTF-8/raw
+Base64 payload, JSON Pointer, QoS, and retain; the first failure is retained while later messages
+continue to be counted. The session panel filters the bounded, already-redacted message buffer
+and exports the visible rows as CSV or JSON. Text payloads are exported as UTF-8 and binary
+payloads as Base64; export does not read raw payloads or bypass the service redaction boundary.
+
 The session service intentionally keeps three related but distinct outcomes. `MQTTSessionState`
-is the internal lifecycle (`idle`, `connecting`, `connected`, `subscribed`, `stopping`, or
+is the internal lifecycle (`idle`, `connecting`, `reconnecting`, `connected`, `subscribed`, `stopping`, or
 `failed`); `MQTTSessionStatus` is the user-facing status text such as `subscribing`, `published`,
 or `received`; and execution history stores terminal strings such as `completed`, `cancelled`,
 or `failed`. A normal broker close ends in `idle`/`disconnected`, while an explicit stop records a
@@ -117,6 +135,6 @@ one transaction. It never reuses `LocalDatabase` migrations for user-selected fi
 SSE, WebSocket, and MQTT are separate session transports layered beside the R1 HTTP path. Their
 services own the networking tasks and their session panels expose protocol-specific metadata;
 they must not widen the R1 HTTP model by pretending persistent sessions are ordinary responses.
-SSE core, WebSocket first-stage support, and MQTT TCP/TLS support are implemented. gRPC supports unary and
-server-streaming calls with local proto files or server reflection; client-streaming and
+SSE core, WebSocket support, and MQTT TCP/TLS/WebSocket support are implemented. gRPC supports unary
+and server-streaming calls with local proto files or server reflection; client-streaming and
 bidirectional-streaming calls remain unsupported by the current execution UI.

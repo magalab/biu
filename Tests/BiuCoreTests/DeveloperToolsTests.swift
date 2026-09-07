@@ -166,8 +166,29 @@ final class DeveloperToolsTests: XCTestCase {
     XCTAssertEqual(webSocket.protocolName, RequestProtocol.websocket.rawValue)
     XCTAssertEqual(webSocket.requestProtocol, .websocket)
 
-    let mqtt = try CurlImporter.parse("curl mqtt://broker.example.test/topic")
+    let mqtt = try CurlImporter.parse("curl mqtt://broker.example.test:1883")
     XCTAssertEqual(mqtt.protocolName, RequestProtocol.mqtt.rawValue)
     XCTAssertEqual(mqtt.requestProtocol, .mqtt)
+    XCTAssertNotNil(mqtt.mqtt)
+    XCTAssertTrue(mqtt.headers.isEmpty)
+
+    let mqttWebSocket = try CurlImporter.parse(
+      "curl mqtt+wss://broker.example.test:8084/mqtt")
+    XCTAssertEqual(mqttWebSocket.protocolName, RequestProtocol.mqtt.rawValue)
+    XCTAssertEqual(mqttWebSocket.requestProtocol, .mqtt)
+    XCTAssertNotNil(mqttWebSocket.mqtt)
+  }
+
+  func testCurlImporterMapsMQTTPublishAndCredentialsIntoConnectionSettings() throws {
+    let request = try CurlImporter.parse(
+      "curl --user alice:secret --data-raw '{\"ok\":true}' mqtt+wss://broker.example.test:8084/mqtt"
+    )
+
+    XCTAssertEqual(request.method, .get)
+    XCTAssertEqual(request.mqtt?.username, "alice")
+    XCTAssertEqual(request.mqtt?.password, "secret")
+    XCTAssertEqual(request.mqtt?.publish?.payload, #"{"ok":true}"#)
+    XCTAssertEqual(request.body, .none)
+    XCTAssertTrue(request.headers.isEmpty)
   }
 }

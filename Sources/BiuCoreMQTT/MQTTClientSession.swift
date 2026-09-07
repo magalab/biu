@@ -1,6 +1,7 @@
 import BiuCore
 import Foundation
 import MQTT
+import Security
 import os.lock
 
 public enum MQTTTransportStatus: Sendable, Equatable {
@@ -85,7 +86,8 @@ public struct MQTTSubscriptionResult: Sendable, Hashable, Identifiable {
 /// Adapts EMQX swift-mqtt's delegate and Promise APIs to an async event stream.
 ///
 /// The client is deliberately kept behind this target so SwiftUI and BiuCore do not depend on
-/// the third-party MQTT packet types. It also leaves TLS verification at the system default.
+/// the third-party MQTT packet types. TLS uses the system trust chain by default and can accept
+/// a caller-provided CA or client identity without exposing Security framework types publicly.
 public final class MQTTClientSession: MQTTSessionTransport, @unchecked Sendable {
   public let events: MQTTEventStream
 
@@ -102,7 +104,8 @@ public final class MQTTClientSession: MQTTSessionTransport, @unchecked Sendable 
   }
 
   public convenience init(prepared: PreparedMQTTRequest, timeout: TimeInterval = 30) throws {
-    try self.init(prepared: prepared, timeout: timeout, tlsOptions: nil)
+    try self.init(
+      prepared: prepared, timeout: timeout, tlsOptions: Self.makeTLSOptions(for: prepared.tls))
   }
 
   init(
@@ -114,20 +117,31 @@ public final class MQTTClientSession: MQTTSessionTransport, @unchecked Sendable 
     guard prepared.keepAliveSeconds > 0 else {
       throw BiuError.unsupported("MQTT keep-alive 0 is not supported by swift-mqtt")
     }
-    let portValue =
-      prepared.endpoint.port
-      ?? (prepared.endpoint.scheme?.lowercased() == "mqtt" ? 1883 : 8883)
+    guard let scheme = prepared.endpoint.scheme,
+      let endpointTransport = MQTTEndpointTransport(scheme: scheme)
+    else {
+      throw BiuError.validation(
+        "MQTT endpoint must use mqtt://, mqtts://, mqtt+ws://, or mqtt+wss://")
+    }
+    guard prepared.tls == nil || endpointTransport.usesTLS else {
+      throw BiuError.validation("MQTT TLS settings require mqtts:// or mqtt+wss://")
+    }
+    let portValue = prepared.endpoint.port ?? endpointTransport.defaultPort
     guard (1...65_535).contains(portValue), let port = UInt16(exactly: portValue) else {
       throw BiuError.validation("MQTT endpoint port must be between 1 and 65535")
     }
     let endpoint: Endpoint
-    switch prepared.endpoint.scheme?.lowercased() {
-    case "mqtt":
+    switch endpointTransport {
+    case .tcp:
       endpoint = .tcp(host: host, port: port)
-    case "mqtts":
+    case .tls:
       endpoint = .tls(host: host, port: port, tls: tlsOptions)
-    default:
-      throw BiuError.validation("MQTT endpoint must use mqtt:// or mqtts://")
+    case .webSocket:
+      endpoint = .ws(host: Self.webSocketHost(host), port: port, path: Self.webSocketPath(prepared))
+    case .secureWebSocket:
+      endpoint = .wss(
+        host: Self.webSocketHost(host), port: port, path: Self.webSocketPath(prepared),
+        tls: tlsOptions)
     }
 
     switch prepared.protocolVersion {
@@ -138,8 +152,8 @@ public final class MQTTClientSession: MQTTSessionTransport, @unchecked Sendable 
     }
     self.prepared = prepared
     self.timeout = timeout.isFinite && timeout > 0 ? timeout : 30
-    // The MVP owns reconnect policy at the session layer. Do not allow a future
-    // swift-mqtt default to reconnect behind the service and duplicate publishes.
+    // The Biu session service owns reconnect policy. Do not allow swift-mqtt's
+    // default retrier to reconnect behind the service and duplicate publishes.
     client.stopRetrier()
     let stream = MQTTEventStream()
     events = stream
@@ -154,6 +168,53 @@ public final class MQTTClientSession: MQTTSessionTransport, @unchecked Sendable 
 
   deinit {
     eventStream.finish()
+  }
+
+  private static func makeTLSOptions(
+    for configuration: PreparedMQTTTLSConfiguration?
+  ) throws -> TLSOptions? {
+    guard let configuration else { return nil }
+    var options = TLSOptions()
+    options.serverName = configuration.serverName
+    if let caCertificate = configuration.caCertificate {
+      guard SecCertificateCreateWithData(nil, caCertificate as CFData) != nil else {
+        throw BiuError.validation("MQTT CA certificate is not a valid DER certificate")
+      }
+      options.trust = .trustBlock { trust in
+        guard let certificate = SecCertificateCreateWithData(nil, caCertificate as CFData) else {
+          return false
+        }
+        SecTrustSetAnchorCertificates(trust, [certificate] as CFArray)
+        SecTrustSetAnchorCertificatesOnly(trust, true)
+        var error: CFError?
+        return SecTrustEvaluateWithError(trust, &error)
+      }
+    }
+    if let clientIdentity = configuration.clientIdentity {
+      do {
+        options.credential = try TLSOptions.Credential.create(
+          from: clientIdentity, passwd: configuration.clientIdentityPassword ?? "")
+      } catch {
+        throw BiuError.validation("MQTT client identity is not a valid PKCS#12 archive")
+      }
+    }
+    return options
+  }
+
+  private static func webSocketHost(_ host: String) -> String {
+    guard host.contains(":"), !host.hasPrefix("[") else { return host }
+    return "[\(host)]"
+  }
+
+  private static func webSocketPath(_ request: PreparedMQTTRequest) -> String {
+    guard
+      let encodedPath = URLComponents(
+        url: request.endpoint, resolvingAgainstBaseURL: false
+      )?.percentEncodedPath, !encodedPath.isEmpty
+    else {
+      return "/mqtt"
+    }
+    return encodedPath
   }
 
   public func connect() async throws -> MQTTConnectionDetails {

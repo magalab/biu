@@ -129,6 +129,7 @@ struct RequestEditorTabContentView: View {
   private var assertionsEditor: some View {
     RequestAssertionsEditor(
       assertions: $requestAssertions,
+      requestProtocol: requestProtocol,
       defaultStatusCode: RequestAssertionsEditor.defaultStatusCode(for: requestProtocol))
   }
 
@@ -202,7 +203,7 @@ struct RequestEditorTabContentView: View {
 
   private var mqttConnectionEditor: some View {
     MQTTConnectionEditorView(
-      configuration: $mqtt, queryParameters: $queryParameters, surface: surface,
+      configuration: $mqtt, queryParameters: $queryParameters, endpoint: url, surface: surface,
       onDeleteAllQueryParameters: onDeleteAllQueryParameters)
   }
 

@@ -3,6 +3,97 @@ import XCTest
 @testable import BiuCore
 
 final class MQTTModelsTests: XCTestCase {
+  func testMQTTEndpointTransportsExposeSchemesPortsAndSecurity() {
+    XCTAssertEqual(MQTTEndpointTransport(scheme: "MQTT+WSS"), .secureWebSocket)
+    XCTAssertEqual(MQTTEndpointTransport.webSocket.defaultPort, 8083)
+    XCTAssertEqual(MQTTEndpointTransport.secureWebSocket.defaultPort, 8084)
+    XCTAssertTrue(MQTTEndpointTransport.webSocket.usesWebSocket)
+    XCTAssertTrue(MQTTEndpointTransport.secureWebSocket.usesTLS)
+    XCTAssertFalse(MQTTEndpointTransport.tcp.usesWebSocket)
+    XCTAssertNil(MQTTEndpointTransport(scheme: "http"))
+  }
+
+  func testMQTTWebSocketEndpointValidationAcceptsDefaultAndCustomPaths() throws {
+    let configuration = MQTTRequestConfiguration(
+      subscriptions: [MQTTSubscription(topicFilter: "events/#")], publish: nil)
+    try configuration.validate(endpoint: "mqtt+ws://localhost")
+    try configuration.validate(endpoint: "mqtt+wss://localhost:9443/mqtt/v5")
+  }
+
+  func testMQTTValidationRejectsPathsOnTCPAndTLSEndpoints() {
+    let configuration = MQTTRequestConfiguration(subscriptions: [], publish: nil)
+    for endpoint in ["mqtt://localhost/mqtt", "mqtts://localhost:8883/mqtt"] {
+      XCTAssertThrowsError(try configuration.validate(endpoint: endpoint)) { error in
+        XCTAssertEqual(
+          (error as? BiuError)?.localizedDescription,
+          "MQTT TCP/TLS endpoints cannot contain a path; use an MQTT WebSocket endpoint for paths"
+        )
+      }
+    }
+  }
+
+  func testMQTTTLSConfigurationUsesSecretReferencesAndPreparesKeychainData() throws {
+    let caCertificate = Data([1, 2, 3]).base64EncodedString()
+    let clientIdentity = Data([4, 5, 6]).base64EncodedString()
+    let configuration = MQTTRequestConfiguration(
+      subscriptions: [MQTTSubscription(topicFilter: "events/#")], publish: nil,
+      tls: MQTTTLSConfiguration(
+        serverName: "broker.example.test", caCertificate: "{{secret:mqtt-ca}}",
+        clientIdentity: "{{secret:mqtt-identity}}",
+        clientIdentityPassword: "{{secret:mqtt-identity-password}}"))
+
+    let prepared = try configuration.prepared(
+      endpoint: "mqtt+wss://broker.example.test:8443/mqtt",
+      secretLookup: { name in
+        [
+          "mqtt-ca": caCertificate,
+          "mqtt-identity": clientIdentity,
+          "mqtt-identity-password": "password",
+        ][name]
+      })
+
+    XCTAssertEqual(prepared.tls?.serverName, "broker.example.test")
+    XCTAssertEqual(prepared.tls?.caCertificate, Data([1, 2, 3]))
+    XCTAssertEqual(prepared.tls?.clientIdentity, Data([4, 5, 6]))
+    XCTAssertEqual(prepared.tls?.clientIdentityPassword, "password")
+  }
+
+  func testMQTTTLSConfigurationRejectsInlineMaterialAndInsecureEndpoints() {
+    let inline = MQTTRequestConfiguration(
+      subscriptions: [MQTTSubscription(topicFilter: "events/#")], publish: nil,
+      tls: MQTTTLSConfiguration(caCertificate: "AQID"))
+    XCTAssertThrowsError(try inline.validate(endpoint: "mqtt+wss://localhost/mqtt"))
+
+    let insecure = MQTTRequestConfiguration(
+      subscriptions: [MQTTSubscription(topicFilter: "events/#")], publish: nil,
+      tls: MQTTTLSConfiguration(caCertificate: "{{secret:mqtt-ca}}"))
+    XCTAssertThrowsError(try insecure.validate(endpoint: "mqtt+ws://localhost/mqtt"))
+  }
+
+  func testMQTTReconnectConfigurationUsesBoundedExponentialBackoff() {
+    let configuration = MQTTReconnectConfiguration(
+      maximumAttempts: 4, initialDelaySeconds: 2, maximumDelaySeconds: 5,
+      queuePublishesWhileReconnecting: true, maximumQueuedPublishes: 7)
+
+    XCTAssertEqual(configuration.delay(for: 1), 2)
+    XCTAssertEqual(configuration.delay(for: 2), 4)
+    XCTAssertEqual(configuration.delay(for: 3), 5)
+    XCTAssertEqual(configuration.delay(for: 0), 2)
+
+    for invalid in [
+      MQTTReconnectConfiguration(maximumAttempts: 0),
+      MQTTReconnectConfiguration(initialDelaySeconds: 0),
+      MQTTReconnectConfiguration(initialDelaySeconds: 10, maximumDelaySeconds: 5),
+      MQTTReconnectConfiguration(maximumQueuedPublishes: 101),
+    ] {
+      XCTAssertThrowsError(
+        try MQTTRequestConfiguration(
+          subscriptions: [MQTTSubscription(topicFilter: "events/#")], publish: nil,
+          reconnect: invalid
+        ).validate(endpoint: "mqtt://localhost:1883"))
+    }
+  }
+
   func testMQTTRequestRoundTripPreservesConnectionAndMessages() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -24,7 +115,10 @@ final class MQTTModelsTests: XCTestCase {
         qos: .exactlyOnce, retain: true),
       will: MQTTWillConfiguration(
         topic: "devices/one/status", payload: "b2ZmbGluZQ==", payloadEncoding: .base64,
-        retain: true))
+        retain: true),
+      reconnect: MQTTReconnectConfiguration(
+        maximumAttempts: 4, initialDelaySeconds: 2, maximumDelaySeconds: 5,
+        queuePublishesWhileReconnecting: true, maximumQueuedPublishes: 7))
     let request = RequestDocument(
       name: "Telemetry", protocolName: "mqtt", url: "mqtts://broker.example.test:8883",
       mqtt: configuration)
@@ -51,6 +145,7 @@ final class MQTTModelsTests: XCTestCase {
   }
 
   func testPrepareMQTTResolvesSessionExpiryAndLastWill() throws {
+    let reconnect = MQTTReconnectConfiguration(maximumAttempts: 4)
     let configuration = MQTTRequestConfiguration(
       protocolVersion: .v5,
       cleanSession: true,
@@ -58,7 +153,8 @@ final class MQTTModelsTests: XCTestCase {
       subscriptions: [],
       publish: nil,
       will: MQTTWillConfiguration(
-        topic: "devices/{{device}}/status", payload: "{{secret:will}}", retain: true))
+        topic: "devices/{{device}}/status", payload: "{{secret:will}}", retain: true),
+      reconnect: reconnect)
 
     let prepared = try configuration.prepared(
       endpoint: "mqtt://broker.example.test:1883",
@@ -70,6 +166,7 @@ final class MQTTModelsTests: XCTestCase {
     XCTAssertEqual(prepared.will?.payload, Data("offline".utf8))
     XCTAssertTrue(prepared.will?.isSensitive == true)
     XCTAssertTrue(prepared.will?.retain == true)
+    XCTAssertEqual(prepared.reconnect, reconnect)
   }
 
   func testMQTTValidationRejectsInvalidLastWillPayload() {

@@ -24,10 +24,15 @@ final class UITests: XCTestCase {
       sessionExpirySeconds: 300,
       will: MQTTWillConfiguration(topic: "biu/status", payload: "offline"))
     let view = MQTTConnectionEditorView(
-      configuration: .constant(configuration), queryParameters: .constant([]), surface: .black,
+      configuration: .constant(configuration), queryParameters: .constant([]),
+      endpoint: "mqtts://broker.example.test:8883", surface: .black,
       onDeleteAllQueryParameters: {})
 
     _ = view.body
+  }
+
+  func testMQTTRequestTabsExposeAssertions() {
+    XCTAssertTrue(RequestTab.visibleTabs(for: .mqtt, method: .get).contains(.tests))
   }
 
   func testSQLiteLabLaunchStateSupportsRepeatedOpenRequests() {
@@ -85,7 +90,7 @@ final class UITests: XCTestCase {
       [.params, .body, .headers, .variables, .tests])
     XCTAssertEqual(
       RequestTab.visibleTabs(for: .mqtt, method: .get),
-      [.params, .body, .headers, .variables])
+      [.params, .body, .headers, .variables, .tests])
   }
 
   func testWorkspaceSidebarKeepsWorkspaceOrderStable() {
@@ -172,6 +177,12 @@ final class UITests: XCTestCase {
     XCTAssertEqual(
       MQTTSessionStatus.publishFailed("connection refused").summary,
       "Publish failed: connection refused")
+    XCTAssertEqual(
+      MQTTSessionStatus.reconnecting(attempt: 2, delay: 1).summary,
+      "Reconnecting · attempt 2 · 1.0s")
+    XCTAssertEqual(
+      MQTTSessionStatus.publishQueued(count: 2).summary,
+      "Queued · 2 messages")
   }
 
   func testHTTPAssertionDefaultStatusIs200() {

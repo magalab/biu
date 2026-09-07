@@ -115,7 +115,7 @@ public enum CurlImporter {
         + queryItems.map {
           URLQueryItem(name: $0.name, value: $0.value)
         }
-      return makeDocument(
+      return try makeDocument(
         url: components.string ?? url, method: method ?? .get, headers: headers,
         auth: basicCredentials.map {
           AuthDefinition(kind: "basic", username: $0.username, password: $0.password)
@@ -148,7 +148,7 @@ public enum CurlImporter {
     }
 
     let resolvedMethod = method ?? (hasBody ? .post : .get)
-    return makeDocument(
+    return try makeDocument(
       url: url, method: resolvedMethod, headers: headers,
       auth: basicCredentials.map {
         AuthDefinition(kind: "basic", username: $0.username, password: $0.password)
@@ -158,12 +158,48 @@ public enum CurlImporter {
   private static func makeDocument(
     url: String, method: HTTPMethod, headers: [HeaderField], auth: AuthDefinition?,
     body: RequestBody
-  ) -> RequestDocument {
+  ) throws -> RequestDocument {
     let parsed = URL(string: url)
     let host = parsed?.host ?? "request"
     let path = parsed?.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) ?? ""
     let name = path.isEmpty ? host : "\(host) / \(path.split(separator: "/").last ?? "request")"
     let requestProtocol = protocolFor(url: url, headers: headers)
+    if requestProtocol == .mqtt {
+      guard headers.isEmpty else {
+        throw DeveloperToolError.unsupported("MQTT imports do not support HTTP headers.")
+      }
+      guard let parsed, let scheme = parsed.scheme,
+        let transport = MQTTEndpointTransport(scheme: scheme), parsed.query == nil,
+        parsed.fragment == nil
+      else {
+        throw DeveloperToolError.invalidURL(url)
+      }
+      guard transport.usesWebSocket || parsed.path.isEmpty || parsed.path == "/" else {
+        throw DeveloperToolError.unsupported(
+          "MQTT TCP/TLS endpoints cannot contain a topic path; use the MQTT connection settings."
+        )
+      }
+
+      let publish: MQTTPublishConfiguration?
+      switch body {
+      case .none:
+        publish = nil
+      case .json(let payload):
+        publish = MQTTPublishConfiguration(payload: payload)
+      case .form, .multipart:
+        throw DeveloperToolError.unsupported(
+          "Only JSON MQTT publish payloads can be imported from cURL."
+        )
+      }
+      let username = auth?.kind == "basic" ? auth?.username : nil
+      let password = auth?.kind == "basic" ? auth?.password : nil
+      return RequestDocument(
+        name: name, protocolName: requestProtocol.rawValue, method: .get, url: url,
+        headers: [], auth: AuthDefinition(), body: .none,
+        mqtt: MQTTRequestConfiguration(
+          username: username, password: password,
+          subscriptions: [MQTTSubscription(topicFilter: "biu/events")], publish: publish))
+    }
     return RequestDocument(
       name: name, protocolName: requestProtocol.rawValue, method: method, url: url,
       headers: headers,
@@ -173,7 +209,7 @@ public enum CurlImporter {
   private static func protocolFor(url: String, headers: [HeaderField]) -> RequestProtocol {
     switch URL(string: url)?.scheme?.lowercased() {
     case "ws", "wss": return .websocket
-    case "mqtt", "mqtts": return .mqtt
+    case "mqtt", "mqtts", "mqtt+ws", "mqtt+wss": return .mqtt
     default:
       let isServerSentEvents = headers.contains {
         $0.name.caseInsensitiveCompare("Accept") == .orderedSame

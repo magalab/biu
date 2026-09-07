@@ -178,6 +178,67 @@ final class MQTTSessionServiceTests: XCTestCase {
     XCTAssertEqual(service.lastDisconnectDetails?.reason?.name, "Session taken over")
   }
 
+  func testSessionServiceAggregatesMQTTAssertionsAcrossIncomingMessages() async {
+    let factory = FakeMQTTTransportFactory()
+    let service = MQTTSessionService(
+      transportFactory: { prepared, _ in factory.make(for: prepared) },
+      keychainSecretLookup: { _, _, _ in nil })
+    let assertions = [
+      Assertion(target: "topic", operatorName: "contains", value: "expected"),
+      Assertion(target: "json", path: "/ok", operatorName: "equals", value: "true"),
+    ]
+    service.start(
+      request: Self.makeRequest(topic: "biu/assertions", assertions: assertions),
+      environment: nil, environmentName: "", manifest: nil, workspaceRoot: nil, proxy: nil,
+      timeout: 1)
+    await waitUntil { service.state == .subscribed }
+
+    guard let transport = factory.transport(at: 0) else {
+      return XCTFail("The transport was not created")
+    }
+    transport.emit(
+      .message(
+        BiuCore.MQTTMessage(
+          direction: .incoming, topic: "biu/expected", payload: Data(#"{"ok":true}"#.utf8))))
+    transport.emit(
+      .message(
+        BiuCore.MQTTMessage(
+          direction: .incoming, topic: "biu/other", payload: Data(#"{"ok":true}"#.utf8))))
+    await waitUntil { service.assertionMessageCount == 2 }
+
+    XCTAssertEqual(service.assertionEvaluations.count, 2)
+    XCTAssertFalse(service.assertionEvaluations[0].passed)
+    XCTAssertTrue(service.assertionEvaluations[0].message.contains("message 2"))
+    XCTAssertTrue(service.assertionEvaluations[1].passed)
+
+    service.stop()
+    await waitUntil { transport.disconnectCount == 1 }
+  }
+
+  func testSessionServiceRejectsDuplicateMQTTAssertionIDsWithoutCrashing() async {
+    let factory = FakeMQTTTransportFactory()
+    let service = MQTTSessionService(
+      transportFactory: { prepared, _ in factory.make(for: prepared) },
+      keychainSecretLookup: { _, _, _ in nil })
+    let assertionID = UUID()
+    let assertions = [
+      Assertion(id: assertionID, target: "topic", operatorName: "exists", value: ""),
+      Assertion(id: assertionID, target: "payload", operatorName: "exists", value: ""),
+    ]
+
+    service.start(
+      request: Self.makeRequest(topic: "biu/duplicate-assertions", assertions: assertions),
+      environment: nil, environmentName: "", manifest: nil, workspaceRoot: nil, proxy: nil,
+      timeout: 1)
+    await waitUntil { service.state == .failed }
+
+    guard case .failed(let message) = service.status else {
+      return XCTFail("Expected duplicate assertion IDs to be rejected")
+    }
+    XCTAssertTrue(message.contains("unique IDs"))
+    XCTAssertNil(factory.transport(at: 0))
+  }
+
   func testSessionServiceRecordsTransportAndAppDropsAndStopsTransport() async {
     let factory = FakeMQTTTransportFactory(
       maximumEvents: 16, maximumBytes: 6 * 1024 * 1024)
@@ -232,12 +293,149 @@ final class MQTTSessionServiceTests: XCTestCase {
     XCTAssertEqual(service.state, .idle)
   }
 
-  private static func makeRequest(topic: String) -> RequestDocument {
+  func testSessionServiceReconnectsAndFlushesBoundedQueuedPublishes() async {
+    let factory = FakeMQTTTransportFactory()
+    let service = MQTTSessionService(
+      transportFactory: { prepared, _ in factory.make(for: prepared) },
+      keychainSecretLookup: { _, _, _ in nil })
+    let reconnect = MQTTReconnectConfiguration(
+      maximumAttempts: 1, initialDelaySeconds: 1, maximumDelaySeconds: 1,
+      queuePublishesWhileReconnecting: true, maximumQueuedPublishes: 1)
+
+    service.start(
+      request: Self.makeRequest(topic: "biu/reconnect", reconnect: reconnect), environment: nil,
+      environmentName: "", manifest: nil, workspaceRoot: nil, proxy: nil, timeout: 1)
+    await waitUntil { service.state == .subscribed }
+
+    guard let firstTransport = factory.transport(at: 0) else {
+      return XCTFail("The first transport was not created")
+    }
+    firstTransport.emit(.status(.closed))
+    await waitUntil { service.state == .reconnecting }
+    XCTAssertTrue(service.canPublish)
+
+    service.composerTopic = "biu/reconnect/manual"
+    service.composerPayload = "queued"
+    service.publishComposerMessage()
+    XCTAssertEqual(service.status, .publishQueued(count: 1))
+    XCTAssertEqual(firstTransport.publishedMessages.count, 0)
+
+    await waitUntil { factory.transport(at: 1) != nil }
+    guard let secondTransport = factory.transport(at: 1) else {
+      return XCTFail("The reconnect transport was not created")
+    }
+    await waitUntil { service.state == .subscribed }
+    await waitUntil { secondTransport.publishedMessages.count == 1 }
+
+    XCTAssertEqual(secondTransport.publishedMessages.first?.topic, "biu/reconnect/manual")
+    XCTAssertEqual(secondTransport.publishedMessages.first?.payload, Data("queued".utf8))
+    XCTAssertEqual(service.status, .published)
+
+    service.stop()
+    await waitUntil { secondTransport.disconnectCount == 1 }
+  }
+
+  func testSessionServiceRequeuesAFlushFailureAndSendsItAfterTheNextReconnect() async {
+    let factory = FakeMQTTTransportFactory(failFirstPublishOnTransportIndex: 1)
+    let service = MQTTSessionService(
+      transportFactory: { prepared, _ in factory.make(for: prepared) },
+      keychainSecretLookup: { _, _, _ in nil })
+    let reconnect = MQTTReconnectConfiguration(
+      maximumAttempts: 2, initialDelaySeconds: 1, maximumDelaySeconds: 1,
+      queuePublishesWhileReconnecting: true, maximumQueuedPublishes: 1)
+
+    service.start(
+      request: Self.makeRequest(topic: "biu/reconnect-flush", reconnect: reconnect),
+      environment: nil, environmentName: "", manifest: nil, workspaceRoot: nil, proxy: nil,
+      timeout: 1)
+    await waitUntil { service.state == .subscribed }
+    guard let firstTransport = factory.transport(at: 0) else {
+      return XCTFail("The first transport was not created")
+    }
+
+    firstTransport.emit(.status(.closed))
+    await waitUntil { service.state == .reconnecting }
+    service.composerTopic = "biu/reconnect-flush/manual"
+    service.composerPayload = "requeued"
+    service.publishComposerMessage()
+    XCTAssertEqual(service.status, .publishQueued(count: 1))
+
+    await waitUntil { factory.transport(at: 2) != nil }
+    guard let failedTransport = factory.transport(at: 1),
+      let recoveredTransport = factory.transport(at: 2)
+    else {
+      return XCTFail("Expected the failed and recovered reconnect transports")
+    }
+    XCTAssertTrue(failedTransport.publishedMessages.isEmpty)
+    await waitUntil { recoveredTransport.publishedMessages.count == 1 }
+    XCTAssertEqual(recoveredTransport.publishedMessages.first?.topic, "biu/reconnect-flush/manual")
+    XCTAssertEqual(recoveredTransport.publishedMessages.first?.payload, Data("requeued".utf8))
+
+    service.stop()
+    await waitUntil { recoveredTransport.disconnectCount == 1 }
+  }
+
+  func testSessionServiceFailsExplicitlyWhenInitialPublishFails() async {
+    let factory = FakeMQTTTransportFactory(failFirstPublishOnTransportIndex: 0)
+    let service = MQTTSessionService(
+      transportFactory: { prepared, _ in factory.make(for: prepared) },
+      keychainSecretLookup: { _, _, _ in nil })
+
+    service.start(
+      request: Self.makeRequest(
+        topic: "biu/initial-publish", publish: MQTTPublishConfiguration(payload: "initial")),
+      environment: nil, environmentName: "", manifest: nil, workspaceRoot: nil, proxy: nil,
+      timeout: 1)
+    await waitUntil { service.state == .failed }
+
+    guard case .failed(let message) = service.status else {
+      return XCTFail("Expected an explicit initial publish failure")
+    }
+    XCTAssertTrue(message.contains("simulated publish failure"))
+    XCTAssertNil(factory.transport(at: 1))
+  }
+
+  func testSessionServiceStopsAfterTheConfiguredReconnectAttemptLimit() async {
+    let factory = FakeMQTTTransportFactory(failReconnectConnections: true)
+    let service = MQTTSessionService(
+      transportFactory: { prepared, _ in factory.make(for: prepared) },
+      keychainSecretLookup: { _, _, _ in nil })
+    let reconnect = MQTTReconnectConfiguration(
+      maximumAttempts: 1, initialDelaySeconds: 1, maximumDelaySeconds: 1)
+
+    service.start(
+      request: Self.makeRequest(topic: "biu/reconnect-limit", reconnect: reconnect),
+      environment: nil, environmentName: "", manifest: nil, workspaceRoot: nil, proxy: nil,
+      timeout: 1)
+    await waitUntil { service.state == .subscribed }
+    guard let firstTransport = factory.transport(at: 0) else {
+      return XCTFail("The first transport was not created")
+    }
+
+    firstTransport.emit(.status(.closed))
+    await waitUntil { service.state == .failed }
+    guard case .failed(let message) = service.status else {
+      return XCTFail("Expected the session to report the reconnect failure")
+    }
+    XCTAssertTrue(message.contains("simulated reconnect failure"))
+    guard let reconnectTransport = factory.transport(at: 1) else {
+      return XCTFail("The reconnect transport was not created")
+    }
+    XCTAssertEqual(reconnectTransport.disconnectCount, 1)
+    XCTAssertNil(factory.transport(at: 2))
+  }
+
+  private static func makeRequest(
+    topic: String, reconnect: MQTTReconnectConfiguration? = nil,
+    assertions: [Assertion] = [], publish: MQTTPublishConfiguration? = nil
+  ) -> RequestDocument {
     RequestDocument(
       name: "MQTT test", protocolName: "mqtt", url: "mqtt://broker.example:1883",
+      assertions: assertions,
       mqtt: MQTTRequestConfiguration(
         clientID: "test-client",
-        subscriptions: [MQTTSubscription(topicFilter: topic)], publish: nil))
+        subscriptions: [MQTTSubscription(topicFilter: topic)], publish: publish,
+        reconnect: reconnect))
   }
 
   private func waitUntil(
@@ -245,7 +443,7 @@ final class MQTTSessionServiceTests: XCTestCase {
     file: StaticString = #filePath,
     line: UInt = #line
   ) async {
-    for _ in 0..<100 {
+    for _ in 0..<500 {
       if condition() { return }
       try? await Task.sleep(nanoseconds: 10_000_000)
     }
@@ -258,6 +456,8 @@ private final class FakeMQTTTransportFactory: @unchecked Sendable {
   private let maximumEvents: Int
   private let maximumBytes: Int
   private let connectWaitsForCancellation: Bool
+  private let failReconnectConnections: Bool
+  private let failFirstPublishOnTransportIndex: Int?
   private let includeProtocolDetails: Bool
   private let protocolDetailValue: String
   private var transports: [FakeMQTTTransport] = []
@@ -265,16 +465,23 @@ private final class FakeMQTTTransportFactory: @unchecked Sendable {
   init(
     maximumEvents: Int = 1_000, maximumBytes: Int = 5 * 1024 * 1024,
     connectWaitsForCancellation: Bool = false, includeProtocolDetails: Bool = false,
-    protocolDetailValue: String = "accepted"
+    protocolDetailValue: String = "accepted", failReconnectConnections: Bool = false,
+    failFirstPublishOnTransportIndex: Int? = nil
   ) {
     self.maximumEvents = maximumEvents
     self.maximumBytes = maximumBytes
     self.connectWaitsForCancellation = connectWaitsForCancellation
+    self.failReconnectConnections = failReconnectConnections
+    self.failFirstPublishOnTransportIndex = failFirstPublishOnTransportIndex
     self.includeProtocolDetails = includeProtocolDetails
     self.protocolDetailValue = protocolDetailValue
   }
 
   func make(for prepared: PreparedMQTTRequest) -> any MQTTSessionTransport {
+    lock.lock()
+    let transportIndex = transports.count
+    let shouldFailConnect = failReconnectConnections && transportIndex > 0
+    lock.unlock()
     let transport = FakeMQTTTransport(
       subscriptionResults: prepared.subscriptions.map {
         MQTTSubscriptionResult(
@@ -288,6 +495,8 @@ private final class FakeMQTTTransportFactory: @unchecked Sendable {
             : [])
       }, maximumEvents: maximumEvents, maximumBytes: maximumBytes,
       connectWaitsForCancellation: connectWaitsForCancellation,
+      failConnect: shouldFailConnect,
+      failFirstPublish: transportIndex == failFirstPublishOnTransportIndex,
       connectionDetails: MQTTConnectionDetails(
         reasonCode: 0, sessionPresent: false,
         properties: includeProtocolDetails
@@ -314,6 +523,8 @@ private final class FakeMQTTTransport: MQTTSessionTransport, @unchecked Sendable
   let events: MQTTEventStream
   private let subscriptionResults: [MQTTSubscriptionResult]
   private let connectWaitsForCancellation: Bool
+  private let failConnect: Bool
+  private var failNextPublish: Bool
   private let connectionDetails: MQTTConnectionDetails
   private let lock = NSLock()
   private var _disconnectCount = 0
@@ -333,15 +544,21 @@ private final class FakeMQTTTransport: MQTTSessionTransport, @unchecked Sendable
 
   init(
     subscriptionResults: [MQTTSubscriptionResult], maximumEvents: Int, maximumBytes: Int,
-    connectWaitsForCancellation: Bool, connectionDetails: MQTTConnectionDetails
+    connectWaitsForCancellation: Bool, failConnect: Bool, failFirstPublish: Bool,
+    connectionDetails: MQTTConnectionDetails
   ) {
     self.subscriptionResults = subscriptionResults
     self.connectWaitsForCancellation = connectWaitsForCancellation
+    self.failConnect = failConnect
+    failNextPublish = failFirstPublish
     self.connectionDetails = connectionDetails
     events = MQTTEventStream(maximumEvents: maximumEvents, maximumBytes: maximumBytes)
   }
 
   func connect() async throws -> MQTTConnectionDetails {
+    if failConnect {
+      throw BiuError.transport("simulated reconnect failure")
+    }
     if connectWaitsForCancellation {
       try await Task.sleep(nanoseconds: 60_000_000_000)
       return connectionDetails
@@ -356,8 +573,16 @@ private final class FakeMQTTTransport: MQTTSessionTransport, @unchecked Sendable
   }
 
   func publish(_ message: PreparedMQTTPublish) async throws -> MQTTPublishDetails? {
-    lock.withLock {
+    let shouldFail = lock.withLock { () -> Bool in
+      if failNextPublish {
+        failNextPublish = false
+        return true
+      }
       _publishedMessages.append(message)
+      return false
+    }
+    if shouldFail {
+      throw BiuError.transport("simulated publish failure")
     }
     return message.qos == .atMostOnce ? nil : MQTTPublishDetails(reasonCode: 0)
   }

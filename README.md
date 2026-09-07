@@ -16,7 +16,9 @@ be inspected, backed up, and versioned with Git.
 - SSE event sessions with reconnect, bounded buffering, and connection metadata
 - WebSocket sessions with text/binary frames, subprotocols, close metadata, and ping/pong
 - gRPC unary and server-streaming calls with local proto files or server reflection
-- MQTT 3.1.1/5.0 sessions over TCP/TLS with subscriptions and publish
+- MQTT 3.1.1/5.0 sessions over TCP/TLS and WebSocket/WSS with subscriptions, publish, custom CA,
+  mTLS via Keychain references, bounded opt-in reconnect with optional in-memory publish queue,
+  per-message assertions, filtering, and CSV/JSON export
 - cURL export/import and a local developer toolbox for JSON, JWT/Base64, Hash/HMAC, time/ID, URL,
   and SQLite workflows
 - Optional full-response capture
@@ -73,10 +75,12 @@ environment files. Biu keeps local execution history and response captures under
 directory is ignored by Git by default.
 
 MQTT requests open a long-lived session. Configure subscriptions, an optional publish-on-connect
-message, Last Will, and MQTT 5 session behavior in the request file; once connected, the MQTT
-session panel can publish additional messages. Persistent sessions use `clean_session = false`;
-custom MQTT 5 expiry is available for clean-start sessions. The current adapter sends Last Will at
-QoS 0.
+message, Last Will, MQTT 5 session behavior, and optional TLS/PKCS#12 settings in the request file;
+certificate material must be stored in Keychain secrets. Once connected, the MQTT session panel can
+publish additional messages. Persistent sessions use `clean_session = false`; custom MQTT 5 expiry
+is available for clean-start sessions. The current adapter sends Last Will at QoS 0.
+Incoming messages can be checked against request assertions, filtered in the bounded session list,
+and exported as redacted CSV or JSON.
 See [`Docs/file-format.md`](Docs/file-format.md) for the MQTT TOML schema and
 [`Docs/architecture.md`](Docs/architecture.md) for transport boundaries and limits.
 See [`Docs/mqtt-testing.md`](Docs/mqtt-testing.md) for the local broker integration test setup.

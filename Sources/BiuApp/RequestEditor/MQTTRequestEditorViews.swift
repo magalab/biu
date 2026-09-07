@@ -4,9 +4,12 @@ import SwiftUI
 struct MQTTConnectionEditorView: View {
   @Binding var configuration: MQTTRequestConfiguration
   @Binding var queryParameters: [QueryParameter]
+  let endpoint: String
   let surface: Color
   let onDeleteAllQueryParameters: () -> Void
   @State private var rememberedWill: MQTTWillConfiguration?
+  @State private var rememberedTLS: MQTTTLSConfiguration?
+  @State private var rememberedReconnect: MQTTReconnectConfiguration?
 
   var body: some View {
     Form {
@@ -52,6 +55,76 @@ struct MQTTConnectionEditorView: View {
       Section("Credentials") {
         TextField("Username (optional)", text: optionalText($configuration.username))
         SecureField("Password (optional)", text: optionalText($configuration.password))
+      }
+
+      Section("TLS security") {
+        Toggle("Use custom TLS settings", isOn: tlsEnabledBinding)
+          .disabled(configuration.tls == nil && !endpoint.isEmpty && !endpointUsesTLS)
+        Text("Only applies to mqtts:// and mqtt+wss:// endpoints.")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+        if !endpoint.isEmpty && !endpointUsesTLS {
+          Text(
+            "Change the endpoint to mqtts:// or mqtt+wss:// before enabling custom TLS settings."
+          )
+          .font(.caption)
+          .foregroundStyle(.orange)
+        }
+        if configuration.tls != nil {
+          TextField("Server name override (optional)", text: tlsOptionalText(\.serverName))
+          TextField(
+            "CA certificate secret (Base64 DER)", text: tlsOptionalText(\.caCertificate))
+          TextField(
+            "Client identity secret (Base64 PKCS#12)",
+            text: tlsOptionalText(\.clientIdentity))
+          SecureField(
+            "Client identity password secret (optional)",
+            text: tlsOptionalText(\.clientIdentityPassword))
+          Text("Certificate and identity values must be stored in Keychain secrets.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+      }
+
+      Section("Reconnect") {
+        Toggle("Automatically reconnect after a disconnect", isOn: reconnectEnabledBinding)
+        if configuration.reconnect != nil {
+          Stepper(
+            value: reconnectValueBinding(\.maximumAttempts), in: 1...10
+          ) {
+            LabeledContent(
+              "Maximum attempts", value: "\(reconnectBinding.wrappedValue.maximumAttempts)")
+          }
+          Stepper(
+            value: reconnectValueBinding(\.initialDelaySeconds), in: 1...60
+          ) {
+            LabeledContent(
+              "Initial delay", value: "\(reconnectBinding.wrappedValue.initialDelaySeconds) s")
+          }
+          Stepper(
+            value: reconnectValueBinding(\.maximumDelaySeconds), in: 1...300
+          ) {
+            LabeledContent(
+              "Maximum delay", value: "\(reconnectBinding.wrappedValue.maximumDelaySeconds) s")
+          }
+          Toggle(
+            "Queue publishes while reconnecting",
+            isOn: reconnectValueBinding(\.queuePublishesWhileReconnecting))
+          if reconnectBinding.wrappedValue.queuePublishesWhileReconnecting {
+            Stepper(
+              value: reconnectValueBinding(\.maximumQueuedPublishes), in: 1...100
+            ) {
+              LabeledContent(
+                "Maximum queued publishes",
+                value: "\(reconnectBinding.wrappedValue.maximumQueuedPublishes)")
+            }
+          }
+          Text(
+            "Queued messages stay in memory and are sent once after the connection is restored."
+          )
+          .font(.caption)
+          .foregroundStyle(.secondary)
+        }
       }
 
       Section("Last Will") {
@@ -101,6 +174,11 @@ struct MQTTConnectionEditorView: View {
     configuration.protocolVersion == .v5 ? "Clean start" : "Clean session"
   }
 
+  private var endpointUsesTLS: Bool {
+    guard let scheme = URL(string: endpoint)?.scheme else { return false }
+    return MQTTEndpointTransport(scheme: scheme)?.usesTLS == true
+  }
+
   private var sessionExpiryBinding: Binding<Int> {
     Binding(
       get: { Int(configuration.sessionExpirySeconds ?? 0) },
@@ -124,6 +202,70 @@ struct MQTTConnectionEditorView: View {
     Binding(
       get: { configuration.will ?? MQTTWillConfiguration() },
       set: { configuration.will = $0 })
+  }
+
+  private var tlsEnabledBinding: Binding<Bool> {
+    Binding(
+      get: { configuration.tls != nil },
+      set: { isEnabled in
+        if isEnabled {
+          configuration.tls = configuration.tls ?? rememberedTLS ?? MQTTTLSConfiguration()
+        } else {
+          rememberedTLS = configuration.tls
+          configuration.tls = nil
+        }
+      })
+  }
+
+  private var tlsBinding: Binding<MQTTTLSConfiguration> {
+    Binding(
+      get: { configuration.tls ?? MQTTTLSConfiguration() },
+      set: { configuration.tls = $0 })
+  }
+
+  private var reconnectEnabledBinding: Binding<Bool> {
+    Binding(
+      get: { configuration.reconnect != nil },
+      set: { isEnabled in
+        if isEnabled {
+          configuration.reconnect =
+            configuration.reconnect ?? rememberedReconnect
+            ?? MQTTReconnectConfiguration()
+        } else {
+          rememberedReconnect = configuration.reconnect
+          configuration.reconnect = nil
+        }
+      })
+  }
+
+  private var reconnectBinding: Binding<MQTTReconnectConfiguration> {
+    Binding(
+      get: { configuration.reconnect ?? MQTTReconnectConfiguration() },
+      set: { configuration.reconnect = $0 })
+  }
+
+  private func reconnectValueBinding<T>(
+    _ keyPath: WritableKeyPath<MQTTReconnectConfiguration, T>
+  ) -> Binding<T> {
+    Binding(
+      get: { reconnectBinding.wrappedValue[keyPath: keyPath] },
+      set: { value in
+        var reconnect = reconnectBinding.wrappedValue
+        reconnect[keyPath: keyPath] = value
+        reconnectBinding.wrappedValue = reconnect
+      })
+  }
+
+  private func tlsOptionalText(
+    _ keyPath: WritableKeyPath<MQTTTLSConfiguration, String?>
+  ) -> Binding<String> {
+    Binding(
+      get: { tlsBinding.wrappedValue[keyPath: keyPath] ?? "" },
+      set: { value in
+        var tls = tlsBinding.wrappedValue
+        tls[keyPath: keyPath] = value.isEmpty ? nil : value
+        tlsBinding.wrappedValue = tls
+      })
   }
 
   private func optionalText(_ value: Binding<String?>) -> Binding<String> {

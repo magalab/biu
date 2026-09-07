@@ -1,6 +1,8 @@
+import AppKit
 import BiuCore
 import BiuCoreMQTT
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct MQTTSessionPanelView: View {
   @Bindable var service: MQTTSessionService
@@ -9,6 +11,16 @@ struct MQTTSessionPanelView: View {
   let accent: Color
   let onPublish: () -> Void
   @State private var isProtocolDetailsExpanded = false
+  @State private var messageFilter = ""
+  @State private var exportFeedback: ExportFeedback?
+  @State private var exportFeedbackID = UUID()
+  @State private var isExporting = false
+
+  private enum ExportFeedback {
+    case noMessages
+    case exported(Int)
+    case failed(String)
+  }
 
   init(
     service: MQTTSessionService, surface: Color, surfaceRaised: Color, accent: Color,
@@ -30,6 +42,12 @@ struct MQTTSessionPanelView: View {
       composer
     }
     .background(surface)
+    .task(id: exportFeedbackID) {
+      guard exportFeedback != nil else { return }
+      try? await Task.sleep(for: .seconds(3))
+      guard !Task.isCancelled else { return }
+      exportFeedback = nil
+    }
   }
 
   private var sessionSummary: some View {
@@ -38,15 +56,33 @@ struct MQTTSessionPanelView: View {
         Label("MQTT session", systemImage: "antenna.radiowaves.left.and.right")
           .font(.headline)
         Spacer()
+        Menu {
+          Button("Export visible CSV", systemImage: "tablecells") {
+            exportMessages(.csv)
+          }
+          Button("Export visible JSON", systemImage: "curlybraces") {
+            exportMessages(.json)
+          }
+        } label: {
+          Image(systemName: "square.and.arrow.up")
+        }
+        .menuStyle(.borderlessButton)
+        .controlSize(.small)
+        .accessibilityLabel("Export MQTT messages")
+        .help("Export the messages currently visible after filtering")
+        .disabled(filteredMessages.isEmpty || isExporting)
         Button("Clear") { service.clearMessages() }
           .buttonStyle(.borderless)
           .disabled(service.messages.isEmpty)
       }
 
+      exportFeedbackView
+
       HStack(spacing: 8) {
         Circle()
           .fill(stateColor)
           .frame(width: 8, height: 8)
+          .accessibilityHidden(true)
         localizedStatusText
           .font(.subheadline.weight(.medium))
           .foregroundStyle(.primary)
@@ -93,6 +129,19 @@ struct MQTTSessionPanelView: View {
         .font(.caption)
       }
 
+      if service.assertionMessageCount > 0 && !service.assertionEvaluations.isEmpty {
+        DisclosureGroup("Assertions") {
+          VStack(alignment: .leading, spacing: 6) {
+            Text("Evaluated against \(service.assertionMessageCount) messages")
+              .font(.caption2)
+              .foregroundStyle(.secondary)
+            AssertionResultsView(evaluations: service.assertionEvaluations)
+          }
+          .padding(.top, 4)
+        }
+        .font(.caption)
+      }
+
       HStack(spacing: 8) {
         sessionMetric("Received", value: service.receivedCount)
         sessionMetric("Sent", value: service.sentCount)
@@ -111,7 +160,7 @@ struct MQTTSessionPanelView: View {
       return .red
     case .idle:
       return .secondary
-    case .connecting, .stopping:
+    case .connecting, .reconnecting, .stopping:
       return .orange
     }
   }
@@ -123,6 +172,8 @@ struct MQTTSessionPanelView: View {
       Text("Ready")
     case .preparing:
       Text("Preparing MQTT…")
+    case .reconnecting(let attempt, let delay):
+      Text("Reconnecting · attempt \(attempt) · \(String(format: "%.1fs", delay))")
     case .subscribing:
       Text("Connected · subscribing")
     case .connected:
@@ -135,6 +186,8 @@ struct MQTTSessionPanelView: View {
       Text("Connected · received \(messageCount) messages")
     case .publishFailed(let message):
       Text("Publish failed: \(message)")
+    case .publishQueued(let count):
+      Text("Queued · \(count) messages")
     case .disconnected:
       Text("Disconnected")
     case .failed(let message):
@@ -288,24 +341,57 @@ struct MQTTSessionPanelView: View {
   }
 
   private var messageList: some View {
-    ScrollView {
-      LazyVStack(alignment: .leading, spacing: 8) {
-        if service.messages.isEmpty {
-          ContentUnavailableView(
-            "No MQTT messages",
-            systemImage: "bubble.left.and.bubble.right",
-            description: Text("Connect and subscribe to start receiving messages.")
-          )
-          .frame(maxWidth: .infinity, minHeight: 180)
-        } else {
-          ForEach(service.messages) { message in
-            MQTTMessageRow(message: message, surfaceRaised: surfaceRaised)
+    VStack(spacing: 0) {
+      HStack(spacing: 8) {
+        Image(systemName: "line.3.horizontal.decrease.circle")
+          .foregroundStyle(.secondary)
+        TextField("Filter messages", text: $messageFilter)
+          .textFieldStyle(.plain)
+        if !messageFilter.isEmpty {
+          Button {
+            messageFilter = ""
+          } label: {
+            Image(systemName: "xmark.circle.fill")
           }
+          .buttonStyle(.borderless)
+          .foregroundStyle(.secondary)
+        }
+        if !service.messages.isEmpty {
+          Text("\(filteredMessages.count)/\(service.messages.count)")
+            .font(.caption2.monospacedDigit())
+            .foregroundStyle(.secondary)
         }
       }
-      .padding(12)
+      .padding(.horizontal, 12)
+      .padding(.vertical, 8)
+      .background(surfaceRaised)
+
+      ScrollView {
+        LazyVStack(alignment: .leading, spacing: 8) {
+          if service.messages.isEmpty {
+            ContentUnavailableView(
+              "No MQTT messages",
+              systemImage: "bubble.left.and.bubble.right",
+              description: Text("Connect and subscribe to start receiving messages.")
+            )
+            .frame(maxWidth: .infinity, minHeight: 180)
+          } else if filteredMessages.isEmpty {
+            ContentUnavailableView(
+              "No matching messages",
+              systemImage: "line.3.horizontal.decrease.circle",
+              description: Text("Try a different message filter.")
+            )
+            .frame(maxWidth: .infinity, minHeight: 180)
+          } else {
+            ForEach(filteredMessages) { message in
+              MQTTMessageRow(message: message, surfaceRaised: surfaceRaised)
+            }
+          }
+        }
+        .padding(12)
+      }
+      .frame(maxHeight: .infinity)
     }
-    .frame(maxHeight: .infinity)
   }
 
   private var composer: some View {
@@ -321,9 +407,13 @@ struct MQTTSessionPanelView: View {
           .toggleStyle(.checkbox)
         Spacer()
       }
-      Text("Publishes immediately while this session is connected.")
-        .font(.caption2)
-        .foregroundStyle(.secondary)
+      Text(
+        service.queuesPublishesWhileReconnecting
+          ? "Messages are queued in memory while reconnecting."
+          : "Publishes immediately while this session is connected."
+      )
+      .font(.caption2)
+      .foregroundStyle(.secondary)
       TextField("Topic", text: $service.composerTopic)
         .textFieldStyle(.roundedBorder)
       HStack(alignment: .bottom, spacing: 8) {
@@ -355,6 +445,91 @@ struct MQTTSessionPanelView: View {
     }
     .padding(12)
     .background(surfaceRaised)
+  }
+
+  private var filteredMessages: [BiuCore.MQTTMessage] {
+    MQTTMessageFilter(query: messageFilter).filter(service.messages)
+  }
+
+  private enum MQTTMessageExportFormat: Sendable {
+    case csv
+    case json
+
+    var fileExtension: String {
+      switch self {
+      case .csv: return "csv"
+      case .json: return "json"
+      }
+    }
+
+    var contentType: UTType {
+      switch self {
+      case .csv: return .commaSeparatedText
+      case .json: return .json
+      }
+    }
+  }
+
+  private func exportMessages(_ format: MQTTMessageExportFormat) {
+    let messages = filteredMessages
+    guard !messages.isEmpty else {
+      showExportFeedback(.noMessages)
+      return
+    }
+
+    let panel = NSSavePanel()
+    panel.allowedContentTypes = [format.contentType]
+    panel.canCreateDirectories = true
+    panel.nameFieldStringValue = "mqtt-messages.\(format.fileExtension)"
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+
+    isExporting = true
+    Task { @MainActor in
+      do {
+        try await Task.detached(priority: .userInitiated) {
+          let data: Data
+          switch format {
+          case .csv:
+            data = Data(MQTTMessageExporter.csv(messages).utf8)
+          case .json:
+            data = try MQTTMessageExporter.json(messages)
+          }
+          try data.write(to: url, options: .atomic)
+        }.value
+        showExportFeedback(.exported(messages.count))
+      } catch is CancellationError {
+        // The view may disappear while an export is being prepared.
+      } catch {
+        showExportFeedback(.failed(error.localizedDescription))
+      }
+      isExporting = false
+    }
+  }
+
+  private func showExportFeedback(_ feedback: ExportFeedback) {
+    exportFeedback = feedback
+    exportFeedbackID = UUID()
+  }
+
+  @ViewBuilder
+  private var exportFeedbackView: some View {
+    switch exportFeedback {
+    case .noMessages:
+      Text("No messages to export")
+        .font(.caption2)
+        .foregroundStyle(.secondary)
+    case .exported(let count):
+      Text("Exported \(count) messages")
+        .font(.caption2)
+        .foregroundStyle(.secondary)
+    case .failed(let message):
+      Text("Export failed: \(message)")
+        .font(.caption2)
+        .foregroundStyle(.red)
+        .textSelection(.enabled)
+    case nil:
+      EmptyView()
+    }
   }
 }
 

@@ -149,7 +149,7 @@ final class MQTTClientSessionTests: XCTestCase {
     XCTAssertNil(thirdEvent)
   }
 
-  func testTCPAndTLSEndpointsCanBeConstructedWithoutDisablingTrust() throws {
+  func testAllEndpointTransportsCanBeConstructedWithoutDisablingTrust() throws {
     let request = PreparedMQTTRequest(
       endpoint: URL(string: "mqtt://localhost:1883")!,
       protocolVersion: .v311,
@@ -174,6 +174,52 @@ final class MQTTClientSessionTests: XCTestCase {
       publish: PreparedMQTTPublish(
         topic: "events/test", payload: Data("hello".utf8), qos: .atMostOnce, retain: false))
     _ = try MQTTClientSession(prepared: secureRequest, timeout: 1)
+
+    for (endpoint, protocolVersion, tlsOptions) in [
+      (URL(string: "mqtt+ws://localhost:8083/mqtt")!, MQTTProtocolVersion.v311, nil),
+      (
+        URL(string: "mqtt+wss://localhost:8084/mqtt")!, MQTTProtocolVersion.v5,
+        TLSOptions.trustAll()
+      ),
+    ] as [(URL, MQTTProtocolVersion, TLSOptions?)] {
+      let request = PreparedMQTTRequest(
+        endpoint: endpoint,
+        protocolVersion: protocolVersion,
+        clientID: "test-client",
+        keepAliveSeconds: 60,
+        cleanSession: true,
+        username: nil,
+        password: nil,
+        subscriptions: [],
+        publish: nil)
+      _ = try MQTTClientSession(prepared: request, timeout: 1, tlsOptions: tlsOptions)
+    }
+
+    let customTrustRequest = PreparedMQTTRequest(
+      endpoint: URL(string: "mqtt+wss://localhost:8084/mqtt")!,
+      protocolVersion: .v5,
+      clientID: "test-client",
+      keepAliveSeconds: 60,
+      cleanSession: true,
+      username: nil,
+      password: nil,
+      subscriptions: [],
+      publish: nil,
+      tls: PreparedMQTTTLSConfiguration(serverName: "localhost"))
+    _ = try MQTTClientSession(prepared: customTrustRequest, timeout: 1)
+
+    let invalidCertificateRequest = PreparedMQTTRequest(
+      endpoint: URL(string: "mqtt+wss://localhost:8084/mqtt")!,
+      protocolVersion: .v5,
+      clientID: "test-client",
+      keepAliveSeconds: 60,
+      cleanSession: true,
+      username: nil,
+      password: nil,
+      subscriptions: [],
+      publish: nil,
+      tls: PreparedMQTTTLSConfiguration(caCertificate: Data([1, 2, 3])))
+    XCTAssertThrowsError(try MQTTClientSession(prepared: invalidCertificateRequest, timeout: 1))
   }
 
   func testZeroKeepAliveIsRejectedByTheEMQXAdapter() {

@@ -3,25 +3,40 @@ import SwiftUI
 
 struct RequestAssertionsEditor: View {
   @Binding var assertions: [Assertion]
+  let requestProtocol: RequestProtocol
   let defaultStatusCode: Int
 
   static func defaultStatusCode(for requestProtocol: RequestProtocol) -> Int {
     requestProtocol == .grpc ? 0 : 200
   }
 
+  private var isMQTT: Bool { requestProtocol == .mqtt }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack(alignment: .top) {
         VStack(alignment: .leading, spacing: 3) {
           Text("Assertions").font(.title3.weight(.semibold))
-          Text("Assertions run after each request; failures appear in the response Tests tab.")
-            .font(.callout)
-            .foregroundStyle(.secondary)
+          Group {
+            if isMQTT {
+              Text(
+                "Assertions run for each incoming MQTT message; failures remain visible in the session panel."
+              )
+            } else {
+              Text("Assertions run after each request; failures appear in the response Tests tab.")
+            }
+          }
+          .font(.callout)
+          .foregroundStyle(.secondary)
         }
         Spacer()
         Button {
-          assertions.append(
-            Assertion(target: "status", operatorName: "equals", value: String(defaultStatusCode)))
+          if isMQTT {
+            assertions.append(Assertion(target: "topic", operatorName: "exists", value: ""))
+          } else {
+            assertions.append(
+              Assertion(target: "status", operatorName: "equals", value: String(defaultStatusCode)))
+          }
         } label: {
           Label("Add assertion", systemImage: "plus")
         }
@@ -47,15 +62,23 @@ struct RequestAssertionsEditor: View {
   private func assertionRow(_ assertion: Binding<Assertion>) -> some View {
     HStack(spacing: 8) {
       Picker("Target", selection: assertion.target) {
-        Text("Status").tag("status")
-        Text("Header").tag("header")
-        Text("JSON").tag("json")
+        if isMQTT {
+          Text("Topic").tag("topic")
+          Text("Payload").tag("payload")
+          Text("JSON").tag("json")
+          Text("QoS").tag("qos")
+          Text("Retain").tag("retain")
+        } else {
+          Text("Status").tag("status")
+          Text("Header").tag("header")
+          Text("JSON").tag("json")
+        }
       }
       .labelsHidden()
       .frame(width: 100)
-      TextField("JSON Pointer / header name", text: pathBinding(for: assertion))
+      TextField(pathPlaceholder, text: pathBinding(for: assertion))
         .textFieldStyle(.roundedBorder)
-        .disabled(assertion.wrappedValue.target == "status")
+        .disabled(!supportsPath(for: assertion.wrappedValue.target))
       Picker("Operator", selection: assertion.operatorName) {
         Text("equals").tag("equals")
         Text("contains").tag("contains")
@@ -80,5 +103,13 @@ struct RequestAssertionsEditor: View {
     Binding(
       get: { assertion.wrappedValue.path ?? "" },
       set: { assertion.wrappedValue.path = $0.isEmpty ? nil : $0 })
+  }
+
+  private var pathPlaceholder: LocalizedStringKey {
+    isMQTT ? "JSON Pointer (for JSON payloads)" : "JSON Pointer / header name"
+  }
+
+  private func supportsPath(for target: String) -> Bool {
+    isMQTT ? target.caseInsensitiveCompare("json") == .orderedSame : target != "status"
   }
 }

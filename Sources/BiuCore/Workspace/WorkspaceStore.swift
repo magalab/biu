@@ -608,11 +608,43 @@ public struct WorkspaceStore: Sendable {
         will = MQTTWillConfiguration(
           topic: topic, payload: payload, payloadEncoding: payloadEncoding, retain: retain)
       }
+      let tlsTable = reader.table("mqtt.tls")
+      let tls: MQTTTLSConfiguration?
+      if tlsTable.isEmpty {
+        tls = nil
+      } else {
+        tls = MQTTTLSConfiguration(
+          serverName: tlsTable["server_name"], caCertificate: tlsTable["ca_certificate"],
+          clientIdentity: tlsTable["client_identity"],
+          clientIdentityPassword: tlsTable["client_identity_password"])
+      }
+      let reconnectTable = reader.table("mqtt.reconnect")
+      let reconnect: MQTTReconnectConfiguration?
+      if reconnectTable.isEmpty {
+        reconnect = nil
+      } else {
+        guard let maximumAttempts = reconnectTable["maximum_attempts"].flatMap(Int.init),
+          let initialDelaySeconds = reconnectTable["initial_delay_seconds"].flatMap(Int.init),
+          let maximumDelaySeconds = reconnectTable["maximum_delay_seconds"].flatMap(Int.init),
+          let queuePublishesWhileReconnecting = reconnectTable[
+            "queue_publishes_while_reconnecting"
+          ].flatMap(Bool.init),
+          let maximumQueuedPublishes = reconnectTable["maximum_queued_publishes"].flatMap(Int.init)
+        else {
+          throw BiuError.validation("Invalid MQTT reconnect configuration")
+        }
+        reconnect = MQTTReconnectConfiguration(
+          maximumAttempts: maximumAttempts,
+          initialDelaySeconds: initialDelaySeconds,
+          maximumDelaySeconds: maximumDelaySeconds,
+          queuePublishesWhileReconnecting: queuePublishesWhileReconnecting,
+          maximumQueuedPublishes: maximumQueuedPublishes)
+      }
       let configuration = MQTTRequestConfiguration(
         protocolVersion: protocolVersion, clientID: clientID, keepAliveSeconds: keepAlive,
         cleanSession: cleanSession, sessionExpirySeconds: sessionExpirySeconds,
         username: mqttTable["username"], password: mqttTable["password"],
-        subscriptions: subscriptions, publish: publish, will: will)
+        subscriptions: subscriptions, publish: publish, will: will, tls: tls, reconnect: reconnect)
       mqtt = configuration
     } else {
       mqtt = nil
@@ -708,6 +740,32 @@ public struct WorkspaceStore: Sendable {
       if let username = mqtt.username { lines.append("username = \"\(escape(username))\"") }
       if let password = mqtt.password { lines.append("password = \"\(escape(password))\"") }
       lines.append("")
+      if let tls = mqtt.tls {
+        lines.append("[mqtt.tls]")
+        if let serverName = tls.serverName {
+          lines.append("server_name = \"\(escape(serverName))\"")
+        }
+        if let caCertificate = tls.caCertificate {
+          lines.append("ca_certificate = \"\(escape(caCertificate))\"")
+        }
+        if let clientIdentity = tls.clientIdentity {
+          lines.append("client_identity = \"\(escape(clientIdentity))\"")
+        }
+        if let clientIdentityPassword = tls.clientIdentityPassword {
+          lines.append("client_identity_password = \"\(escape(clientIdentityPassword))\"")
+        }
+        lines.append("")
+      }
+      if let reconnect = mqtt.reconnect {
+        lines.append("[mqtt.reconnect]")
+        lines.append("maximum_attempts = \(reconnect.maximumAttempts)")
+        lines.append("initial_delay_seconds = \(reconnect.initialDelaySeconds)")
+        lines.append("maximum_delay_seconds = \(reconnect.maximumDelaySeconds)")
+        lines.append(
+          "queue_publishes_while_reconnecting = \(reconnect.queuePublishesWhileReconnecting)")
+        lines.append("maximum_queued_publishes = \(reconnect.maximumQueuedPublishes)")
+        lines.append("")
+      }
       if let will = mqtt.will {
         lines += [
           "[mqtt.will]", "topic = \"\(escape(will.topic))\"",
@@ -875,6 +933,14 @@ public struct WorkspaceStore: Sendable {
         will.payload = "<redacted>"
         return will
       }
+      mqtt.tls = mqtt.tls.map { tls in
+        var tls = tls
+        tls.serverName = tls.serverName.map { Redactor().redact($0) }
+        tls.caCertificate = tls.caCertificate.map { _ in "<redacted>" }
+        tls.clientIdentity = tls.clientIdentity.map { _ in "<redacted>" }
+        tls.clientIdentityPassword = tls.clientIdentityPassword.map { _ in "<redacted>" }
+        return tls
+      }
       return mqtt
     }
     return redacted
@@ -926,6 +992,7 @@ public struct WorkspaceStore: Sendable {
       at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     let temporary = url.deletingLastPathComponent().appendingPathComponent(
       ".\(url.lastPathComponent).\(UUID().uuidString).tmp")
+    defer { try? FileManager.default.removeItem(at: temporary) }
     try text.data(using: .utf8)!.write(to: temporary, options: .atomic)
     _ = try FileManager.default.replaceItemAt(
       url, withItemAt: temporary, backupItemName: nil, options: .usingNewMetadataOnly)

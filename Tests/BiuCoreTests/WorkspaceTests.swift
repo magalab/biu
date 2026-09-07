@@ -50,14 +50,94 @@ final class WorkspaceTests: XCTestCase {
         subscriptions: [MQTTSubscription(topicFilter: "devices/{{secret:device_id}}/events")],
         publish: MQTTPublishConfiguration(topic: "devices/{{secret:device_id}}/commands"),
         will: MQTTWillConfiguration(
-          topic: "devices/{{secret:device_id}}/status", payload: "offline", retain: true)))
+          topic: "devices/{{secret:device_id}}/status", payload: "offline", retain: true),
+        tls: MQTTTLSConfiguration(
+          serverName: "broker.example.test", caCertificate: "{{secret:mqtt_ca}}")))
 
     let rendered = WorkspaceStore().renderRequest(request, redacted: true)
 
     XCTAssertFalse(rendered.contains("{{secret:"))
     XCTAssertTrue(rendered.contains("session_expiry_seconds = 120"))
     XCTAssertTrue(rendered.contains("[mqtt.will]"))
+    XCTAssertTrue(rendered.contains("[mqtt.tls]"))
+    XCTAssertTrue(rendered.contains("ca_certificate = \"<redacted>\""))
     XCTAssertTrue(rendered.contains("<redacted>"))
+  }
+
+  func testMQTTTLSConfigurationRoundTripPreservesKeychainReferences() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let url = root.appendingPathComponent("secure-mqtt.toml")
+    let configuration = MQTTRequestConfiguration(
+      protocolVersion: .v5,
+      subscriptions: [MQTTSubscription(topicFilter: "events/#")],
+      publish: nil,
+      tls: MQTTTLSConfiguration(
+        serverName: "broker.example.test", caCertificate: "{{secret:mqtt-ca}}",
+        clientIdentity: "{{secret:mqtt-identity}}",
+        clientIdentityPassword: "{{secret:mqtt-password}}"),
+      reconnect: MQTTReconnectConfiguration(
+        maximumAttempts: 4, initialDelaySeconds: 2, maximumDelaySeconds: 5,
+        queuePublishesWhileReconnecting: true, maximumQueuedPublishes: 7))
+    let request = RequestDocument(
+      name: "Secure MQTT", protocolName: "mqtt", url: "mqtt+wss://broker.example.test/mqtt",
+      mqtt: configuration)
+
+    try WorkspaceStore().writeRequest(request, to: url)
+    let loaded = try WorkspaceStore().loadRequest(from: url)
+    XCTAssertEqual(loaded.mqtt, configuration)
+    XCTAssertTrue(
+      WorkspaceStore().renderRequest(request).contains("[mqtt.reconnect]"))
+  }
+
+  func testMQTTReconnectConfigurationRejectsInvalidScalarTypes() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let url = root.appendingPathComponent("invalid-mqtt.toml")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let request = RequestDocument(
+      name: "Invalid MQTT", protocolName: "mqtt", url: "mqtt://broker.example.test:1883",
+      mqtt: MQTTRequestConfiguration(
+        subscriptions: [MQTTSubscription(topicFilter: "events/#")], publish: nil,
+        reconnect: MQTTReconnectConfiguration()))
+    let store = WorkspaceStore()
+
+    for replacement in [
+      ("maximum_attempts = 3", "maximum_attempts = \"abc\""),
+      (
+        "queue_publishes_while_reconnecting = false", "queue_publishes_while_reconnecting = \"yes\""
+      ),
+    ] {
+      let rendered = store.renderRequest(request).replacingOccurrences(
+        of: replacement.0, with: replacement.1)
+      try Data(rendered.utf8).write(to: url, options: .atomic)
+
+      XCTAssertThrowsError(try store.loadRequest(from: url)) { error in
+        XCTAssertEqual(
+          (error as? BiuError)?.localizedDescription,
+          "Invalid MQTT reconnect configuration")
+      }
+    }
+  }
+
+  func testMQTTRequestWithoutOptionalR5TablesRemainsReadable() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let url = root.appendingPathComponent("legacy-mqtt.toml")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let request = RequestDocument(
+      name: "Legacy MQTT", protocolName: "mqtt", url: "mqtt://broker.example.test:1883",
+      mqtt: MQTTRequestConfiguration(
+        protocolVersion: .v5, subscriptions: [MQTTSubscription(topicFilter: "events/#")],
+        publish: nil))
+
+    let store = WorkspaceStore()
+    try Data(store.renderRequest(request).utf8).write(to: url, options: .atomic)
+    let loaded = try store.loadRequest(from: url)
+
+    XCTAssertEqual(loaded.mqtt, request.mqtt)
+    XCTAssertNil(loaded.mqtt?.tls)
+    XCTAssertNil(loaded.mqtt?.reconnect)
   }
 
   func testSSERequestRoundTripPreservesProtocol() throws {

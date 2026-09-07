@@ -27,6 +27,91 @@ public enum MQTTQoSLevel: Int, Codable, CaseIterable, Hashable, Sendable {
   public var displayName: String { "QoS \(rawValue)" }
 }
 
+/// The wire transport selected by an MQTT endpoint URL.
+public enum MQTTEndpointTransport: String, CaseIterable, Hashable, Sendable {
+  case tcp = "mqtt"
+  case tls = "mqtts"
+  case webSocket = "mqtt+ws"
+  case secureWebSocket = "mqtt+wss"
+
+  public init?(scheme: String) {
+    self.init(rawValue: scheme.lowercased())
+  }
+
+  public var defaultPort: Int {
+    switch self {
+    case .tcp: return 1883
+    case .tls: return 8883
+    case .webSocket: return 8083
+    case .secureWebSocket: return 8084
+    }
+  }
+
+  public var usesWebSocket: Bool {
+    switch self {
+    case .tcp, .tls: return false
+    case .webSocket, .secureWebSocket: return true
+    }
+  }
+
+  public var usesTLS: Bool {
+    switch self {
+    case .tcp, .webSocket: return false
+    case .tls, .secureWebSocket: return true
+    }
+  }
+}
+
+/// TLS material is referenced through Keychain secrets and is never stored inline in a request.
+/// Certificate secrets contain Base64-encoded DER bytes; the client identity secret contains a
+/// Base64-encoded PKCS#12 archive.
+public struct MQTTTLSConfiguration: Codable, Hashable, Sendable {
+  public var serverName: String?
+  public var caCertificate: String?
+  public var clientIdentity: String?
+  public var clientIdentityPassword: String?
+
+  public init(
+    serverName: String? = nil, caCertificate: String? = nil, clientIdentity: String? = nil,
+    clientIdentityPassword: String? = nil
+  ) {
+    self.serverName = serverName
+    self.caCertificate = caCertificate
+    self.clientIdentity = clientIdentity
+    self.clientIdentityPassword = clientIdentityPassword
+  }
+}
+
+/// A bounded reconnect policy for a single MQTT request execution.
+///
+/// Reconnect is disabled when the request omits this table. Publishes queued while an outage is
+/// being retried remain in memory only and are limited by `maximumQueuedPublishes`.
+public struct MQTTReconnectConfiguration: Codable, Hashable, Sendable {
+  public var maximumAttempts: Int
+  public var initialDelaySeconds: Int
+  public var maximumDelaySeconds: Int
+  public var queuePublishesWhileReconnecting: Bool
+  public var maximumQueuedPublishes: Int
+
+  public init(
+    maximumAttempts: Int = 3, initialDelaySeconds: Int = 1, maximumDelaySeconds: Int = 30,
+    queuePublishesWhileReconnecting: Bool = false, maximumQueuedPublishes: Int = 20
+  ) {
+    self.maximumAttempts = maximumAttempts
+    self.initialDelaySeconds = initialDelaySeconds
+    self.maximumDelaySeconds = maximumDelaySeconds
+    self.queuePublishesWhileReconnecting = queuePublishesWhileReconnecting
+    self.maximumQueuedPublishes = maximumQueuedPublishes
+  }
+
+  public func delay(for attempt: Int) -> TimeInterval {
+    let exponent = max(0, attempt - 1)
+    let multiplier = pow(2.0, Double(min(exponent, 8)))
+    return min(
+      TimeInterval(maximumDelaySeconds), TimeInterval(initialDelaySeconds) * multiplier)
+  }
+}
+
 public struct MQTTSubscription: Identifiable, Codable, Hashable, Sendable {
   public let id: UUID
   public var topicFilter: String
@@ -99,6 +184,8 @@ public struct MQTTRequestConfiguration: Codable, Hashable, Sendable {
   public var subscriptions: [MQTTSubscription]
   public var publish: MQTTPublishConfiguration?
   public var will: MQTTWillConfiguration?
+  public var tls: MQTTTLSConfiguration?
+  public var reconnect: MQTTReconnectConfiguration?
 
   public init(
     protocolVersion: MQTTProtocolVersion = .v311,
@@ -110,7 +197,9 @@ public struct MQTTRequestConfiguration: Codable, Hashable, Sendable {
     password: String? = nil,
     subscriptions: [MQTTSubscription] = [MQTTSubscription(topicFilter: "biu/events")],
     publish: MQTTPublishConfiguration? = MQTTPublishConfiguration(),
-    will: MQTTWillConfiguration? = nil
+    will: MQTTWillConfiguration? = nil,
+    tls: MQTTTLSConfiguration? = nil,
+    reconnect: MQTTReconnectConfiguration? = nil
   ) {
     self.protocolVersion = protocolVersion
     self.clientID = clientID
@@ -122,21 +211,63 @@ public struct MQTTRequestConfiguration: Codable, Hashable, Sendable {
     self.subscriptions = subscriptions
     self.publish = publish
     self.will = will
+    self.tls = tls
+    self.reconnect = reconnect
   }
 
   public func validate(endpoint: String) throws {
-    guard let url = URL(string: endpoint), let scheme = url.scheme?.lowercased(),
-      scheme == "mqtt" || scheme == "mqtts", let host = url.host, !host.isEmpty
+    guard let url = URL(string: endpoint), let scheme = url.scheme,
+      let endpointTransport = MQTTEndpointTransport(scheme: scheme), let host = url.host,
+      !host.isEmpty
     else {
       throw BiuError.invalidURL(endpoint)
     }
-    guard url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
-      url.path.isEmpty || url.path == "/"
-    else {
-      throw BiuError.validation("MQTT endpoint cannot contain credentials, query, or a path")
+    guard url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else {
+      throw BiuError.validation("MQTT endpoint cannot contain credentials, query, or a fragment")
+    }
+    if endpointTransport.usesWebSocket {
+      guard url.path.isEmpty || url.path == "/" || url.path.hasPrefix("/") else {
+        throw BiuError.validation("MQTT WebSocket endpoint path must start with '/'")
+      }
+    } else {
+      guard url.path.isEmpty || url.path == "/" else {
+        throw BiuError.validation(
+          "MQTT TCP/TLS endpoints cannot contain a path; use an MQTT WebSocket endpoint for paths"
+        )
+      }
     }
     if let port = url.port, !(1...65_535).contains(port) {
       throw BiuError.validation("MQTT endpoint port must be between 1 and 65535")
+    }
+    if let tls {
+      guard endpointTransport.usesTLS else {
+        throw BiuError.validation("MQTT TLS settings require mqtts:// or mqtt+wss://")
+      }
+      try Self.validateSecretReference(tls.caCertificate, name: "MQTT CA certificate")
+      try Self.validateSecretReference(tls.clientIdentity, name: "MQTT client identity")
+      try Self.validateSecretReference(
+        tls.clientIdentityPassword, name: "MQTT client identity password")
+      guard tls.clientIdentity != nil || tls.clientIdentityPassword == nil else {
+        throw BiuError.validation("MQTT client identity password requires a client identity")
+      }
+      try Self.validateTLSServerName(tls.serverName)
+    }
+    if let reconnect {
+      guard (1...10).contains(reconnect.maximumAttempts) else {
+        throw BiuError.validation("MQTT reconnect attempts must be between 1 and 10")
+      }
+      guard (1...60).contains(reconnect.initialDelaySeconds) else {
+        throw BiuError.validation("MQTT reconnect delay must be between 1 and 60 seconds")
+      }
+      guard (1...300).contains(reconnect.maximumDelaySeconds),
+        reconnect.maximumDelaySeconds >= reconnect.initialDelaySeconds
+      else {
+        throw BiuError.validation(
+          "MQTT maximum reconnect delay must be 1–300 seconds and at least the initial delay")
+      }
+      guard (1...100).contains(reconnect.maximumQueuedPublishes) else {
+        throw BiuError.validation("MQTT queued publishes must be between 1 and 100")
+      }
     }
     guard !clientID.isEmpty, !clientID.contains("\0"), clientID.utf8.count <= 65_535 else {
       throw BiuError.validation("MQTT client ID must contain 1–65535 UTF-8 bytes")
@@ -267,6 +398,24 @@ public struct MQTTRequestConfiguration: Codable, Hashable, Sendable {
       return PreparedMQTTWill(
         topic: will.topic, payload: payload, retain: will.retain, isSensitive: willContainsSecret)
     }
+    let preparedTLS = try tls.map { tls in
+      let caCertificate = try Self.resolveTLSSecretData(
+        tls.caCertificate, name: "MQTT CA certificate", resolver: resolver, scopes: scopes,
+        secretLookup: secretLookup)
+      let clientIdentity = try Self.resolveTLSSecretData(
+        tls.clientIdentity, name: "MQTT client identity", resolver: resolver, scopes: scopes,
+        secretLookup: secretLookup)
+      let clientIdentityPassword = try tls.clientIdentityPassword.map {
+        try resolver.resolveWithSecretUsage($0, scopes: scopes, secretLookup: secretLookup).value
+      }
+      let serverName = try tls.serverName.map {
+        try resolver.resolveWithSecretUsage($0, scopes: scopes, secretLookup: secretLookup).value
+      }
+      try Self.validateTLSServerName(serverName)
+      return PreparedMQTTTLSConfiguration(
+        serverName: serverName, caCertificate: caCertificate, clientIdentity: clientIdentity,
+        clientIdentityPassword: clientIdentityPassword)
+    }
     guard let endpointURL = URL(string: resolvedEndpoint) else {
       throw BiuError.invalidURL(resolvedEndpoint)
     }
@@ -275,7 +424,41 @@ public struct MQTTRequestConfiguration: Codable, Hashable, Sendable {
       clientID: resolved.clientID, keepAliveSeconds: resolved.keepAliveSeconds,
       cleanSession: resolved.cleanSession, sessionExpirySeconds: resolved.sessionExpirySeconds,
       username: resolved.username, password: resolved.password,
-      subscriptions: preparedSubscriptions, publish: preparedPublish, will: preparedWill)
+      subscriptions: preparedSubscriptions, publish: preparedPublish, will: preparedWill,
+      tls: preparedTLS, reconnect: resolved.reconnect)
+  }
+
+  private static func validateSecretReference(_ value: String?, name: String) throws {
+    guard let value else { return }
+    let prefix = "{{secret:"
+    guard value.hasPrefix(prefix), value.hasSuffix("}}") else {
+      throw BiuError.validation("\(name) must use a Keychain secret reference")
+    }
+    let secretName = value.dropFirst(prefix.count).dropLast(2)
+    guard !secretName.isEmpty, !secretName.contains("{") && !secretName.contains("}") else {
+      throw BiuError.validation("\(name) must use a valid Keychain secret reference")
+    }
+  }
+
+  private static func validateTLSServerName(_ value: String?) throws {
+    guard let value else { return }
+    guard !value.isEmpty, !value.contains("\0"), value.utf8.count <= 255 else {
+      throw BiuError.validation("MQTT TLS server name must contain 1–255 UTF-8 bytes")
+    }
+  }
+
+  private static func resolveTLSSecretData(
+    _ reference: String?, name: String, resolver: VariableResolver, scopes: [[String: String]],
+    secretLookup: @escaping VariableResolver.SecretLookup
+  ) throws -> Data? {
+    guard let reference else { return nil }
+    let resolved = try resolver.resolveWithSecretUsage(
+      reference, scopes: scopes, secretLookup: secretLookup
+    ).value
+    guard let data = Data(base64Encoded: resolved) else {
+      throw BiuError.validation("\(name) Keychain value must be Base64-encoded data")
+    }
+    return data
   }
 
   private static func validateUTF8Field(_ value: String, name: String) throws {
@@ -357,6 +540,23 @@ public struct PreparedMQTTWill: Sendable, Hashable {
   }
 }
 
+public struct PreparedMQTTTLSConfiguration: Sendable, Hashable {
+  public let serverName: String?
+  public let caCertificate: Data?
+  public let clientIdentity: Data?
+  public let clientIdentityPassword: String?
+
+  public init(
+    serverName: String? = nil, caCertificate: Data? = nil, clientIdentity: Data? = nil,
+    clientIdentityPassword: String? = nil
+  ) {
+    self.serverName = serverName
+    self.caCertificate = caCertificate
+    self.clientIdentity = clientIdentity
+    self.clientIdentityPassword = clientIdentityPassword
+  }
+}
+
 public struct PreparedMQTTRequest: Sendable, Hashable {
   public let endpoint: URL
   public let protocolVersion: MQTTProtocolVersion
@@ -369,13 +569,16 @@ public struct PreparedMQTTRequest: Sendable, Hashable {
   public let subscriptions: [PreparedMQTTSubscription]
   public let publish: PreparedMQTTPublish?
   public let will: PreparedMQTTWill?
+  public let tls: PreparedMQTTTLSConfiguration?
+  public let reconnect: MQTTReconnectConfiguration?
 
   public init(
     endpoint: URL, protocolVersion: MQTTProtocolVersion, clientID: String, keepAliveSeconds: Int,
     cleanSession: Bool, sessionExpirySeconds: UInt32? = nil,
     username: String?, password: String?,
     subscriptions: [PreparedMQTTSubscription], publish: PreparedMQTTPublish?,
-    will: PreparedMQTTWill? = nil
+    will: PreparedMQTTWill? = nil, tls: PreparedMQTTTLSConfiguration? = nil,
+    reconnect: MQTTReconnectConfiguration? = nil
   ) {
     self.endpoint = endpoint
     self.protocolVersion = protocolVersion
@@ -388,6 +591,8 @@ public struct PreparedMQTTRequest: Sendable, Hashable {
     self.subscriptions = subscriptions
     self.publish = publish
     self.will = will
+    self.tls = tls
+    self.reconnect = reconnect
   }
 }
 
@@ -434,6 +639,7 @@ public struct MQTTMessage: Identifiable, Codable, Hashable, Sendable {
 public enum MQTTSessionState: String, Codable, Hashable, Sendable {
   case idle
   case connecting
+  case reconnecting
   case connected
   case subscribed
   case stopping

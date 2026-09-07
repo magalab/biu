@@ -83,7 +83,8 @@ Hash file input is available only in **Digest** mode. Switching to **HMAC** clea
 selected file, disables the file picker, and leaves HMAC operating on the text input and secret.
 HMAC secrets are held by the view for the current operation and are not saved by the tool.
 
-cURL import preserves the request protocol for `ws://`, `wss://`, `mqtt://`, and `mqtts://`
+cURL import preserves the request protocol for `ws://`, `wss://`, `mqtt://`, `mqtts://`,
+`mqtt+ws://`, and `mqtt+wss://`
 schemes. An `Accept: text/event-stream` header is recognized as an SSE request; other supported
 URLs are imported as HTTP requests. Imported requests are written using the same workspace
 storage path as requests created in the main editor.

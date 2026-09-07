@@ -132,6 +132,120 @@ final class MQTTBrokerIntegrationTests: XCTestCase {
     await subscriber.disconnect()
   }
 
+  func testLocalBrokerSupportsWebSocketAndSecureWebSocketTransports() async throws {
+    let fixture = try MQTTBrokerFixture()
+    defer { fixture.stop() }
+
+    let endpoints: [(URL, TLSOptions?)] = [
+      (fixture.webSocketEndpoint, nil),
+      (fixture.secureWebSocketEndpoint, .trustAll()),
+    ]
+    for (endpoint, tlsOptions) in endpoints {
+      for version in MQTTProtocolVersion.allCases {
+        let suffix =
+          "\(version.rawValue.replacingOccurrences(of: ".", with: "-"))-\(UUID().uuidString.lowercased())"
+        let topic = "biu/r5/websocket/\(suffix)"
+        let subscriber = try makeSession(
+          endpoint: endpoint, version: version, clientID: "biu-r5-ws-sub-\(suffix)",
+          tlsOptions: tlsOptions,
+          subscriptions: [
+            PreparedMQTTSubscription(topicFilter: topic, qos: .atLeastOnce)
+          ])
+        _ = try await subscriber.connect()
+        let subscriptionResults = try await subscriber.subscribe()
+        XCTAssertEqual(subscriptionResults.count, 1)
+        XCTAssertTrue(subscriptionResults[0].isAccepted)
+
+        let publisher = try makeSession(
+          endpoint: endpoint, version: version, clientID: "biu-r5-ws-pub-\(suffix)",
+          tlsOptions: tlsOptions)
+        _ = try await publisher.connect()
+        let payload = Data("websocket-\(version.rawValue)".utf8)
+        _ = try await publisher.publish(
+          PreparedMQTTPublish(topic: topic, payload: payload, qos: .atLeastOnce, retain: false))
+        let message = try await Self.waitForMessage(from: subscriber.events, topic: topic)
+        XCTAssertEqual(message.payload, payload)
+        XCTAssertEqual(message.topic, topic)
+        await publisher.disconnect()
+        await subscriber.disconnect()
+      }
+    }
+  }
+
+  func testLocalBrokerSupportsCustomCATrustAndMutualTLS() async throws {
+    let fixture = try MQTTBrokerFixture()
+    defer { fixture.stop() }
+
+    let customCATLS = PreparedMQTTTLSConfiguration(
+      serverName: "localhost", caCertificate: fixture.caCertificateDER)
+    let customCATopic = "biu/r5/custom-ca/\(UUID().uuidString.lowercased())"
+    let customCASession = try makeSession(
+      endpoint: fixture.secureWebSocketEndpoint, version: .v5,
+      clientID: "biu-r5-custom-ca", preparedTLS: customCATLS,
+      subscriptions: [
+        PreparedMQTTSubscription(topicFilter: customCATopic, qos: .atLeastOnce)
+      ])
+    _ = try await customCASession.connect()
+    let customCASubscriptionResults = try await customCASession.subscribe()
+    XCTAssertTrue(customCASubscriptionResults.allSatisfy(\.isAccepted))
+
+    let customCAPublisher = try makeSession(
+      endpoint: fixture.secureWebSocketEndpoint, version: .v5,
+      clientID: "biu-r5-custom-ca-publisher", preparedTLS: customCATLS)
+    _ = try await customCAPublisher.connect()
+    let customCAPayload = Data("custom-ca".utf8)
+    _ = try await customCAPublisher.publish(
+      PreparedMQTTPublish(
+        topic: customCATopic, payload: customCAPayload, qos: .atLeastOnce, retain: false))
+    let customCAMessage = try await Self.waitForMessage(
+      from: customCASession.events, topic: customCATopic)
+    XCTAssertEqual(customCAMessage.payload, customCAPayload)
+    await customCAPublisher.disconnect()
+    await customCASession.disconnect()
+
+    let mutualTLS = PreparedMQTTTLSConfiguration(
+      serverName: "localhost", caCertificate: fixture.caCertificateDER,
+      clientIdentity: fixture.clientIdentityPKCS12,
+      clientIdentityPassword: fixture.clientIdentityPassword)
+    let mutualTopic = "biu/r5/mtls/\(UUID().uuidString.lowercased())"
+    let mutualSession = try makeSession(
+      endpoint: fixture.mutualTLSEndpoint, version: .v5,
+      clientID: "biu-r5-mtls", preparedTLS: mutualTLS,
+      subscriptions: [
+        PreparedMQTTSubscription(topicFilter: mutualTopic, qos: .atLeastOnce)
+      ])
+    _ = try await mutualSession.connect()
+    let mutualSubscriptionResults = try await mutualSession.subscribe()
+    XCTAssertTrue(mutualSubscriptionResults.allSatisfy(\.isAccepted))
+
+    let mutualPublisher = try makeSession(
+      endpoint: fixture.mutualTLSEndpoint, version: .v5,
+      clientID: "biu-r5-mtls-publisher", preparedTLS: mutualTLS)
+    _ = try await mutualPublisher.connect()
+    let mutualPayload = Data("mutual-tls".utf8)
+    _ = try await mutualPublisher.publish(
+      PreparedMQTTPublish(
+        topic: mutualTopic, payload: mutualPayload, qos: .atLeastOnce, retain: false))
+    let mutualMessage = try await Self.waitForMessage(
+      from: mutualSession.events, topic: mutualTopic)
+    XCTAssertEqual(mutualMessage.payload, mutualPayload)
+    await mutualPublisher.disconnect()
+    await mutualSession.disconnect()
+
+    let noClientCertificate = try makeSession(
+      endpoint: fixture.mutualTLSEndpoint, version: .v5,
+      clientID: "biu-r5-mtls-without-client-certificate",
+      preparedTLS: PreparedMQTTTLSConfiguration(
+        serverName: "localhost", caCertificate: fixture.caCertificateDER))
+    do {
+      _ = try await noClientCertificate.connect()
+      XCTFail("The mutual-TLS broker should reject a client without a certificate")
+    } catch {
+      XCTAssertFalse(error.localizedDescription.isEmpty)
+    }
+    await noClientCertificate.disconnect()
+  }
+
   func testLocalBrokerRejectsInvalidCredentials() async throws {
     let fixture = try MQTTBrokerFixture()
     defer { fixture.stop() }
@@ -143,7 +257,19 @@ final class MQTTBrokerIntegrationTests: XCTestCase {
       _ = try await session.connect()
       XCTFail("The broker should reject invalid credentials")
     } catch {
-      XCTAssertFalse(error.localizedDescription.isEmpty)
+      guard let mqttError = error as? MQTTError else {
+        return XCTFail("Expected an MQTT connection rejection, got \(error)")
+      }
+      guard case .connectFailed(let resultCode) = mqttError else {
+        return XCTFail("Expected an MQTT connection rejection, got \(mqttError)")
+      }
+      guard case .some(.connect(let connectCode)) = resultCode else {
+        return XCTFail(
+          "Expected an MQTT 5 connection rejection, got \(String(describing: resultCode))")
+      }
+      XCTAssertTrue(
+        [.badUsernameOrPassword, .notAuthorized].contains(connectCode),
+        "Expected an authentication rejection, got \(connectCode)")
     }
     await session.disconnect()
   }
@@ -255,6 +381,7 @@ final class MQTTBrokerIntegrationTests: XCTestCase {
   private func makeSession(
     endpoint: URL, version: MQTTProtocolVersion, clientID: String,
     tlsOptions: TLSOptions? = nil,
+    preparedTLS: PreparedMQTTTLSConfiguration? = nil,
     subscriptions: [PreparedMQTTSubscription] = [], username: String? = nil,
     password: String? = nil, cleanSession: Bool = true,
     sessionExpirySeconds: UInt32? = nil, will: PreparedMQTTWill? = nil
@@ -263,8 +390,11 @@ final class MQTTBrokerIntegrationTests: XCTestCase {
       endpoint: endpoint, protocolVersion: version, clientID: clientID,
       keepAliveSeconds: 30, cleanSession: cleanSession,
       sessionExpirySeconds: sessionExpirySeconds, username: username, password: password,
-      subscriptions: subscriptions, publish: nil, will: will)
-    return try MQTTClientSession(prepared: request, timeout: 5, tlsOptions: tlsOptions)
+      subscriptions: subscriptions, publish: nil, will: will, tls: preparedTLS)
+    if let tlsOptions {
+      return try MQTTClientSession(prepared: request, timeout: 5, tlsOptions: tlsOptions)
+    }
+    return try MQTTClientSession(prepared: request, timeout: 5)
   }
 
   private static func waitForMessage(
@@ -317,12 +447,24 @@ private final class MQTTBrokerFixture {
   let tcpEndpoint: URL
   let tlsEndpoint: URL
   let authenticatedEndpoint: URL
+  let webSocketEndpoint: URL
+  let secureWebSocketEndpoint: URL
+  let mutualTLSEndpoint: URL
+  let caCertificateDER: Data
+  let clientIdentityPKCS12: Data
+  let clientIdentityPassword = "client-password"
 
   private let docker: String
   private let containerName: String
   private let root: URL
 
   init() throws {
+    let environment = ProcessInfo.processInfo.environment
+    if environment["BIU_SKIP_MQTT_BROKER_TESTS"] == "1"
+      || environment["BIU_SKIP_MQTT_BROKER_TESTS"]?.lowercased() == "true"
+    {
+      throw XCTSkip("MQTT broker integration tests disabled by BIU_SKIP_MQTT_BROKER_TESTS")
+    }
     guard let docker = Self.findExecutable(named: "docker") else {
       throw XCTSkip("Docker is required for MQTT broker integration tests")
     }
@@ -343,7 +485,8 @@ private final class MQTTBrokerFixture {
         arguments: [
           "run", "--pull=missing", "--detach", "--rm", "--name", containerName,
           "--publish", "127.0.0.1::1883/tcp", "--publish", "127.0.0.1::8883/tcp",
-          "--publish", "127.0.0.1::1884/tcp",
+          "--publish", "127.0.0.1::1884/tcp", "--publish", "127.0.0.1::8083/tcp",
+          "--publish", "127.0.0.1::8084/tcp", "--publish", "127.0.0.1::8085/tcp",
           "--volume", "\(root.path):/mosquitto/config:ro", "eclipse-mosquitto:2",
         ])
       guard start.status == 0 else {
@@ -352,13 +495,25 @@ private final class MQTTBrokerFixture {
       guard let tcpPort = try Self.publishedPort(docker, container: containerName, port: 1883),
         let tlsPort = try Self.publishedPort(docker, container: containerName, port: 8883),
         let authenticatedPort = try Self.publishedPort(
-          docker, container: containerName, port: 1884)
+          docker, container: containerName, port: 1884),
+        let webSocketPort = try Self.publishedPort(docker, container: containerName, port: 8083),
+        let secureWebSocketPort = try Self.publishedPort(
+          docker, container: containerName, port: 8084),
+        let mutualTLSPort = try Self.publishedPort(docker, container: containerName, port: 8085)
       else {
         throw XCTSkip("Could not resolve the local Mosquitto ports")
       }
       self.tcpEndpoint = URL(string: "mqtt://127.0.0.1:\(tcpPort)")!
       self.tlsEndpoint = URL(string: "mqtts://127.0.0.1:\(tlsPort)")!
       self.authenticatedEndpoint = URL(string: "mqtt://127.0.0.1:\(authenticatedPort)")!
+      self.webSocketEndpoint = URL(string: "mqtt+ws://127.0.0.1:\(webSocketPort)/mqtt")!
+      self.secureWebSocketEndpoint = URL(
+        string: "mqtt+wss://127.0.0.1:\(secureWebSocketPort)/mqtt")!
+      self.mutualTLSEndpoint = URL(string: "mqtt+wss://127.0.0.1:\(mutualTLSPort)/mqtt")!
+      let certDirectory = root.appendingPathComponent("certs", isDirectory: true)
+      self.caCertificateDER = try Data(contentsOf: certDirectory.appendingPathComponent("ca.der"))
+      self.clientIdentityPKCS12 = try Data(
+        contentsOf: certDirectory.appendingPathComponent("client.p12"))
     } catch {
       Self.cleanup(docker: docker, containerName: containerName, root: root)
       throw error
@@ -392,6 +547,21 @@ private final class MQTTBrokerFixture {
       listener 1884 0.0.0.0
       allow_anonymous false
       password_file /mosquitto/config/passwords
+      listener 8083 0.0.0.0
+      protocol websockets
+      allow_anonymous true
+      listener 8084 0.0.0.0
+      protocol websockets
+      allow_anonymous true
+      certfile /mosquitto/config/certs/server.crt
+      keyfile /mosquitto/config/certs/server.key
+      listener 8085 0.0.0.0
+      protocol websockets
+      allow_anonymous true
+      certfile /mosquitto/config/certs/server.crt
+      keyfile /mosquitto/config/certs/server.key
+      cafile /mosquitto/config/certs/ca.crt
+      require_certificate true
       """
     try Data(config.utf8).write(to: root.appendingPathComponent("mosquitto.conf"))
     let passwordFile = root.appendingPathComponent("passwords")
@@ -407,10 +577,24 @@ private final class MQTTBrokerFixture {
     else {
       throw XCTSkip("Could not generate the local MQTT password file")
     }
-    let opensslConfig = """
+    let caConfig = """
       [req]
       distinguished_name = req_distinguished_name
-      x509_extensions = v3_req
+      x509_extensions = v3_ca
+      prompt = no
+
+      [req_distinguished_name]
+      CN = Biu MQTT Test CA
+
+      [v3_ca]
+      basicConstraints = critical,CA:TRUE
+      keyUsage = critical,keyCertSign,cRLSign
+      subjectKeyIdentifier = hash
+      """
+    let serverConfig = """
+      [req]
+      distinguished_name = req_distinguished_name
+      req_extensions = v3_req
       prompt = no
 
       [req_distinguished_name]
@@ -426,21 +610,97 @@ private final class MQTTBrokerFixture {
       DNS.1 = localhost
       IP.1 = 127.0.0.1
       """
-    let opensslConfigURL = root.appendingPathComponent("openssl.cnf")
-    try Data(opensslConfig.utf8).write(to: opensslConfigURL)
+    let clientConfig = """
+      [req]
+      distinguished_name = req_distinguished_name
+      req_extensions = v3_req
+      prompt = no
+
+      [req_distinguished_name]
+      CN = biu-mqtt-client
+
+      [v3_req]
+      basicConstraints = CA:FALSE
+      keyUsage = digitalSignature, keyEncipherment
+      extendedKeyUsage = clientAuth
+      """
+    let caConfigURL = root.appendingPathComponent("ca.cnf")
+    let serverConfigURL = root.appendingPathComponent("server.cnf")
+    let clientConfigURL = root.appendingPathComponent("client.cnf")
+    try Data(caConfig.utf8).write(to: caConfigURL)
+    try Data(serverConfig.utf8).write(to: serverConfigURL)
+    try Data(clientConfig.utf8).write(to: clientConfigURL)
     guard let openssl = findExecutable(named: "openssl") else {
       throw XCTSkip("OpenSSL is required for MQTT TLS integration tests")
     }
-    let result = try run(
+    let caResult = try run(
       openssl,
       arguments: [
         "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-        "-keyout", certDirectory.appendingPathComponent("server.key").path,
-        "-out", certDirectory.appendingPathComponent("server.crt").path,
-        "-config", opensslConfigURL.path,
+        "-keyout", certDirectory.appendingPathComponent("ca.key").path,
+        "-out", certDirectory.appendingPathComponent("ca.crt").path,
+        "-config", caConfigURL.path,
       ])
-    guard result.status == 0 else {
+    guard caResult.status == 0 else {
       throw XCTSkip("Could not generate the local MQTT TLS certificate")
+    }
+    let serverKey = certDirectory.appendingPathComponent("server.key")
+    let serverCSR = certDirectory.appendingPathComponent("server.csr")
+    let serverCertificate = certDirectory.appendingPathComponent("server.crt")
+    let serverKeyResult = try run(
+      openssl,
+      arguments: [
+        "req", "-new", "-newkey", "rsa:2048", "-nodes", "-keyout", serverKey.path,
+        "-out", serverCSR.path, "-config", serverConfigURL.path,
+      ])
+    let serverCertificateResult = try run(
+      openssl,
+      arguments: [
+        "x509", "-req", "-in", serverCSR.path, "-CA",
+        certDirectory.appendingPathComponent("ca.crt").path,
+        "-CAkey", certDirectory.appendingPathComponent("ca.key").path, "-CAcreateserial",
+        "-out", serverCertificate.path, "-days", "1", "-sha256", "-extfile", serverConfigURL.path,
+        "-extensions", "v3_req",
+      ])
+    let clientKey = certDirectory.appendingPathComponent("client.key")
+    let clientCSR = certDirectory.appendingPathComponent("client.csr")
+    let clientCertificate = certDirectory.appendingPathComponent("client.crt")
+    let clientKeyResult = try run(
+      openssl,
+      arguments: [
+        "req", "-new", "-newkey", "rsa:2048", "-nodes", "-keyout", clientKey.path,
+        "-out", clientCSR.path, "-config", clientConfigURL.path,
+      ])
+    let clientCertificateResult = try run(
+      openssl,
+      arguments: [
+        "x509", "-req", "-in", clientCSR.path, "-CA",
+        certDirectory.appendingPathComponent("ca.crt").path,
+        "-CAkey", certDirectory.appendingPathComponent("ca.key").path, "-CAcreateserial",
+        "-out", clientCertificate.path, "-days", "1", "-sha256", "-extfile", clientConfigURL.path,
+        "-extensions", "v3_req",
+      ])
+    let derResult = try run(
+      openssl,
+      arguments: [
+        "x509", "-in", certDirectory.appendingPathComponent("ca.crt").path, "-outform", "der",
+        "-out", certDirectory.appendingPathComponent("ca.der").path,
+      ])
+    let p12Result = try run(
+      openssl,
+      arguments: [
+        "pkcs12", "-export", "-out", certDirectory.appendingPathComponent("client.p12").path,
+        "-inkey", clientKey.path, "-in", clientCertificate.path, "-certfile",
+        certDirectory.appendingPathComponent("ca.crt").path, "-passout", "pass:client-password",
+        "-name", "biu-mqtt-client",
+      ])
+    guard
+      [
+        serverKeyResult, serverCertificateResult, clientKeyResult, clientCertificateResult,
+        derResult, p12Result,
+      ].allSatisfy({ $0.status == 0 })
+    else {
+      throw XCTSkip("Could not generate the local MQTT client certificate")
     }
   }
 
