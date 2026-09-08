@@ -5,6 +5,7 @@ struct MQTTConnectionEditorView: View {
   @Binding var configuration: MQTTRequestConfiguration
   @Binding var queryParameters: [QueryParameter]
   let endpoint: String
+  let proxyConfigured: Bool
   let surface: Color
   let onDeleteAllQueryParameters: () -> Void
   @State private var rememberedWill: MQTTWillConfiguration?
@@ -16,10 +17,19 @@ struct MQTTConnectionEditorView: View {
       Section("Protocol") {
         Picker("Version", selection: $configuration.protocolVersion) {
           ForEach(MQTTProtocolVersion.allCases, id: \.self) { version in
-            Text(version.displayName).tag(version)
+            Text(LocalizedStringKey(version.displayName)).tag(version)
           }
         }
         .pickerStyle(.menu)
+      }
+
+      if proxyConfigured {
+        Label(
+          "MQTT does not support the configured workspace proxy",
+          systemImage: "exclamationmark.triangle.fill"
+        )
+        .foregroundStyle(.orange)
+        .fixedSize(horizontal: false, vertical: true)
       }
 
       Section("Session") {
@@ -32,7 +42,7 @@ struct MQTTConnectionEditorView: View {
           LabeledContent("Keep-alive", value: "\(configuration.keepAliveSeconds) s")
         }
         Toggle(cleanSessionLabel, isOn: $configuration.cleanSession)
-        if configuration.protocolVersion == .v5 {
+        if effectiveProtocolVersion == .v5 {
           if configuration.cleanSession {
             Stepper(value: sessionExpiryBinding, in: 0...Int(UInt32.max), step: 60) {
               LabeledContent(
@@ -164,14 +174,27 @@ struct MQTTConnectionEditorView: View {
       }
     }
     .onChange(of: configuration.protocolVersion) { _, protocolVersion in
-      if protocolVersion == .v311 {
+      guard protocolVersion != .v5 else { return }
+      if protocolVersion == .v311 || parsedEffectiveProtocolVersion == .v311 {
         configuration.sessionExpirySeconds = nil
       }
+    }
+    .onChange(of: parsedEffectiveProtocolVersion) { oldVersion, newVersion in
+      guard let newVersion, newVersion != .v5, oldVersion != newVersion else { return }
+      configuration.sessionExpirySeconds = nil
     }
   }
 
   private var cleanSessionLabel: LocalizedStringKey {
-    configuration.protocolVersion == .v5 ? "Clean start" : "Clean session"
+    effectiveProtocolVersion == .v5 ? "Clean start" : "Clean session"
+  }
+
+  private var effectiveProtocolVersion: MQTTProtocolVersion {
+    parsedEffectiveProtocolVersion ?? configuration.protocolVersion
+  }
+
+  private var parsedEffectiveProtocolVersion: MQTTProtocolVersion? {
+    configuration.effectiveProtocolVersion(for: endpoint)
   }
 
   private var endpointUsesTLS: Bool {

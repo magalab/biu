@@ -147,7 +147,12 @@ public final class MQTTClientSession: MQTTSessionTransport, @unchecked Sendable 
       endpoint = .quic(host: host, port: port, tls: tlsOptions)
     }
 
-    switch prepared.protocolVersion {
+    let effectiveProtocolVersion = prepared.protocolVersion.effectiveVersion(for: endpointTransport)
+    switch effectiveProtocolVersion {
+    case .automatic:
+      // Prepared requests are normalized before reaching the session. This arm is retained for
+      // exhaustive defensive handling if a manually constructed request bypasses that boundary.
+      client = MQTTClient.V5(endpoint)
     case .v311:
       client = MQTTClient.V3(endpoint)
     case .v5:

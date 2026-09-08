@@ -96,10 +96,14 @@ struct MQTTSessionPanelView: View {
           .lineLimit(1)
       }
       if !service.clientID.isEmpty {
-        Text("\(service.protocolVersion.displayName) · \(service.clientID)")
-          .font(.caption)
-          .foregroundStyle(.secondary)
-          .lineLimit(1)
+        HStack(spacing: 4) {
+          Text(LocalizedStringKey(service.protocolVersion.displayName))
+          Text("·")
+          Text(service.clientID)
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
       }
       if service.state != .idle && !service.subscriptionResults.isEmpty {
         Label {

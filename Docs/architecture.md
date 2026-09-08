@@ -43,6 +43,8 @@ ordered session events to `BiuApp`; it does not leak third-party packet types in
 MQTT supports TCP/TLS, QUIC, and MQTT over WebSocket endpoints, MQTT 3.1.1/5.0, subscriptions,
 publish, and bounded message display. Endpoint schemes are `mqtt://`, `mqtts://`, `mqtt+ws://`,
 `mqtt+wss://`, and `mqtt+quic://`; WebSocket paths are passed to the broker and default to `/mqtt`.
+The default `automatic` protocol selection uses MQTT 5.0 for QUIC and MQTT 3.1.1 for the other
+MQTT transports; explicit protocol selections remain available.
 The app resolves
 request/environment/Keychain variables before constructing the adapter;
 the session retains the resolved environment identity for production publish confirmation and
@@ -73,7 +75,9 @@ queue and the failed connection consumes a reconnect attempt. An initial publish
 failure is reported as a terminal session failure rather than retried, because the broker may
 have received the publish before its result became uncertain. MQTT custom CA trust and mutual TLS
 are configured through Keychain secret references; raw certificate material never enters TOML, snapshots, or history. Configured HTTP proxy support
-remains out of scope. MQTT
+applies to the HTTP/SSE/WebSocket URLSession transports. MQTT and gRPC reject a configured workspace
+HTTP proxy because their current native transports do not expose a compatible proxy path; MQTT over
+QUIC also requires a broker/client combination that supports the same QUIC stream mode. MQTT
 requests can configure an MQTT Last Will and MQTT 5 session expiry. A clean session requests a new
 session; a persistent session resumes by client ID and uses the maximum expiry supported by the
 current swift-mqtt API. A custom MQTT 5 expiry is available for clean-start sessions. The public

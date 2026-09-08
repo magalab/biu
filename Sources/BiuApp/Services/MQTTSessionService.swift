@@ -67,7 +67,7 @@ final class MQTTSessionService {
   private(set) var status = MQTTSessionStatus.ready
   var statusMessage: String { status.summary }
   private(set) var broker = ""
-  private(set) var protocolVersion = MQTTProtocolVersion.v311
+  private(set) var protocolVersion = MQTTProtocolVersion.automatic
   private(set) var clientID = ""
   private(set) var sessionEnvironmentName: String?
   private(set) var sessionID = UUID()
@@ -199,7 +199,7 @@ final class MQTTSessionService {
     messages = []
     messageBytes = 0
     broker = ""
-    protocolVersion = .v311
+    protocolVersion = .automatic
     clientID = ""
     connectionDetails = nil
     subscriptionResults = []
@@ -416,7 +416,7 @@ final class MQTTSessionService {
     stop()
     clearMessages()
     broker = ""
-    protocolVersion = .v311
+    protocolVersion = .automatic
     clientID = ""
     connectionDetails = nil
     subscriptionResults = []

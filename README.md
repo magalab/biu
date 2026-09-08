@@ -16,7 +16,7 @@ be inspected, backed up, and versioned with Git.
 - SSE event sessions with reconnect, bounded buffering, and connection metadata
 - WebSocket sessions with text/binary frames, subprotocols, close metadata, and ping/pong
 - gRPC unary and server-streaming calls with local proto files or server reflection
-- MQTT 3.1.1/5.0 sessions over TCP/TLS, WebSocket/WSS, and QUIC with subscriptions, publish, custom CA,
+- MQTT 3.1.1/5.0 sessions over TCP/TLS, WebSocket/WSS, and MQTT-over-QUIC endpoints with subscriptions, publish, custom CA,
   mTLS via Keychain references, bounded opt-in reconnect with optional in-memory publish queue,
   per-message assertions, filtering, and CSV/JSON export
 - cURL export/import and a local developer toolbox for JSON, JWT/Base64, Hash/HMAC, time/ID, URL,
@@ -82,6 +82,11 @@ publish additional messages. Persistent sessions use `clean_session = false`; cu
 is available for clean-start sessions. The current adapter sends Last Will at QoS 0.
 Incoming messages can be checked against request assertions, filtered in the bounded session list,
 and exported as redacted CSV or JSON.
+The QUIC endpoint is implemented through the pinned `swift-mqtt` adapter and has model, TLS,
+construction, and import coverage. New MQTT requests use automatic protocol selection: MQTT 5.0
+for QUIC and MQTT 3.1.1 for other MQTT transports; explicit protocol versions remain available.
+The default local Mosquitto fixture does not provide a QUIC listener, so broker-specific QUIC
+interoperability remains an explicit follow-up validation.
 See [`Docs/file-format.md`](Docs/file-format.md) for the MQTT TOML schema and
 [`Docs/architecture.md`](Docs/architecture.md) for transport boundaries and limits.
 See [`Docs/mqtt-testing.md`](Docs/mqtt-testing.md) for the local broker integration test setup.

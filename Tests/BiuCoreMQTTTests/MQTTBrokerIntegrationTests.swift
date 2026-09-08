@@ -10,7 +10,7 @@ final class MQTTBrokerIntegrationTests: XCTestCase {
     let fixture = try MQTTBrokerFixture()
     defer { fixture.stop() }
 
-    for version in MQTTProtocolVersion.allCases {
+    for version in MQTTProtocolVersion.wireVersions {
       let topic = "biu/r4/qos/\(UUID().uuidString.lowercased())"
       let binaryTopic = "\(topic)/binary"
       let base64Topic = "\(topic)/base64"
@@ -141,7 +141,7 @@ final class MQTTBrokerIntegrationTests: XCTestCase {
       (fixture.secureWebSocketEndpoint, .trustAll()),
     ]
     for (endpoint, tlsOptions) in endpoints {
-      for version in MQTTProtocolVersion.allCases {
+      for version in MQTTProtocolVersion.wireVersions {
         let suffix =
           "\(version.rawValue.replacingOccurrences(of: ".", with: "-"))-\(UUID().uuidString.lowercased())"
         let topic = "biu/r5/websocket/\(suffix)"

@@ -1,10 +1,28 @@
 import Foundation
 
 public enum MQTTProtocolVersion: String, Codable, CaseIterable, Hashable, Sendable {
+  /// Selects MQTT 5.0 for QUIC and MQTT 3.1.1 for the other transports.
+  case automatic = "automatic"
   case v311 = "3.1.1"
   case v5 = "5.0"
 
-  public var displayName: String { "MQTT \(rawValue)" }
+  public static var wireVersions: [Self] { [.v311, .v5] }
+
+  public var displayName: String {
+    switch self {
+    case .automatic: return "Automatic (MQTT 5.0 for QUIC)"
+    case .v311, .v5: return "MQTT \(rawValue)"
+    }
+  }
+
+  public func effectiveVersion(for transport: MQTTEndpointTransport) -> Self {
+    switch self {
+    case .automatic:
+      return transport == .quic ? .v5 : .v311
+    case .v311, .v5:
+      return self
+    }
+  }
 }
 
 public enum MQTTPayloadEncoding: String, Codable, CaseIterable, Hashable, Sendable {
@@ -191,7 +209,7 @@ public struct MQTTRequestConfiguration: Codable, Hashable, Sendable {
   public var reconnect: MQTTReconnectConfiguration?
 
   public init(
-    protocolVersion: MQTTProtocolVersion = .v311,
+    protocolVersion: MQTTProtocolVersion = .automatic,
     clientID: String = "biu-client",
     keepAliveSeconds: Int = 60,
     cleanSession: Bool = true,
@@ -216,6 +234,17 @@ public struct MQTTRequestConfiguration: Codable, Hashable, Sendable {
     self.will = will
     self.tls = tls
     self.reconnect = reconnect
+  }
+
+  /// Resolves the wire protocol selected by this configuration for an endpoint.
+  /// Returns nil when the endpoint scheme is missing or is not an MQTT transport.
+  public func effectiveProtocolVersion(for endpoint: String) -> MQTTProtocolVersion? {
+    guard let scheme = URL(string: endpoint)?.scheme,
+      let transport = MQTTEndpointTransport(scheme: scheme)
+    else {
+      return nil
+    }
+    return protocolVersion.effectiveVersion(for: transport)
   }
 
   public func validate(endpoint: String) throws {
@@ -279,10 +308,11 @@ public struct MQTTRequestConfiguration: Codable, Hashable, Sendable {
     guard (1...65_535).contains(keepAliveSeconds) else {
       throw BiuError.validation("MQTT keep-alive must be between 1 and 65535 seconds")
     }
-    if protocolVersion == .v311, sessionExpirySeconds != nil {
+    let effectiveProtocolVersion = protocolVersion.effectiveVersion(for: endpointTransport)
+    if effectiveProtocolVersion == .v311, sessionExpirySeconds != nil {
       throw BiuError.validation("MQTT session expiry requires MQTT 5.0")
     }
-    if protocolVersion == .v5, !cleanSession, sessionExpirySeconds != nil {
+    if effectiveProtocolVersion == .v5, !cleanSession, sessionExpirySeconds != nil {
       throw BiuError.validation(
         "MQTT persistent sessions use maximum expiry; enable clean start to set a custom expiry")
     }
@@ -420,11 +450,16 @@ public struct MQTTRequestConfiguration: Codable, Hashable, Sendable {
         serverName: serverName, caCertificate: caCertificate, clientIdentity: clientIdentity,
         clientIdentityPassword: clientIdentityPassword)
     }
-    guard let endpointURL = URL(string: resolvedEndpoint) else {
+    guard let endpointURL = URL(string: resolvedEndpoint),
+      let endpointScheme = endpointURL.scheme,
+      let endpointTransport = MQTTEndpointTransport(scheme: endpointScheme)
+    else {
       throw BiuError.invalidURL(resolvedEndpoint)
     }
+    let effectiveProtocolVersion = resolved.protocolVersion.effectiveVersion(
+      for: endpointTransport)
     return PreparedMQTTRequest(
-      endpoint: endpointURL, protocolVersion: resolved.protocolVersion,
+      endpoint: endpointURL, protocolVersion: effectiveProtocolVersion,
       clientID: resolved.clientID, keepAliveSeconds: resolved.keepAliveSeconds,
       cleanSession: resolved.cleanSession, sessionExpirySeconds: resolved.sessionExpirySeconds,
       username: resolved.username, password: resolved.password,

@@ -223,6 +223,27 @@ final class MQTTClientSessionTests: XCTestCase {
     XCTAssertThrowsError(try MQTTClientSession(prepared: invalidCertificateRequest, timeout: 1))
   }
 
+  func testRequestPreparerResolvesAutomaticProtocolBeforeSessionConstruction() throws {
+    let configuration = MQTTRequestConfiguration(
+      protocolVersion: .automatic,
+      subscriptions: [MQTTSubscription(topicFilter: "events/#")], publish: nil)
+    let endpoints: [(String, MQTTProtocolVersion)] = [
+      ("mqtt://localhost:1883", .v311),
+      ("mqtts://localhost:8883", .v311),
+      ("mqtt+ws://localhost:8083/mqtt", .v311),
+      ("mqtt+wss://localhost:8084/mqtt", .v311),
+      ("mqtt+quic://localhost:14567", .v5),
+    ]
+
+    for (endpoint, expectedVersion) in endpoints {
+      let request = RequestDocument(
+        name: "Automatic", protocolName: "mqtt", url: endpoint, mqtt: configuration)
+      let prepared = try RequestPreparer().prepareMQTT(request)
+      XCTAssertEqual(prepared.protocolVersion, expectedVersion)
+      _ = try MQTTClientSession(prepared: prepared, timeout: 1)
+    }
+  }
+
   func testZeroKeepAliveIsRejectedByTheEMQXAdapter() {
     let request = PreparedMQTTRequest(
       endpoint: URL(string: "mqtt://localhost:1883")!,

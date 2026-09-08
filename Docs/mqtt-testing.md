@@ -42,3 +42,17 @@ CSV/JSON export with message IDs and fractional timestamps. App tests cover asse
 across multiple incoming messages and expose the MQTT Tests tab.
 The exporter accepts only the redacted messages held by the session service; it does not provide a
 path around the service's redaction or memory limits.
+
+## MQTT over QUIC validation
+
+The default Docker fixture intentionally uses Mosquitto and covers TCP, TLS, WebSocket, and secure
+WebSocket transports. It does not provide an MQTT over QUIC listener, so QUIC is not part of the
+default broker integration command.
+
+R5 includes the `mqtt+quic://` model, TLS preparation, adapter construction, cURL import, and
+documentation paths. A real broker round trip remains a compatibility check rather than a CI
+fixture. Current findings are recorded in
+[`ADR 0002`](adr/0002-mqtt-quic-investigation.md): the single-client path works in tested
+environments, but same-process concurrent QUIC connections fail through the pinned
+`swift-mqtt`/Network.framework path. Keep QUIC integration tests opt-in and do not claim
+interoperability with every broker until that issue is resolved.

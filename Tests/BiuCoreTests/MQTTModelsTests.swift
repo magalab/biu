@@ -17,12 +17,44 @@ final class MQTTModelsTests: XCTestCase {
     XCTAssertNil(MQTTEndpointTransport(scheme: "http"))
   }
 
+  func testMQTTProtocolVersionMetadata() {
+    XCTAssertEqual(MQTTProtocolVersion.wireVersions, [.v311, .v5])
+    XCTAssertEqual(MQTTProtocolVersion.automatic.displayName, "Automatic (MQTT 5.0 for QUIC)")
+    XCTAssertEqual(MQTTProtocolVersion.v311.displayName, "MQTT 3.1.1")
+    XCTAssertEqual(MQTTProtocolVersion.v5.displayName, "MQTT 5.0")
+  }
+
   func testMQTTWebSocketEndpointValidationAcceptsDefaultAndCustomPaths() throws {
     let configuration = MQTTRequestConfiguration(
       subscriptions: [MQTTSubscription(topicFilter: "events/#")], publish: nil)
     try configuration.validate(endpoint: "mqtt+ws://localhost")
     try configuration.validate(endpoint: "mqtt+wss://localhost:9443/mqtt/v5")
     try configuration.validate(endpoint: "mqtt+quic://localhost")
+  }
+
+  func testAutomaticMQTTVersionUsesV5OnlyForQUIC() throws {
+    let configuration = MQTTRequestConfiguration(
+      subscriptions: [MQTTSubscription(topicFilter: "events/#")], publish: nil)
+
+    XCTAssertEqual(configuration.protocolVersion, .automatic)
+    let endpoints: [(String, MQTTProtocolVersion)] = [
+      ("mqtt://localhost", .v311),
+      ("mqtts://localhost", .v311),
+      ("mqtt+ws://localhost", .v311),
+      ("mqtt+wss://localhost", .v311),
+      ("mqtt+quic://localhost", .v5),
+    ]
+    for (endpoint, expectedVersion) in endpoints {
+      XCTAssertEqual(configuration.effectiveProtocolVersion(for: endpoint), expectedVersion)
+      let prepared = try configuration.prepared(endpoint: endpoint)
+      XCTAssertEqual(prepared.protocolVersion, expectedVersion)
+    }
+
+    let explicitV311 = MQTTRequestConfiguration(
+      protocolVersion: .v311,
+      subscriptions: [MQTTSubscription(topicFilter: "events/#")], publish: nil)
+    let explicitQuic = try explicitV311.prepared(endpoint: "mqtt+quic://localhost")
+    XCTAssertEqual(explicitQuic.protocolVersion, .v311)
   }
 
   func testMQTTValidationRejectsPathsOnTCPAndTLSEndpoints() {
@@ -151,6 +183,23 @@ final class MQTTModelsTests: XCTestCase {
     XCTAssertEqual(loaded.mqtt, configuration)
   }
 
+  func testMQTTAutomaticProtocolVersionRoundTripsThroughWorkspace() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let url = root.appendingPathComponent("automatic.toml")
+    let configuration = MQTTRequestConfiguration(
+      protocolVersion: .automatic,
+      subscriptions: [MQTTSubscription(topicFilter: "events/#")], publish: nil)
+    let request = RequestDocument(
+      name: "Automatic", protocolName: "mqtt", url: "mqtt+quic://broker.example.test",
+      mqtt: configuration)
+
+    try WorkspaceStore().writeRequest(request, to: url)
+    let loaded = try WorkspaceStore().loadRequest(from: url)
+
+    XCTAssertEqual(loaded.mqtt, configuration)
+  }
+
   func testMQTTValidationRejectsUnsupportedSessionExpiryCombinations() {
     XCTAssertThrowsError(
       try MQTTRequestConfiguration(
@@ -163,6 +212,19 @@ final class MQTTModelsTests: XCTestCase {
         subscriptions: [], publish: nil
       ).validate(endpoint: "mqtt://localhost:1883")
     )
+
+    let automatic = MQTTRequestConfiguration(
+      protocolVersion: .automatic, sessionExpirySeconds: 60,
+      subscriptions: [MQTTSubscription(topicFilter: "events/#")], publish: nil)
+    for endpoint in [
+      "mqtt://localhost:1883",
+      "mqtts://localhost:8883",
+      "mqtt+ws://localhost:8083/mqtt",
+      "mqtt+wss://localhost:8084/mqtt",
+    ] {
+      XCTAssertThrowsError(try automatic.validate(endpoint: endpoint))
+    }
+    XCTAssertNoThrow(try automatic.validate(endpoint: "mqtt+quic://localhost:14567"))
   }
 
   func testPrepareMQTTResolvesSessionExpiryAndLastWill() throws {

@@ -289,6 +289,9 @@
 "unsupported" = "unsupported";
 "This call type is not supported. Unary and server-streaming calls are supported." = "This call type is not supported. Unary and server-streaming calls are supported.";
 "gRPC does not support the configured workspace proxy" = "gRPC does not support the configured workspace proxy";
+"MQTT 3.1.1" = "MQTT 3.1.1";
+"MQTT 5.0" = "MQTT 5.0";
+"MQTT does not support the configured workspace proxy" = "MQTT does not support the configured workspace proxy";
 "SSE Stream" = "SSE Stream";
 "WebSocket" = "WebSocket";
 "SSE Session" = "SSE Session";
@@ -400,6 +403,7 @@
 "Subscriptions" = "Subscriptions";
 "Protocol" = "Protocol";
 "Version" = "Version";
+"Automatic (MQTT 5.0 for QUIC)" = "Automatic (MQTT 5.0 for QUIC)";
 "Session" = "Session";
 "Client ID" = "Client ID";
 "Keep-alive" = "Keep-alive";

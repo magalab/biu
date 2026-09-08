@@ -25,7 +25,7 @@ final class UITests: XCTestCase {
       will: MQTTWillConfiguration(topic: "biu/status", payload: "offline"))
     let view = MQTTConnectionEditorView(
       configuration: .constant(configuration), queryParameters: .constant([]),
-      endpoint: "mqtts://broker.example.test:8883", surface: .black,
+      endpoint: "mqtts://broker.example.test:8883", proxyConfigured: false, surface: .black,
       onDeleteAllQueryParameters: {})
 
     _ = view.body

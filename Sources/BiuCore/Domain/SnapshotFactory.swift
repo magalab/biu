@@ -48,13 +48,18 @@ public struct SnapshotFactory: Sendable {
         willPayloadSHA256: will.map { Self.digest($0.payload) },
         willRetain: will?.retain)
     } else if request.requestProtocol == .mqtt, let configuration = request.mqtt {
+      let protocolVersion =
+        // This fallback only covers an invalid intermediate request; runtime execution supplies
+        // a prepared request with a resolved protocol version.
+        configuration.effectiveProtocolVersion(for: request.url)
+        ?? configuration.protocolVersion
       let publish = configuration.publish
       let will = configuration.will
       let willPayload = will.flatMap {
         Self.payloadData($0.payload, encoding: $0.payloadEncoding)
       }
       mqttSnapshot = MQTTExecutionSnapshot(
-        protocolVersion: configuration.protocolVersion,
+        protocolVersion: protocolVersion,
         clientID: Redactor().redact(configuration.clientID, secrets: secretValues),
         subscriptionCount: configuration.subscriptions.filter(\.enabled).count,
         publishTopic: publish.map {

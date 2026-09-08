@@ -53,9 +53,11 @@ Disabled metadata rows are retained for editing but are not sent or validated.
 
 MQTT requests store their broker endpoint in `url` using one of the `mqtt://`, `mqtts://`,
 `mqtt+ws://`, `mqtt+wss://`, or `mqtt+quic://` schemes and their connection settings in `[mqtt]`. The table contains
-`protocol_version` (`3.1.1` or `5.0`),
+`protocol_version` (`automatic`, `3.1.1`, or `5.0`),
 `client_id`, `keep_alive_seconds` (1–65535 seconds), `clean_session`, and optional
-`session_expiry_seconds` and `username`/`password` values. `clean_session = false` requests a
+`session_expiry_seconds` and `username`/`password` values. `automatic` selects MQTT 5.0 for
+`mqtt+quic://` and MQTT 3.1.1 for the other MQTT transports; `3.1.1` and `5.0` remain explicit
+selections. `clean_session = false` requests a
 persistent session. With the current `swift-mqtt` 1.5.2 public API, persistent sessions use the
 maximum session expiry; a custom expiry can be set for MQTT 5 clean-start sessions by setting
 `session_expiry_seconds`.
@@ -133,6 +135,10 @@ credentials, query parameters, or fragments; HTTP headers, HTTP auth, and HTTP p
 apply. Enabled subscription filters must be non-empty, have no leading or trailing whitespace, and
 use `+` or `#` only as MQTT wildcard levels (`#` must be the final level). Enabled filters must also
 be unique. Disabled subscription rows are retained for editing and are not sent.
+
+Workspace HTTP proxy settings apply to HTTP, SSE, and WebSocket URLSession transports. They do not
+apply to MQTT requests; a configured proxy is rejected before an MQTT session is opened. QUIC
+endpoints also do not fall back to an HTTP proxy.
 
 Variable references are resolved in the endpoint, client ID, credentials, subscription filters,
 publish topic/payload, and Last Will topic/payload before the MQTT adapter is called. Base64

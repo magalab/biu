@@ -203,7 +203,8 @@ struct RequestEditorTabContentView: View {
 
   private var mqttConnectionEditor: some View {
     MQTTConnectionEditorView(
-      configuration: $mqtt, queryParameters: $queryParameters, endpoint: url, surface: surface,
+      configuration: $mqtt, queryParameters: $queryParameters, endpoint: url,
+      proxyConfigured: proxyConfigured, surface: surface,
       onDeleteAllQueryParameters: onDeleteAllQueryParameters)
   }
 
