@@ -55,6 +55,84 @@ final class GRPCClientTests: XCTestCase {
       ["{\n  \"value\" : \"first\"\n}", "{\n  \"value\" : \"second\"\n}"])
   }
 
+  func testServerStreamingForwardsDecodedMessagesThroughInjectedExecutor() async throws {
+    let (root, catalog) = try await makeCatalog()
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let method = try catalog.method(service: "demo.Echo", method: "Stream")
+    let codec = GRPCDynamicMessageCodec(registry: catalog.registry)
+    let first = try await responseBytes(value: "first", method: method, codec: codec)
+    let second = try await responseBytes(value: "second", method: method, codec: codec)
+    let executor = StubCallExecutor(
+      streamingResult: GRPCRawStreamingResult(
+        responses: [first, second], initialMetadata: Metadata(), trailingMetadata: Metadata()))
+    let client = GRPCDynamicClient(codec: codec, executorFactory: { _ in executor })
+    let received = MessageCollector()
+
+    let result = try await client.serverStreaming(
+      endpoint: URL(string: "http://localhost:50051")!, method: method, requestJSON: "{}",
+      onMessage: { message in
+        received.append(message)
+      })
+
+    XCTAssertEqual(received.messages.map(\.responseBytes), [first, second])
+    XCTAssertEqual(
+      received.messages.map(\.responseJSON),
+      ["{\n  \"value\" : \"first\"\n}", "{\n  \"value\" : \"second\"\n}"])
+    XCTAssertEqual(result.responseMessages.map { $0.bytes }, [first, second])
+  }
+
+  func testClientStreamingUsesInjectedExecutorAndEncodesEveryRequest() async throws {
+    let (root, catalog) = try await makeCatalog()
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let method = try catalog.method(service: "demo.Echo", method: "Collect")
+    let codec = GRPCDynamicMessageCodec(registry: catalog.registry)
+    let response = try await codec.decodeJSON(
+      #"{"value":"collected"}"#, using: method.responseDescriptor)
+    let executor = ClientStreamingStubExecutor(
+      result: GRPCRawUnaryResult(
+        response: Array(try codec.encodeBinary(response)),
+        initialMetadata: Metadata(), trailingMetadata: Metadata()))
+    let client = GRPCDynamicClient(codec: codec, executorFactory: { _ in executor })
+
+    let result = try await client.clientStreaming(
+      endpoint: URL(string: "http://localhost:50051")!, method: method,
+      requestJSONs: [#"{"value":"one"}"#, #"{"value":"two"}"#])
+
+    XCTAssertEqual(result.responseJSON, "{\n  \"value\" : \"collected\"\n}")
+    let requests = await executor.requests
+    XCTAssertEqual(requests.count, 2)
+    XCTAssertTrue(requests.allSatisfy { !$0.isEmpty })
+  }
+
+  func testClientStreamingCancellationPropagatesThroughInjectedExecutor() async throws {
+    let (root, catalog) = try await makeCatalog()
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let method = try catalog.method(service: "demo.Echo", method: "Collect")
+    let client = GRPCDynamicClient(
+      codec: GRPCDynamicMessageCodec(registry: catalog.registry),
+      executorFactory: { _ in DelayingClientStreamingCallExecutor() })
+    let task = Task {
+      try await client.clientStreaming(
+        endpoint: URL(string: "http://localhost:50051")!, method: method,
+        requestJSONs: [#"{"value":"one"}"#])
+    }
+
+    try await Task.sleep(for: .milliseconds(20))
+    task.cancel()
+
+    do {
+      _ = try await task.value
+      XCTFail("Expected client-streaming cancellation to propagate")
+    } catch is CancellationError {
+      // Expected.
+    } catch {
+      XCTFail("Unexpected error: \(error)")
+    }
+  }
+
   func testClientPassesResponseLimitToCallOptions() async throws {
     let (root, catalog) = try await makeCatalog()
     defer { try? FileManager.default.removeItem(at: root) }
@@ -75,6 +153,33 @@ final class GRPCClientTests: XCTestCase {
     let forwardedLimit = await executor.maxResponseBytes
     XCTAssertEqual(options?.maxResponseMessageBytes, 123)
     XCTAssertEqual(forwardedLimit, 123)
+  }
+
+  func testTransportDefaultsPlaintextEndpointsToPort80() {
+    XCTAssertEqual(
+      GRPCNIOCallExecutor.defaultPort(for: URL(string: "http://localhost")!), 80)
+    XCTAssertEqual(
+      GRPCNIOCallExecutor.defaultPort(for: URL(string: "https://localhost")!), 443)
+  }
+
+  func testSharedTransportPayloadLimitUsesResponseLimitWhenRequestLimitIsUnset() {
+    var options = CallOptions.defaults
+    options.maxRequestMessageBytes = nil
+
+    XCTAssertEqual(
+      GRPCNIOCallExecutor.sharedPayloadLimit(
+        options: options, maxResponseBytes: 10 * 1024 * 1024),
+      10 * 1024 * 1024)
+  }
+
+  func testSharedTransportPayloadLimitPreservesLargerRequestLimit() {
+    var options = CallOptions.defaults
+    options.maxRequestMessageBytes = 100 * 1024 * 1024
+
+    XCTAssertEqual(
+      GRPCNIOCallExecutor.sharedPayloadLimit(
+        options: options, maxResponseBytes: 10 * 1024 * 1024),
+      100 * 1024 * 1024)
   }
 
   func testUnaryRejectsResponseLargerThanConfiguredLimit() async throws {
@@ -195,6 +300,94 @@ final class GRPCClientTests: XCTestCase {
     XCTAssertEqual(requestCount, 2)
   }
 
+  func testReflectionForwardsMetadataAndDeadline() async throws {
+    let descriptorData = try makeDescriptor().serializedData()
+    let executor = ReflectionStubExecutor(
+      firstResponse: serviceListResponse("demo.Echo"),
+      secondResponse: fileDescriptorResponse(descriptorData))
+    let client = GRPCReflectionClient(executorFactory: { _ in executor })
+
+    _ = try await client.fetchDescriptorSet(
+      endpoint: URL(string: "https://localhost:50051")!,
+      metadata: [GRPCMetadataField(name: "authorization", value: "Bearer fixture-token")],
+      deadlineMilliseconds: 321)
+
+    let metadata = await executor.metadata
+    XCTAssertEqual(metadata?.first?.key, "authorization")
+    XCTAssertEqual(metadata?.first?.value.encoded(), "Bearer fixture-token")
+    let timeout = await executor.options?.timeout
+    XCTAssertEqual(timeout?.components.seconds, 0)
+    XCTAssertEqual(timeout?.components.attoseconds, 321_000_000_000_000_000)
+  }
+
+  func testReflectionMapsExecutorRPCFailureToSchemaFailure() async throws {
+    let client = GRPCReflectionClient(executorFactory: { _ in
+      ReflectionFailureExecutor(error: .rpcFailure(code: 16, message: "authentication required"))
+    })
+
+    do {
+      _ = try await client.fetchDescriptorSet(endpoint: URL(string: "http://localhost:50051")!)
+      XCTFail("Expected the Reflection RPC failure to be mapped")
+    } catch let error as GRPCSchemaError {
+      XCTAssertEqual(
+        error,
+        .reflectionFailure(
+          code: 16, message: "list_services: authentication required"))
+    }
+  }
+
+  func testReflectionSchemaReloadBypassesCacheAndReplacesDescriptor() async throws {
+    let initialDescriptor = try makeDescriptor(methodName: "Unary").serializedData()
+    let refreshedDescriptor = try makeDescriptor(methodName: "Updated").serializedData()
+    let executor = ReflectionSequenceExecutor(
+      responses: [
+        [serviceListResponse("demo.Echo")],
+        [fileDescriptorResponse(initialDescriptor)],
+        [serviceListResponse("demo.Echo")],
+        [fileDescriptorResponse(refreshedDescriptor)],
+      ])
+    let reflectionClient = GRPCReflectionClient(executorFactory: { _ in executor })
+    let resolver = GRPCSchemaResolver(reflectionClientFactory: { _ in reflectionClient })
+    let cache = GRPCSchemaCache(maxEntries: 2, maxBytes: 1024 * 1024)
+    let endpoint = URL(string: "http://localhost:50051")!
+    let input = GRPCSchemaInput.serverReflection(endpoint: endpoint)
+
+    let initial = try await resolver.resolve(input, cache: cache)
+    _ = try initial.method(service: "demo.Echo", method: "Unary")
+    let cached = try await resolver.resolve(input, cache: cache)
+    _ = try cached.method(service: "demo.Echo", method: "Unary")
+    let cachedRequestCount = await executor.requestCount
+    XCTAssertEqual(cachedRequestCount, 2)
+
+    let refreshed = try await resolver.resolve(
+      input, cache: cache, cachePolicy: .reload)
+    _ = try refreshed.method(service: "demo.Echo", method: "Updated")
+    XCTAssertThrowsError(try refreshed.method(service: "demo.Echo", method: "Unary"))
+    let refreshedRequestCount = await executor.requestCount
+    XCTAssertEqual(refreshedRequestCount, 4)
+
+    let refreshedFromCache = try await resolver.resolve(input, cache: cache)
+    _ = try refreshedFromCache.method(service: "demo.Echo", method: "Updated")
+    let finalRequestCount = await executor.requestCount
+    XCTAssertEqual(finalRequestCount, 4)
+  }
+
+  func testReflectionCancellationPropagatesFromTheTransport() async throws {
+    let client = GRPCReflectionClient(executorFactory: { _ in CancellationReflectionExecutor() })
+    let task = Task {
+      try await client.fetchDescriptorSet(endpoint: URL(string: "http://localhost:50051")!)
+    }
+    try await Task.sleep(for: .milliseconds(20))
+    task.cancel()
+
+    do {
+      _ = try await task.value
+      XCTFail("Expected the reflection request to be cancelled")
+    } catch is CancellationError {
+      // Expected.
+    }
+  }
+
   func testReflectionDeduplicatesServicesBeforeFetchingDescriptors() async throws {
     let descriptorData = try makeDescriptor().serializedData()
     let listResponse = serviceListResponse(["demo.Echo", "demo.Echo"])
@@ -295,12 +488,13 @@ final class GRPCClientTests: XCTestCase {
       syntax = "proto3";
       package demo;
 
-      message Request {}
+      message Request { string value = 1; }
       message Reply { string value = 1; }
 
       service Echo {
         rpc Unary(Request) returns (Reply);
         rpc Stream(Request) returns (stream Reply);
+        rpc Collect(stream Request) returns (Reply);
       }
       """.utf8
     ).write(to: proto)
@@ -316,7 +510,7 @@ final class GRPCClientTests: XCTestCase {
   }
 
   private func makeDescriptor(
-    dependencies: [String] = []
+    methodName: String = "Unary", dependencies: [String] = []
   ) -> Google_Protobuf_FileDescriptorProto {
     var request = Google_Protobuf_DescriptorProto()
     request.name = "Request"
@@ -324,7 +518,7 @@ final class GRPCClientTests: XCTestCase {
     reply.name = "Reply"
 
     var method = Google_Protobuf_MethodDescriptorProto()
-    method.name = "Unary"
+    method.name = methodName
     method.inputType = ".demo.Request"
     method.outputType = ".demo.Reply"
     var service = Google_Protobuf_ServiceDescriptorProto()
@@ -384,7 +578,56 @@ private enum TestExecutorError: Error, Sendable {
   case unexpectedCall
 }
 
-private struct StubCallExecutor: GRPCCallExecutor {
+private final class MessageCollector: @unchecked Sendable {
+  private let lock = NSLock()
+  private var storage = [GRPCStreamingMessage]()
+
+  var messages: [GRPCStreamingMessage] {
+    lock.lock()
+    defer { lock.unlock() }
+    return storage
+  }
+
+  func append(_ message: GRPCStreamingMessage) {
+    lock.lock()
+    storage.append(message)
+    lock.unlock()
+  }
+}
+
+private protocol GRPCExecutorStubBase: GRPCCallExecutor {}
+
+extension GRPCExecutorStubBase {
+  fileprivate func unary(
+    descriptor: MethodDescriptor, request: Data, metadata: Metadata, options: CallOptions,
+    maxResponseBytes: Int
+  ) async throws -> GRPCRawUnaryResult {
+    throw TestExecutorError.unexpectedCall
+  }
+
+  fileprivate func serverStreaming(
+    descriptor: MethodDescriptor, request: Data, metadata: Metadata, options: CallOptions,
+    maxResponseBytes: Int, onMessage: @escaping @Sendable (Data) async throws -> Void
+  ) async throws -> GRPCRawStreamingResult {
+    throw TestExecutorError.unexpectedCall
+  }
+
+  fileprivate func clientStreaming(
+    descriptor: MethodDescriptor, requests: [Data], metadata: Metadata, options: CallOptions,
+    maxResponseBytes: Int
+  ) async throws -> GRPCRawUnaryResult {
+    throw TestExecutorError.unexpectedCall
+  }
+
+  fileprivate func bidirectionalStreaming(
+    descriptor: MethodDescriptor, request: Data, metadata: Metadata, options: CallOptions,
+    maxResponseBytes: Int
+  ) async throws -> [Data] {
+    throw TestExecutorError.unexpectedCall
+  }
+}
+
+private struct StubCallExecutor: GRPCExecutorStubBase {
   let unaryResult: GRPCRawUnaryResult?
   let streamingResult: GRPCRawStreamingResult?
 
@@ -406,21 +649,18 @@ private struct StubCallExecutor: GRPCCallExecutor {
 
   func serverStreaming(
     descriptor: MethodDescriptor, request: Data, metadata: Metadata, options: CallOptions,
-    maxResponseBytes: Int
+    maxResponseBytes: Int, onMessage: @escaping @Sendable (Data) async throws -> Void
   ) async throws -> GRPCRawStreamingResult {
     guard let streamingResult else { throw TestExecutorError.unexpectedCall }
+    for response in streamingResult.responses {
+      try await onMessage(response)
+    }
     return streamingResult
   }
 
-  func bidirectionalStreaming(
-    descriptor: MethodDescriptor, request: Data, metadata: Metadata, options: CallOptions,
-    maxResponseBytes: Int
-  ) async throws -> [Data] {
-    throw TestExecutorError.unexpectedCall
-  }
 }
 
-private struct DelayingCallExecutor: GRPCCallExecutor {
+private struct DelayingCallExecutor: GRPCExecutorStubBase {
   func unary(
     descriptor: MethodDescriptor, request: Data, metadata: Metadata, options: CallOptions,
     maxResponseBytes: Int
@@ -430,22 +670,9 @@ private struct DelayingCallExecutor: GRPCCallExecutor {
       response: [], initialMetadata: Metadata(), trailingMetadata: Metadata())
   }
 
-  func serverStreaming(
-    descriptor: MethodDescriptor, request: Data, metadata: Metadata, options: CallOptions,
-    maxResponseBytes: Int
-  ) async throws -> GRPCRawStreamingResult {
-    throw TestExecutorError.unexpectedCall
-  }
-
-  func bidirectionalStreaming(
-    descriptor: MethodDescriptor, request: Data, metadata: Metadata, options: CallOptions,
-    maxResponseBytes: Int
-  ) async throws -> [Data] {
-    throw TestExecutorError.unexpectedCall
-  }
 }
 
-private actor OptionsCapturingCallExecutor: GRPCCallExecutor {
+private actor OptionsCapturingCallExecutor: GRPCExecutorStubBase {
   let result: GRPCRawUnaryResult
   private(set) var options: CallOptions?
   private(set) var maxResponseBytes: Int?
@@ -463,43 +690,18 @@ private actor OptionsCapturingCallExecutor: GRPCCallExecutor {
     return result
   }
 
-  func serverStreaming(
-    descriptor: MethodDescriptor, request: Data, metadata: Metadata, options: CallOptions,
-    maxResponseBytes: Int
-  ) async throws -> GRPCRawStreamingResult {
-    throw TestExecutorError.unexpectedCall
-  }
-
-  func bidirectionalStreaming(
-    descriptor: MethodDescriptor, request: Data, metadata: Metadata, options: CallOptions,
-    maxResponseBytes: Int
-  ) async throws -> [Data] {
-    throw TestExecutorError.unexpectedCall
-  }
 }
 
-private actor ReflectionStubExecutor: GRPCCallExecutor {
+private actor ReflectionStubExecutor: GRPCExecutorStubBase {
   let firstResponse: Data
   let secondResponse: Data
   private(set) var requestCount = 0
+  private(set) var metadata: Metadata?
+  private(set) var options: CallOptions?
 
   init(firstResponse: Data, secondResponse: Data) {
     self.firstResponse = firstResponse
     self.secondResponse = secondResponse
-  }
-
-  func unary(
-    descriptor: MethodDescriptor, request: Data, metadata: Metadata, options: CallOptions,
-    maxResponseBytes: Int
-  ) async throws -> GRPCRawUnaryResult {
-    throw TestExecutorError.unexpectedCall
-  }
-
-  func serverStreaming(
-    descriptor: MethodDescriptor, request: Data, metadata: Metadata, options: CallOptions,
-    maxResponseBytes: Int
-  ) async throws -> GRPCRawStreamingResult {
-    throw TestExecutorError.unexpectedCall
   }
 
   func bidirectionalStreaming(
@@ -507,6 +709,76 @@ private actor ReflectionStubExecutor: GRPCCallExecutor {
     maxResponseBytes: Int
   ) async throws -> [Data] {
     requestCount += 1
+    self.metadata = metadata
+    self.options = options
     return requestCount == 1 ? [firstResponse] : [secondResponse]
+  }
+}
+
+private actor ReflectionSequenceExecutor: GRPCExecutorStubBase {
+  let responses: [[Data]]
+  private(set) var requestCount = 0
+
+  init(responses: [[Data]]) {
+    self.responses = responses
+  }
+
+  func bidirectionalStreaming(
+    descriptor: MethodDescriptor, request: Data, metadata: Metadata, options: CallOptions,
+    maxResponseBytes: Int
+  ) async throws -> [Data] {
+    guard requestCount < responses.count else { throw TestExecutorError.unexpectedCall }
+    defer { requestCount += 1 }
+    return responses[requestCount]
+  }
+}
+
+private struct ReflectionFailureExecutor: GRPCExecutorStubBase {
+  let error: GRPCClientError
+
+  func bidirectionalStreaming(
+    descriptor: MethodDescriptor, request: Data, metadata: Metadata, options: CallOptions,
+    maxResponseBytes: Int
+  ) async throws -> [Data] {
+    throw error
+  }
+}
+
+private struct CancellationReflectionExecutor: GRPCExecutorStubBase {
+  func bidirectionalStreaming(
+    descriptor: MethodDescriptor, request: Data, metadata: Metadata, options: CallOptions,
+    maxResponseBytes: Int
+  ) async throws -> [Data] {
+    try await Task.sleep(for: .seconds(60))
+    return []
+  }
+}
+
+private actor ClientStreamingStubExecutor: GRPCExecutorStubBase {
+  let result: GRPCRawUnaryResult
+  private(set) var requests = [Data]()
+
+  init(result: GRPCRawUnaryResult) {
+    self.result = result
+  }
+
+  func clientStreaming(
+    descriptor: MethodDescriptor, requests: [Data], metadata: Metadata, options: CallOptions,
+    maxResponseBytes: Int
+  ) async throws -> GRPCRawUnaryResult {
+    self.requests = requests
+    return result
+  }
+
+}
+
+private struct DelayingClientStreamingCallExecutor: GRPCExecutorStubBase {
+  func clientStreaming(
+    descriptor: MethodDescriptor, requests: [Data], metadata: Metadata, options: CallOptions,
+    maxResponseBytes: Int
+  ) async throws -> GRPCRawUnaryResult {
+    try await Task.sleep(for: .seconds(60))
+    return GRPCRawUnaryResult(
+      response: [], initialMetadata: Metadata(), trailingMetadata: Metadata())
   }
 }

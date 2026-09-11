@@ -108,7 +108,9 @@ an unexpected broker-visible disconnect allows the configured Last Will to be pu
 publish confirmation is shared by the request send action and the session-panel publish action.
 
 The gRPC execution path validates and resolves the request, loads a local proto or server
-reflection schema, then uses the dynamic codec and NIO transport:
+reflection schema, then uses the dynamic codec and NIO transport. HTTPS uses system trust by
+default; an optional workspace or security-scoped PEM CA is passed to both reflection and RPC
+transports without disabling hostname verification:
 
 ```text
 Request TOML → validate/resolve → schema catalog → dynamic codec → gRPC transport
@@ -140,6 +142,7 @@ one transaction. It never reuses `LocalDatabase` migrations for user-selected fi
 SSE, WebSocket, and MQTT are separate session transports layered beside the R1 HTTP path. Their
 services own the networking tasks and their session panels expose protocol-specific metadata;
 they must not widen the R1 HTTP model by pretending persistent sessions are ordinary responses.
-SSE core, WebSocket support, and MQTT TCP/TLS/WebSocket support are implemented. gRPC supports unary
-and server-streaming calls with local proto files or server reflection; client-streaming and
-bidirectional-streaming calls remain unsupported by the current execution UI.
+SSE core, WebSocket support, and MQTT TCP/TLS/WebSocket support are implemented. gRPC supports unary,
+client-streaming, and server-streaming calls with local proto files or server reflection. Client-streaming
+requests use a JSON array with one protobuf message per element; bidirectional-streaming calls remain
+unsupported by the current execution UI.

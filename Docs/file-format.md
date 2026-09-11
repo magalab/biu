@@ -24,7 +24,7 @@ gRPC requests store their endpoint and schema selection in a `[grpc]` table. `sc
 `local_proto` or `server_reflection`; local proto requests use `proto_files` and optional
 `import_paths`. The selected `service`, `method`, protobuf `request_json`, optional `deadline_ms`,
 and discovered `call_type` are stored there as well. Metadata is represented by repeated
-`[[grpc.metadata]]` tables:
+`[[grpc.metadata]]` tables.
 
 ```toml
 protocol = "grpc"
@@ -40,6 +40,9 @@ request_json = "{\"name\":\"Biu\"}"
 deadline_ms = 10000
 call_type = "unary"
 
+[grpc.tls]
+ca_certificate_path = "Certificates/company-root-ca.pem"
+
 [[grpc.metadata]]
 id = "00000000-0000-7000-8000-000000000001"
 name = "authorization"
@@ -48,8 +51,35 @@ enabled = true
 is_binary = false
 ```
 
+HTTPS gRPC requests use the operating system trust store by default. An optional `[grpc.tls]`
+table can select a PEM CA bundle through `ca_certificate_path`; the path may be absolute or
+relative to the workspace. Biu adds that CA to the trust roots while retaining certificate
+hostname verification. Certificate bytes are read only when loading the schema or executing the
+request and are never written into request files, snapshots, or history. Client certificates and
+insecure certificate bypasses are not supported.
+
+For `call_type = "client_streaming"`, `request_json` is a JSON array and each element is one
+protobuf request message. The call returns one response message. Bidirectional streaming is not
+executable in the current UI.
+
 For server reflection, set `schema_kind = "server_reflection"` and omit the local file fields.
 Disabled metadata rows are retained for editing but are not sent or validated.
+
+The local parser does not download imported schemas. If a proto imports Google well-known types,
+add an import path containing the matching `google/protobuf/*.proto` files (for example
+`timestamp.proto`, `duration.proto`, or `any.proto`). `Any` JSON type URLs are resolved only
+against the loaded descriptor registry; Biu never contacts a type URL as a network endpoint.
+
+The current gRPC runtime compatibility matrix covers proto2 and proto3 descriptors, scalar and
+nested message fields, repeated fields, maps, enums, oneof fields, proto3 optional presence, and
+the tested `Timestamp`, `Duration`, and `Any` well-known types. Declared extension fields are
+available when their extendee is in the loaded descriptor set, and descriptor-set/reflection proto2
+groups preserve their group wire type. JSON request objects reject unknown fields, invalid scalar
+types, fractional integral values, and multiple fields from one oneof. Local `.proto` group syntax is
+rejected because the current source parser loses the `TYPE_GROUP` marker; use Server Reflection for
+such schemas. Protobuf Editions, extension ranges without declared fields,
+and the semantic execution of custom options remain outside the current matrix; loading those
+descriptors may succeed with a non-blocking schema warning.
 
 MQTT requests store their broker endpoint in `url` using one of the `mqtt://`, `mqtts://`,
 `mqtt+ws://`, `mqtt+wss://`, or `mqtt+quic://` schemes and their connection settings in `[mqtt]`. The table contains

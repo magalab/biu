@@ -43,10 +43,14 @@ final class RequestExecutionCoordinator {
     let request = draft.currentRequest()
     if request.requestProtocol == .grpc,
       let callType = request.grpc?.callType,
-      callType != .unary && callType != .serverStreaming
+      !callType.isSupportedByCurrentClient
     {
       navigation.reportStatus(
-        "This gRPC call type is not supported. Unary and server-streaming calls are supported.")
+        String(
+          localized:
+            "This gRPC call type is not supported. Unary, client-streaming and server-streaming calls are supported."
+        )
+      )
       return
     }
     if confirmsProductionRequests,

@@ -1,0 +1,8 @@
+syntax = "proto3";
+
+package biu.acceptance.common;
+
+message Shared {
+  string source = 1;
+  string trace_id = 2;
+}

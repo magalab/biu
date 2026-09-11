@@ -10,7 +10,25 @@ struct GRPCRequestExecutionOutputError: Error, LocalizedError, Sendable {
 
 private enum GRPCCallResult: Sendable {
   case unary(GRPCUnaryResult)
+  case clientStreaming(GRPCUnaryResult)
   case serverStreaming(GRPCStreamingResult)
+}
+
+private final class GRPCStreamingProgress: @unchecked Sendable {
+  private let lock = NSLock()
+  private var receivedMessageCount = 0
+
+  func recordMessage() {
+    lock.lock()
+    receivedMessageCount += 1
+    lock.unlock()
+  }
+
+  var count: Int {
+    lock.lock()
+    defer { lock.unlock() }
+    return receivedMessageCount
+  }
 }
 
 struct GRPCRequestExecutionService {
@@ -22,7 +40,8 @@ struct GRPCRequestExecutionService {
     workspaceRoot: URL?,
     proxy: HTTPProxyConfiguration?,
     timeout: Double,
-    maxResponseBytes: Int
+    maxResponseBytes: Int,
+    onServerStreamingMessage: (@MainActor @Sendable (GRPCStreamingMessage) -> Void)? = nil
   ) async throws -> RequestExecutionOutput {
     try await Self.withTimeout(seconds: timeout) {
       try await self.executeWithoutTimeout(
@@ -33,7 +52,8 @@ struct GRPCRequestExecutionService {
         workspaceRoot: workspaceRoot,
         proxy: proxy,
         timeout: timeout,
-        maxResponseBytes: maxResponseBytes)
+        maxResponseBytes: maxResponseBytes,
+        onServerStreamingMessage: onServerStreamingMessage)
     }
   }
 
@@ -45,7 +65,8 @@ struct GRPCRequestExecutionService {
     workspaceRoot: URL?,
     proxy: HTTPProxyConfiguration?,
     timeout: Double,
-    maxResponseBytes: Int
+    maxResponseBytes: Int,
+    onServerStreamingMessage: (@MainActor @Sendable (GRPCStreamingMessage) -> Void)?
   ) async throws -> RequestExecutionOutput {
     let keychain = KeychainSecretStore()
     let secretValues = SecretValueCollector()
@@ -55,7 +76,7 @@ struct GRPCRequestExecutionService {
         throw GRPCClientError.unsupportedProxy
       }
       guard let configuration = request.grpc else {
-        throw BiuError.validation("gRPC request configuration is missing")
+        throw BiuError.validation(String(localized: "gRPC request configuration is missing"))
       }
       let prepared = try RequestPreparer().prepareGRPC(
         request,
@@ -66,19 +87,24 @@ struct GRPCRequestExecutionService {
             keychain.get(workspaceID: manifest.id, environment: environmentName, name: $0)
           }
         })
+      let customCACertificatePEM = try GRPCCertificateLoader.load(
+        prepared.tls, workspaceRoot: workspaceRoot)
       var schemaConfiguration = configuration
       schemaConfiguration.endpoint = prepared.endpoint.absoluteString
       schemaConfiguration.metadata = prepared.metadata
+      schemaConfiguration.tls = prepared.tls
       try schemaConfiguration.validate()
       let schemaInput = try GRPCSchemaSourceLoader().input(
         for: schemaConfiguration, workspaceRoot: workspaceRoot)
       let catalog = try await GRPCSchemaResolver().resolve(
-        schemaInput, maxResponseBytes: maxResponseBytes)
+        schemaInput,
+        maxResponseBytes: maxResponseBytes,
+        customCACertificatePEM: customCACertificatePEM)
       guard let service = prepared.service, !service.isEmpty else {
-        throw BiuError.validation("Choose a gRPC service before sending")
+        throw BiuError.validation(String(localized: "Choose a gRPC service before sending"))
       }
       guard let methodName = prepared.method, !methodName.isEmpty else {
-        throw BiuError.validation("Choose a gRPC method before sending")
+        throw BiuError.validation(String(localized: "Choose a gRPC method before sending"))
       }
       let method = try catalog.method(service: service, method: methodName)
 
@@ -99,10 +125,21 @@ struct GRPCRequestExecutionService {
       let database = try workspaceRoot.map {
         try LocalDatabase(path: $0.appendingPathComponent(".biu/local.sqlite"))
       }
-      let client = GRPCDynamicClient(codec: GRPCDynamicMessageCodec(registry: catalog.registry))
-      guard method.callType == .unary || method.callType == .serverStreaming else {
+      let client = GRPCDynamicClient(
+        codec: GRPCDynamicMessageCodec(registry: catalog.registry),
+        customCACertificatePEM: customCACertificatePEM)
+      guard method.callType.isSupportedByCurrentClient else {
         throw GRPCClientError.unsupportedCallType(method.callType)
       }
+      let clientStreamingRequestMessages: [String]? =
+        if method.callType == .clientStreaming {
+          try Self.clientStreamingRequestMessages(from: prepared.requestJSON)
+        } else {
+          nil
+        }
+      let clientStreamingRequestCount = clientStreamingRequestMessages?.count ?? 0
+      let streamingProgress = GRPCStreamingProgress()
+      let redactor = Redactor()
       let result: GRPCCallResult = try await ExecutionCoordinator(database: database).run(
         snapshot,
         operation: {
@@ -116,6 +153,15 @@ struct GRPCRequestExecutionService {
                 metadata: prepared.metadata,
                 deadlineMilliseconds: prepared.deadlineMilliseconds,
                 maxResponseBytes: maxResponseBytes))
+          case .clientStreaming:
+            return .clientStreaming(
+              try await client.clientStreaming(
+                endpoint: prepared.endpoint,
+                method: method,
+                requestJSONs: clientStreamingRequestMessages ?? [],
+                metadata: prepared.metadata,
+                deadlineMilliseconds: prepared.deadlineMilliseconds,
+                maxResponseBytes: maxResponseBytes))
           case .serverStreaming:
             return .serverStreaming(
               try await client.serverStreaming(
@@ -124,24 +170,46 @@ struct GRPCRequestExecutionService {
                 requestJSON: prepared.requestJSON,
                 metadata: prepared.metadata,
                 deadlineMilliseconds: prepared.deadlineMilliseconds,
-                maxResponseBytes: maxResponseBytes))
-          case .clientStreaming, .bidirectionalStreaming:
+                maxResponseBytes: maxResponseBytes,
+                onMessage: { message in
+                  streamingProgress.recordMessage()
+                  onServerStreamingMessage?(
+                    GRPCStreamingMessage(
+                      responseBytes: message.responseBytes,
+                      responseJSON: redactor.redact(
+                        message.responseJSON, secrets: secretValues.values)))
+                }))
+          case .bidirectionalStreaming:
             throw GRPCClientError.unsupportedCallType(method.callType)
           }
         },
         summaryForResult: { result in
           switch result {
           case .unary(let result):
-            return
-              "gRPC \(method.serviceName)/\(method.methodName) · \(result.responseBytes.count) bytes"
+            return Self.historySummary(
+              serviceName: method.serviceName, methodName: method.methodName,
+              messageCount: 1, responseByteCount: result.responseBytes.count)
+          case .clientStreaming(let result):
+            return Self.clientStreamingHistorySummary(
+              serviceName: method.serviceName, methodName: method.methodName,
+              sentMessageCount: clientStreamingRequestCount,
+              responseByteCount: result.responseBytes.count)
           case .serverStreaming(let result):
             let bytes = result.responseMessages.reduce(0) { $0 + $1.bytes.count }
-            return
-              "gRPC \(method.serviceName)/\(method.methodName) · \(result.responseMessages.count) messages · \(bytes) bytes"
+            return Self.historySummary(
+              serviceName: method.serviceName, methodName: method.methodName,
+              messageCount: result.responseMessages.count, responseByteCount: bytes)
           }
         },
+        summaryForCancellation: {
+          Self.cancellationHistorySummary(
+            serviceName: method.serviceName, methodName: method.methodName,
+            receivedMessageCount: streamingProgress.count)
+        },
         summaryForFailure: {
-          "gRPC \(method.serviceName)/\(method.methodName) failed"
+          String(
+            format: String(localized: "gRPC call failed: %@/%@"),
+            method.serviceName, method.methodName)
         })
       let responseJSON: String
       let responseByteCount: Int
@@ -157,6 +225,13 @@ struct GRPCRequestExecutionService {
         trailingMetadata = result.trailingMetadata
         duration = result.duration
         isStreaming = false
+      case .clientStreaming(let result):
+        responseJSON = result.responseJSON
+        responseByteCount = result.responseBytes.count
+        initialMetadata = result.initialMetadata
+        trailingMetadata = result.trailingMetadata
+        duration = result.duration
+        isStreaming = false
       case .serverStreaming(let result):
         responseJSON = result.responseMessages.map { $0.json }.joined(separator: "\n\n")
         responseByteCount = result.responseMessages.reduce(0) { $0 + $1.bytes.count }
@@ -165,15 +240,14 @@ struct GRPCRequestExecutionService {
         duration = result.duration
         isStreaming = true
       }
-      let redactor = Redactor()
-      let responseData = Data(responseJSON.utf8)
+      let assertionBodyData = Data(responseJSON.utf8)
       let responseHeaders = (initialMetadata + trailingMetadata).reduce(into: [String: String]()) {
         result, item in
         result[item.name.lowercased()] = item.value
       }
       let streamingMessageBodies: [Data]? =
         switch result {
-        case .unary:
+        case .unary, .clientStreaming:
           nil
         case .serverStreaming(let result):
           result.responseMessages.map { Data($0.json.utf8) }
@@ -182,12 +256,13 @@ struct GRPCRequestExecutionService {
         request.assertions,
         statusCode: 0,
         headers: responseHeaders,
-        body: responseData,
+        body: assertionBodyData,
         streamingMessageBodies: streamingMessageBodies
       )
       .map { $0.redacted(using: redactor, secrets: secretValues.values) }
       let assertionFailures = assertionEvaluations.filter { !$0.passed }
       let response = redactor.redact(responseJSON, secrets: secretValues.values)
+      let responseData = Data(response.utf8)
       var displayResponse = response
       if !assertionFailures.isEmpty {
         displayResponse +=
@@ -197,7 +272,14 @@ struct GRPCRequestExecutionService {
               + redactor.redact($0.message, secrets: secretValues.values)
           }.joined(separator: "\n")
       }
-      let prettyResponse = isStreaming ? response : Self.prettyJSON(response) ?? response
+      let prettyResponse: String
+      switch result {
+      case .unary, .clientStreaming:
+        prettyResponse = Self.prettyJSON(response) ?? response
+      case .serverStreaming(let result):
+        prettyResponse = Self.prettyStreamingResponse(
+          result.responseMessages, redactor: redactor, secrets: secretValues.values)
+      }
       if !isStreaming, let database {
         do {
           try database.storeResponse(
@@ -219,18 +301,32 @@ struct GRPCRequestExecutionService {
         trailingMetadata, prefix: "trailer", redactor: redactor,
         secretValues: secretValues.values)
       let durationLabel = ResponsePresentationFormatter.duration(duration)
-      let messageCount: Int
+      var status: String
       switch result {
-      case .unary: messageCount = 1
-      case .serverStreaming(let result): messageCount = result.responseMessages.count
+      case .unary:
+        status = String(
+          format: String(localized: "gRPC OK · %lld message(s) · %lld bytes · %@"),
+          Int64(1), Int64(responseByteCount), durationLabel)
+      case .clientStreaming:
+        status = String(
+          format: String(
+            localized:
+              "gRPC OK · %lld request message(s) · 1 response message · %lld bytes · %@"),
+          Int64(clientStreamingRequestCount), Int64(responseByteCount), durationLabel)
+      case .serverStreaming(let result):
+        status = String(
+          format: String(localized: "gRPC OK · %lld message(s) · %lld bytes · %@"),
+          Int64(result.responseMessages.count), Int64(responseByteCount), durationLabel)
+      }
+      if !assertionFailures.isEmpty {
+        status += String(
+          format: String(localized: " · %lld assertion failure(s)"),
+          Int64(assertionFailures.count))
       }
       return RequestExecutionOutput(
         runID: snapshot.runID,
         protocolName: "gRPC",
-        status:
-          "gRPC OK · \(messageCount) message(s) · \(responseByteCount) bytes · \(durationLabel)"
-          + (assertionFailures.isEmpty
-            ? "" : " · \(assertionFailures.count) assertion failure(s)"),
+        status: status,
         statusCode: 0,
         duration: durationLabel,
         byteCount: responseByteCount,
@@ -250,6 +346,65 @@ struct GRPCRequestExecutionService {
       let message = Redactor().redact(error.localizedDescription, secrets: secretValues.values)
       throw GRPCRequestExecutionOutputError(message: message)
     }
+  }
+
+  static func clientStreamingRequestMessages(from json: String) throws -> [String] {
+    guard let data = json.data(using: .utf8),
+      let values = try? JSONSerialization.jsonObject(
+        with: data) as? [Any]
+    else {
+      throw GRPCRequestExecutionOutputError(
+        message: String(
+          localized: "Client-streaming request must be a JSON array of protobuf messages"))
+    }
+
+    return try values.map { value in
+      guard let object = value as? [String: Any],
+        let data = try? JSONSerialization.data(
+          withJSONObject: object, options: [.sortedKeys]),
+        let message = String(data: data, encoding: .utf8)
+      else {
+        throw GRPCRequestExecutionOutputError(
+          message: String(localized: "Each client-streaming request must be a JSON object"))
+      }
+      return message
+    }
+  }
+
+  static func isValidClientStreamingRequestJSON(_ json: String) -> Bool {
+    (try? clientStreamingRequestMessages(from: json)) != nil
+  }
+
+  static func historySummary(
+    serviceName: String, methodName: String, messageCount: Int, responseByteCount: Int
+  ) -> String {
+    String(
+      format: String(localized: "gRPC %@/%@ · %lld message(s) · %lld bytes"),
+      serviceName, methodName, Int64(messageCount), Int64(responseByteCount))
+  }
+
+  static func clientStreamingHistorySummary(
+    serviceName: String, methodName: String, sentMessageCount: Int, responseByteCount: Int
+  ) -> String {
+    String(
+      format: String(localized: "gRPC %@/%@ · %lld request message(s) · %lld response bytes"),
+      serviceName, methodName, Int64(sentMessageCount), Int64(responseByteCount))
+  }
+
+  static func cancellationHistorySummary(
+    serviceName: String, methodName: String, receivedMessageCount: Int
+  ) -> String {
+    String(
+      format: String(localized: "gRPC %@/%@ cancelled · %lld message(s) retained"),
+      serviceName, methodName, Int64(receivedMessageCount))
+  }
+
+  static func prettyStreamingResponse(
+    _ messages: [(bytes: Data, json: String)], redactor: Redactor, secrets: [String]
+  ) -> String {
+    messages.map { message in
+      redactor.redact(message.json, secrets: secrets)
+    }.joined(separator: "\n\n")
   }
 
   static func evaluateAssertions(
@@ -304,7 +459,7 @@ struct GRPCRequestExecutionService {
     return String(data: prettyData, encoding: .utf8)
   }
 
-  private static func metadataRows(
+  static func metadataRows(
     _ items: [GRPCMetadataItem], prefix: String, redactor: Redactor, secretValues: [String]
   ) -> [ResponseHeaderRow] {
     items.enumerated().map { index, item in

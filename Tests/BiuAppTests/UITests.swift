@@ -13,6 +13,133 @@ final class UITests: XCTestCase {
     _ = view.body
   }
 
+  func testGRPCLocalSchemaWatchIdentifierTracksWorkspaceButIgnoresPathOrdering() {
+    let firstWorkspace = URL(fileURLWithPath: "/tmp/biu-workspace-a")
+    let secondWorkspace = URL(fileURLWithPath: "/tmp/biu-workspace-b")
+    let first = GRPCRequestEditorView.localSchemaWatchIdentifier(
+      workspaceRoot: firstWorkspace,
+      protoFiles: ["proto/service.proto", "proto/types.proto"],
+      importPaths: ["vendor/googleapis", "proto"])
+    let reordered = GRPCRequestEditorView.localSchemaWatchIdentifier(
+      workspaceRoot: firstWorkspace,
+      protoFiles: ["proto/types.proto", "proto/service.proto"],
+      importPaths: ["proto", "vendor/googleapis"])
+    let otherWorkspace = GRPCRequestEditorView.localSchemaWatchIdentifier(
+      workspaceRoot: secondWorkspace,
+      protoFiles: ["proto/service.proto", "proto/types.proto"],
+      importPaths: ["vendor/googleapis", "proto"])
+
+    XCTAssertEqual(first, reordered)
+    XCTAssertNotEqual(first, otherWorkspace)
+  }
+
+  func testGRPCCustomCACertificateLoaderUsesWorkspaceRelativePEMOnly() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let certificate = root.appendingPathComponent("company-root.pem")
+    try Data(
+      "-----BEGIN CERTIFICATE-----\nZmFrZQ==\n-----END CERTIFICATE-----\n".utf8
+    ).write(to: certificate)
+
+    let configuration = GRPCTLSConfiguration(caCertificatePath: "company-root.pem")
+    XCTAssertEqual(
+      try GRPCCertificateLoader.load(configuration, workspaceRoot: root),
+      try Data(contentsOf: certificate))
+    XCTAssertNil(try GRPCCertificateLoader.load(nil, workspaceRoot: root))
+
+    let invalid = root.appendingPathComponent("private-key.pem")
+    try Data(("-----BEGIN " + "PRIVATE KEY-----\nZmFrZQ==\n-----END PRIVATE KEY-----\n").utf8)
+      .write(to: invalid)
+    XCTAssertThrowsError(
+      try GRPCCertificateLoader.load(
+        GRPCTLSConfiguration(caCertificatePath: invalid.path), workspaceRoot: root)
+    ) { error in
+      XCTAssertEqual(
+        error as? GRPCCertificateLoaderError, .invalidPEM)
+    }
+
+    for label in ["ENCRYPTED PRIVATE KEY", "DH PARAMETERS", "X509 CRL"] {
+      let mixed = root.appendingPathComponent(
+        "mixed-\(label.replacingOccurrences(of: " ", with: "-")).pem")
+      let pem = """
+        -----BEGIN CERTIFICATE-----
+        ZmFrZQ==
+        -----END CERTIFICATE-----
+        -----BEGIN \(label)-----
+        ZmFrZQ==
+        -----END \(label)-----
+        """
+      try Data(pem.utf8).write(to: mixed)
+      XCTAssertThrowsError(
+        try GRPCCertificateLoader.load(
+          GRPCTLSConfiguration(caCertificatePath: mixed.path), workspaceRoot: root)
+      ) { error in
+        XCTAssertEqual(error as? GRPCCertificateLoaderError, .invalidPEM)
+      }
+    }
+
+    XCTAssertNil(
+      try GRPCCertificateLoader.load(GRPCTLSConfiguration(), workspaceRoot: nil))
+
+    XCTAssertThrowsError(
+      try GRPCCertificateLoader.load(
+        GRPCTLSConfiguration(caCertificatePath: "../outside.pem"), workspaceRoot: root)
+    ) { error in
+      guard case .pathEscapesWorkspace = error as? GRPCCertificateLoaderError else {
+        return XCTFail("Expected a workspace path error, got \(error)")
+      }
+    }
+  }
+
+  func testGRPCEditorErrorRedactionMasksResolvedSecretValues() {
+    let secretPath = "/private/tmp/secret-ca.pem"
+    let configuration = GRPCRequestConfiguration(
+      endpoint: "https://{{secret:host}}:8443",
+      tls: GRPCTLSConfiguration(caCertificatePath: "{{secret:ca_path}}"))
+    let request = RequestDocument(
+      name: "gRPC", protocolName: "grpc", url: configuration.endpoint, grpc: configuration)
+    let error = NSError(
+      domain: "BiuTests", code: 1,
+      userInfo: [
+        NSLocalizedDescriptionKey: String(
+          format: "Could not open %@ for host secret-host", secretPath)
+      ])
+
+    let message = GRPCRequestEditorView.redactedEditorErrorMessage(
+      error,
+      request: request,
+      configuration: configuration,
+      environment: nil,
+      secretLookup: { name in
+        switch name {
+        case "host": return "secret-host"
+        case "ca_path": return secretPath
+        default: return nil
+        }
+      })
+
+    XCTAssertFalse(message.contains(secretPath))
+    XCTAssertFalse(message.contains("secret-host"))
+    XCTAssertEqual(message, "Could not open <redacted> for host <redacted>")
+  }
+
+  func testGRPCStreamingPrettyResponseReusesCanonicalMessageJSON() {
+    let messages: [(bytes: Data, json: String)] = [
+      (Data([1]), #"{"z":1,"value":"fixture-secret"}"#),
+      (Data([2]), #"{"message":"second"}"#),
+    ]
+
+    let rendered = GRPCRequestExecutionService.prettyStreamingResponse(
+      messages, redactor: Redactor(), secrets: ["fixture-secret"])
+
+    XCTAssertTrue(rendered.contains("\"z\""))
+    XCTAssertTrue(rendered.contains("<redacted>"))
+    XCTAssertTrue(rendered.contains("\n\n"))
+    XCTAssertTrue(rendered.contains("\"message\""))
+    XCTAssertTrue(rendered.hasPrefix(#"{"z":1,"value":"<redacted>"}"#))
+  }
+
   func testSQLiteLabIsSeparateFromDeveloperTools() {
     XCTAssertFalse(ToolKind.allCases.contains { $0.rawValue == "sqlite" })
     _ = SQLiteLabView().body
@@ -190,6 +317,27 @@ final class UITests: XCTestCase {
     XCTAssertEqual(RequestAssertionsEditor.defaultStatusCode(for: .grpc), 0)
   }
 
+  func testGRPCMetadataRedactionProtectsInitialAndTrailingValues() {
+    for prefix in ["initial", "trailer"] {
+      let rows = GRPCRequestExecutionService.metadataRows(
+        [
+          .init(name: "Authorization", value: "fixture-credential"),
+          .init(name: "x-secret-custom", value: "fixture-private"),
+          .init(name: "opaque-bin", value: "c2VjcmV0", isBinary: true),
+          .init(name: "x-description", value: "value fixture-known-secret"),
+          .init(name: "x-public", value: "visible"),
+        ],
+        prefix: prefix, redactor: Redactor(), secretValues: ["fixture-known-secret"])
+      XCTAssertEqual(rows.count, 5)
+      XCTAssertFalse(rows[0].value.contains("fixture-credential"))
+      XCTAssertFalse(rows[1].value.contains("fixture-private"))
+      XCTAssertTrue(rows[2].value.hasPrefix("<binary:"))
+      XCTAssertFalse(rows[3].value.contains("fixture-known-secret"))
+      XCTAssertEqual(rows[4].value, "visible")
+      XCTAssertEqual(Set(rows.map(\.id)).count, rows.count)
+    }
+  }
+
   func testGRPCResponseTabsExposePreviewMetadataAndTests() {
     XCTAssertEqual(ResponseTab.visibleTabs(for: "gRPC"), [.preview, .headers, .tests])
     XCTAssertEqual(ResponseTab.headers.title(for: "gRPC"), "Metadata")
@@ -302,6 +450,47 @@ final class UITests: XCTestCase {
     XCTAssertNil(response.statusCode)
   }
 
+  func testGRPCStreamingCancellationRetainsReceivedMessages() {
+    let response = ResponseState()
+    response.resetForSend(protocolName: "gRPC")
+    response.appendGRPCStreamingMessage(
+      GRPCStreamingMessage(
+        responseBytes: Data([1, 2]), responseJSON: #"{"message":"first"}"#))
+    response.appendGRPCStreamingMessage(
+      GRPCStreamingMessage(
+        responseBytes: Data([3]), responseJSON: #"{"message":"second"}"#))
+
+    let status = response.applyGRPCCancellation()
+
+    XCTAssertEqual(response.streamingMessageCount, 0)
+    XCTAssertTrue(status.contains("2 message(s) retained"))
+    XCTAssertTrue(response.body.contains(#"{"message":"first"}"#))
+    XCTAssertTrue(response.body.contains(#"{"message":"second"}"#))
+    XCTAssertNil(response.statusCode)
+    XCTAssertTrue(response.isTruncated)
+    XCTAssertTrue(response.body.contains("gRPC request cancelled."))
+  }
+
+  func testGRPCStreamingResponseCapsMessageCount() {
+    let response = ResponseState()
+    response.resetForSend(protocolName: "gRPC")
+    let maximumMessageCount = GRPCStreamingLimits.maximumResponseMessages
+    let lastAcceptedIndex = maximumMessageCount - 1
+
+    for index in 0...maximumMessageCount {
+      response.appendGRPCStreamingMessage(
+        GRPCStreamingMessage(
+          responseBytes: Data([1]), responseJSON: "{\"index\":\(index)}"))
+    }
+
+    XCTAssertEqual(
+      response.streamingMessageCount, maximumMessageCount)
+    XCTAssertTrue(response.hasReachedMessageCap)
+    XCTAssertTrue(response.isTruncated)
+    XCTAssertTrue(response.body.contains("\"index\":\(lastAcceptedIndex)"))
+    XCTAssertFalse(response.body.contains("\"index\":\(maximumMessageCount)"))
+  }
+
   func testLoadingGRPCRequestClearsHTTPBodyState() throws {
     let request = RequestDocument(
       name: "Greeter", protocolName: "grpc", method: .post, url: "http://localhost:50051",
@@ -348,6 +537,55 @@ final class UITests: XCTestCase {
       GRPCMessageEditorView.formatJSON("{\"z\":1,\"nested\":{\"a\":true}}"),
       "{\n  \"nested\" : {\n    \"a\" : true\n  },\n  \"z\" : 1\n}")
     XCTAssertNil(GRPCMessageEditorView.formatJSON("{invalid"))
+    XCTAssertNil(GRPCMessageEditorView.formatJSON("42"))
+  }
+
+  func testGRPCClientStreamingRequestJSONUsesAnArrayOfObjects() throws {
+    let messages = try GRPCRequestExecutionService.clientStreamingRequestMessages(
+      from: #"[{"value":"one"},{"value":"two"}]"#)
+
+    XCTAssertEqual(messages, [#"{"value":"one"}"#, #"{"value":"two"}"#])
+    XCTAssertTrue(
+      GRPCRequestExecutionService.isValidClientStreamingRequestJSON("[{}]"))
+    XCTAssertTrue(
+      GRPCRequestExecutionService.isValidClientStreamingRequestJSON("[]"))
+    XCTAssertFalse(
+      GRPCRequestExecutionService.isValidClientStreamingRequestJSON("{}"))
+    XCTAssertFalse(
+      GRPCRequestExecutionService.isValidClientStreamingRequestJSON("[1]"))
+    XCTAssertThrowsError(
+      try GRPCRequestExecutionService.clientStreamingRequestMessages(from: "{invalid"))
+  }
+
+  func testGRPCHistorySummariesCoverClientStreamingAndCancellation() throws {
+    let requestID = UUID()
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("biu-grpc-history-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let database = try LocalDatabase(path: root.appendingPathComponent(".biu/local.sqlite"))
+    let snapshot = ExecutionSnapshot(
+      requestID: requestID, requestHash: "grpc-history", method: .get,
+      url: "http://localhost:50051", environment: nil)
+    let completedSummary = GRPCRequestExecutionService.clientStreamingHistorySummary(
+      serviceName: "fixture.Echo", methodName: "Collect", sentMessageCount: 2,
+      responseByteCount: 24)
+    try database.recordRun(
+      runID: snapshot.runID, requestID: requestID, status: "completed",
+      startedAt: snapshot.startedAt,
+      summary: completedSummary, snapshot: snapshot)
+
+    let session = RequestSessionCoordinator()
+    session.loadHistory(workspaceRoot: root, requestID: requestID)
+
+    XCTAssertEqual(session.responseHistory.count, 1)
+    XCTAssertEqual(session.responseHistory[0].summary, completedSummary)
+    XCTAssertEqual(
+      GRPCRequestExecutionService.cancellationHistorySummary(
+        serviceName: "fixture.Echo", methodName: "SlowStream", receivedMessageCount: 2),
+      "gRPC fixture.Echo/SlowStream cancelled · 2 message(s) retained")
+
+    session.cleanupForNewRequest(protocolName: "gRPC")
+    XCTAssertTrue(session.responseHistory.isEmpty)
   }
 
   func testGRPCStreamingJSONAssertionsEvaluateEveryResponseMessage() {

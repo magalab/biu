@@ -1,7 +1,7 @@
 # Biu release workflow
 
 R1 is versioned as `0.x.y`. CI runs `swift build -c release` and `swift test` on macOS 15
-arm64 and x86_64. A tagged release additionally builds the arm64 DMG with
+arm64. A tagged release additionally builds the arm64 DMG with
 `Scripts/build-dmg.sh`, verifies it, and publishes it to a GitHub Release. The DMG is named
 `Biu_<version>_<arch>.dmg` and contains only the app and `README.txt`.
 
@@ -18,9 +18,20 @@ Scripts/verify-macos.sh dist/Biu.app dist/Biu_0.1.0_arm64.dmg
 The verifier checks the ad-hoc signature, the app icon resource, DMG metadata, and that the
 mounted volume contains only `Biu.app` and `README.txt`.
 
-The packaging script follows the repository's architecture-aware release convention. Set
-`VERSION`, `BUILD_NUMBER`, `TARGET`, `BUNDLE_ID`, or `SIGN_IDENTITY` when a release needs
-different metadata. The default `SIGN_IDENTITY=-` is an ad-hoc signature; it is not a
+## gRPC release acceptance
+
+The gRPC release boundary is documented in [`gRPC testing`](grpc-testing.md). Before a
+release, verify the local proto path with a fixture covering proto2/proto3 descriptors, strict JSON
+validation, imports, enum/oneof fields, metadata, trailers, TLS, deadlines, and cancellation.
+The normal test suite keeps external endpoint checks opt-in; run them only from a machine with
+direct network access and record sanitized results. User-facing bidirectional streaming and
+Protobuf Editions are outside the current release scope.
+The gRPC request editor formats protobuf message objects and client-streaming message arrays;
+scalar JSON fragments are not valid request payloads for this surface.
+
+The packaging script follows the repository's arm64 release convention and must run on an
+arm64 Mac. Set `VERSION`, `BUILD_NUMBER`, `BUNDLE_ID`, or `SIGN_IDENTITY` when a release needs
+different metadata. The target is intentionally fixed to `arm64-apple-macosx`. The default `SIGN_IDENTITY=-` is an ad-hoc signature; it is not a
 Developer ID signature and does not provide notarization.
 
 ## GitHub Actions and Homebrew

@@ -113,6 +113,24 @@ public struct RequestPreparer: Sendable {
     else {
       throw BiuError.invalidURL(endpointValue)
     }
+    let tls = try configuration.tls.map { tlsConfiguration in
+      // Keep an empty TLS shell so the editor can represent the Custom CA choice before a file is
+      // selected. Complete request validation still rejects it before execution.
+      guard tlsConfiguration.caCertificatePath != nil else { return tlsConfiguration }
+      try tlsConfiguration.validate()
+      guard let path = tlsConfiguration.caCertificatePath else {
+        throw BiuError.validation("A custom gRPC CA certificate path is required")
+      }
+      guard scheme == "https" else {
+        throw BiuError.validation("Custom gRPC CA trust requires an https endpoint")
+      }
+      var resolved = tlsConfiguration
+      resolved.caCertificatePath = try resolver.resolve(
+        path, scopes: scopes, secretLookup: secretLookup
+      ).trimmingCharacters(in: .whitespacesAndNewlines)
+      try resolved.validate()
+      return resolved
+    }
     let requestJSON = try resolver.resolve(
       configuration.requestJSON, scopes: scopes, secretLookup: secretLookup)
     let metadata = try configuration.metadata.filter(\.enabled).map { field in
@@ -139,7 +157,7 @@ public struct RequestPreparer: Sendable {
     return PreparedGRPCRequest(
       endpoint: endpoint, service: service, method: method,
       requestJSON: requestJSON, metadata: metadata,
-      deadlineMilliseconds: configuration.deadlineMilliseconds)
+      deadlineMilliseconds: configuration.deadlineMilliseconds, tls: tls)
   }
 
   public func prepareWebSocket(

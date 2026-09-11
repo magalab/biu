@@ -15,7 +15,7 @@ be inspected, backed up, and versioned with Git.
 - Response headers, cookies, search, assertions, and execution history
 - SSE event sessions with reconnect, bounded buffering, and connection metadata
 - WebSocket sessions with text/binary frames, subprotocols, close metadata, and ping/pong
-- gRPC unary and server-streaming calls with local proto files or server reflection
+- gRPC unary, client-streaming, and server-streaming calls with local proto files or server reflection
 - MQTT 3.1.1/5.0 sessions over TCP/TLS, WebSocket/WSS, and MQTT-over-QUIC endpoints with subscriptions, publish, custom CA,
   mTLS via Keychain references, bounded opt-in reconnect with optional in-memory publish queue,
   per-message assertions, filtering, and CSV/JSON export
@@ -61,7 +61,10 @@ Scripts/verify-macos.sh \
   dist/Biu_0.1.0_arm64.dmg
 ```
 
-The package script also supports `TARGET=x86_64-apple-macosx` for an Intel build.
+The package script targets Apple Silicon (`arm64`) macOS builds.
+
+The gRPC compatibility boundary and opt-in acceptance checks are documented in
+[`Docs/grpc-testing.md`](Docs/grpc-testing.md).
 
 The DMG build uses the checked-in `AppIcon.icns`, so normal development and packaging do
 not require the full Xcode application. To intentionally regenerate the icon after changing

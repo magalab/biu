@@ -1,0 +1,36 @@
+syntax = "proto3";
+
+package biu.acceptance;
+
+import "common.proto";
+
+service Acceptance {
+  rpc Unary(EchoRequest) returns (EchoResponse);
+  rpc Authenticated(EchoRequest) returns (EchoResponse);
+  rpc ServerStream(EchoRequest) returns (stream EchoResponse);
+  rpc Invalid(EchoRequest) returns (EchoResponse);
+  rpc Imported(EchoRequest) returns (EchoResponse);
+}
+
+message EchoRequest {
+  string value = 1;
+  biu.acceptance.common.Shared shared = 2;
+}
+
+message EchoResponse {
+  enum ResultKind {
+    RESULT_UNSPECIFIED = 0;
+    RESULT_OK = 1;
+    RESULT_AUTHENTICATED = 2;
+    RESULT_STREAM_ITEM = 3;
+  }
+
+  string value = 1;
+  ResultKind kind = 2;
+  repeated string tags = 3;
+  oneof detail {
+    string note = 4;
+    int32 code = 5;
+  }
+  biu.acceptance.common.Shared shared = 6;
+}

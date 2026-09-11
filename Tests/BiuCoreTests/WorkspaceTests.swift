@@ -187,7 +187,8 @@ final class WorkspaceTests: XCTestCase {
         GRPCMetadataField(name: "trace-bin", value: "AQI=", isBinary: true),
       ],
       callType: .unary,
-      schemaFingerprint: "fingerprint")
+      schemaFingerprint: "fingerprint",
+      tls: GRPCTLSConfiguration(caCertificatePath: "certificates/company-root.pem"))
     let request = RequestDocument(
       name: "Greeter", protocolName: "grpc", url: configuration.endpoint,
       grpc: configuration)
@@ -202,6 +203,32 @@ final class WorkspaceTests: XCTestCase {
     XCTAssertFalse(redacted.contains("{{secret:token}}"))
     XCTAssertFalse(redacted.contains("AQI="))
     XCTAssertTrue(redacted.contains("<redacted>"))
+    XCTAssertTrue(
+      store.renderRequest(request).contains(
+        "ca_certificate_path = \"certificates/company-root.pem\""))
+  }
+
+  func testGRPCTLSRoundTripAndRedactionPreserveCAPath() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let url = root.appendingPathComponent("tls.toml")
+    let configuration = GRPCRequestConfiguration(
+      endpoint: "https://grpc.example.test:443",
+      protoFiles: ["proto/hello.proto"],
+      service: "demo.Greeter",
+      method: "SayHello",
+      tls: GRPCTLSConfiguration(caCertificatePath: "certificates/{{secret:ca_path}}"))
+    let request = RequestDocument(
+      name: "TLS", protocolName: "grpc", url: configuration.endpoint, grpc: configuration)
+    let store = WorkspaceStore()
+
+    try store.writeRequest(request, to: url)
+    let loaded = try store.loadRequest(from: url)
+
+    XCTAssertEqual(loaded.grpc?.tls, configuration.tls)
+    let redacted = store.renderRequest(request, redacted: true)
+    XCTAssertFalse(redacted.contains("{{secret:ca_path}}"))
+    XCTAssertTrue(redacted.contains("ca_certificate_path = \"certificates/<redacted>\""))
   }
 
   func testUnknownRequestProtocolIsRejectedWhenLoading() throws {

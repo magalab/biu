@@ -129,7 +129,9 @@ final class RequestDraftState {
     }
     grpcSecurityScopedResourceAccess.reconcile(
       paths: requestProtocol == .grpc
-        ? grpc.protoFiles + grpc.importPaths : [])
+        ? grpc.protoFiles + grpc.importPaths
+          + (grpc.tls?.caCertificatePath.map { [$0] } ?? [])
+        : [])
     persistedSignature = signature(for: currentRequest())
   }
 

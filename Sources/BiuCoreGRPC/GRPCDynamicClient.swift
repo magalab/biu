@@ -44,12 +44,23 @@ public struct GRPCStreamingResult: Sendable {
 
   public init(
     responseMessages: [(bytes: Data, json: String)],
-    initialMetadata: [GRPCMetadataItem], trailingMetadata: [GRPCMetadataItem], duration: Duration
+    initialMetadata: [GRPCMetadataItem], trailingMetadata: [GRPCMetadataItem],
+    duration: Duration
   ) {
     self.responseMessages = responseMessages
     self.initialMetadata = initialMetadata
     self.trailingMetadata = trailingMetadata
     self.duration = duration
+  }
+}
+
+public struct GRPCStreamingMessage: Sendable, Equatable {
+  public let responseBytes: Data
+  public let responseJSON: String
+
+  public init(responseBytes: Data, responseJSON: String) {
+    self.responseBytes = responseBytes
+    self.responseJSON = responseJSON
   }
 }
 
@@ -60,6 +71,7 @@ public enum GRPCClientError: Error, LocalizedError, Sendable {
   case unsupportedCallType(GRPCCallType)
   case timeout
   case responseTooLarge(actual: Int, limit: Int)
+  case responseTooManyMessages(limit: Int)
   case rpcFailure(code: Int, message: String)
 
   public var errorDescription: String? {
@@ -76,9 +88,23 @@ public enum GRPCClientError: Error, LocalizedError, Sendable {
       return "gRPC request timed out"
     case .responseTooLarge(let actual, let limit):
       return "gRPC response is too large (\(actual) bytes; limit is \(limit) bytes)"
+    case .responseTooManyMessages(let limit):
+      return "gRPC response contains too many messages (limit is \(limit))"
     case .rpcFailure(let code, let message):
       return "gRPC failed with status \(code): \(message)"
     }
+  }
+}
+
+private actor GRPCStreamingMessageAccumulator {
+  private var messages = [(bytes: Data, json: String)]()
+
+  func append(bytes: Data, json: String) {
+    messages.append((bytes: bytes, json: json))
+  }
+
+  func snapshot() -> [(bytes: Data, json: String)] {
+    messages
   }
 }
 
@@ -86,8 +112,12 @@ public struct GRPCDynamicClient: Sendable {
   private let codec: GRPCDynamicMessageCodec
   private let executorFactory: @Sendable (URL) throws -> any GRPCCallExecutor
 
-  public init(codec: GRPCDynamicMessageCodec) {
-    self.init(codec: codec, executorFactory: { try GRPCNIOCallExecutor(endpoint: $0) })
+  public init(codec: GRPCDynamicMessageCodec, customCACertificatePEM: Data? = nil) {
+    self.init(
+      codec: codec,
+      executorFactory: {
+        try GRPCNIOCallExecutor(endpoint: $0, customCACertificatePEM: customCACertificatePEM)
+      })
   }
 
   init(
@@ -154,7 +184,8 @@ public struct GRPCDynamicClient: Sendable {
     requestJSON: String,
     metadata fields: [GRPCMetadataField] = [],
     deadlineMilliseconds: Int? = nil,
-    maxResponseBytes: Int = 10 * 1024 * 1024
+    maxResponseBytes: Int = 10 * 1024 * 1024,
+    onMessage: (@MainActor @Sendable (GRPCStreamingMessage) -> Void)? = nil
   ) async throws -> GRPCStreamingResult {
     guard let scheme = endpoint.scheme?.lowercased(), ["http", "https"].contains(scheme),
       let host = endpoint.host, !host.isEmpty
@@ -177,12 +208,31 @@ public struct GRPCDynamicClient: Sendable {
     let descriptor = MethodDescriptor(
       fullyQualifiedService: method.serviceName, method: method.methodName, type: .serverStreaming)
     let startedAt = ContinuousClock.now
+    let handleRawMessage: @Sendable (Data) async throws -> Void
+    let decodedMessages: GRPCStreamingMessageAccumulator?
+    if let onMessage {
+      let codec = self.codec
+      let responseDescriptor = method.responseDescriptor
+      let accumulator = GRPCStreamingMessageAccumulator()
+      decodedMessages = accumulator
+      handleRawMessage = { bytes in
+        let responseMessage = try await codec.decodeBinary(bytes, using: responseDescriptor)
+        let responseJSON = try await codec.encodeJSON(responseMessage)
+        await accumulator.append(bytes: bytes, json: responseJSON)
+        await onMessage(
+          GRPCStreamingMessage(responseBytes: bytes, responseJSON: responseJSON))
+      }
+    } else {
+      decodedMessages = nil
+      handleRawMessage = { _ in }
+    }
     let rawResult = try await executorFactory(endpoint).serverStreaming(
       descriptor: descriptor,
       request: requestBytes,
       metadata: requestMetadata,
       options: options,
-      maxResponseBytes: responseLimit)
+      maxResponseBytes: responseLimit,
+      onMessage: handleRawMessage)
     var responseBytes = 0
     for response in rawResult.responses {
       let (newTotal, overflow) = responseBytes.addingReportingOverflow(response.count)
@@ -192,12 +242,68 @@ public struct GRPCDynamicClient: Sendable {
       }
       responseBytes = newTotal
     }
-    let responseMessages = try await rawResult.responses.asyncMap { bytes in
-      let message = try await codec.decodeBinary(bytes, using: method.responseDescriptor)
-      return (bytes: bytes, json: try await codec.encodeJSON(message))
+    let responseMessages: [(bytes: Data, json: String)]
+    if let decodedMessages {
+      responseMessages = await decodedMessages.snapshot()
+    } else {
+      responseMessages = try await rawResult.responses.asyncMap { bytes in
+        let message = try await codec.decodeBinary(bytes, using: method.responseDescriptor)
+        return (bytes: bytes, json: try await codec.encodeJSON(message))
+      }
     }
     return GRPCStreamingResult(
       responseMessages: responseMessages,
+      initialMetadata: makeMetadataItems(rawResult.initialMetadata),
+      trailingMetadata: makeMetadataItems(rawResult.trailingMetadata),
+      duration: startedAt.duration(to: .now))
+  }
+
+  public func clientStreaming(
+    endpoint: URL,
+    method: GRPCMethodDescriptor,
+    requestJSONs: [String],
+    metadata fields: [GRPCMetadataField] = [],
+    deadlineMilliseconds: Int? = nil,
+    maxResponseBytes: Int = 10 * 1024 * 1024
+  ) async throws -> GRPCUnaryResult {
+    guard let scheme = endpoint.scheme?.lowercased(), ["http", "https"].contains(scheme),
+      let host = endpoint.host, !host.isEmpty
+    else {
+      throw GRPCClientError.invalidEndpoint(endpoint.absoluteString)
+    }
+    guard method.callType == .clientStreaming else {
+      throw GRPCClientError.unsupportedCallType(method.callType)
+    }
+
+    let messages = try await requestJSONs.asyncMap { requestJSON in
+      try await codec.decodeJSON(requestJSON, using: method.requestDescriptor)
+    }
+    let requestBytes = try messages.map(codec.encodeBinary)
+    let requestMetadata = try makeMetadata(fields)
+    let responseLimit = max(0, maxResponseBytes)
+    var options = CallOptions.defaults
+    if let deadlineMilliseconds {
+      options.timeout = .milliseconds(deadlineMilliseconds)
+    }
+    options.maxResponseMessageBytes = responseLimit
+    let descriptor = MethodDescriptor(
+      fullyQualifiedService: method.serviceName, method: method.methodName, type: .clientStreaming)
+    let startedAt = ContinuousClock.now
+    let rawResult = try await executorFactory(endpoint).clientStreaming(
+      descriptor: descriptor,
+      requests: requestBytes,
+      metadata: requestMetadata,
+      options: options,
+      maxResponseBytes: responseLimit)
+    guard rawResult.response.count <= responseLimit else {
+      throw GRPCClientError.responseTooLarge(
+        actual: rawResult.response.count, limit: responseLimit)
+    }
+    let responseMessage = try await codec.decodeBinary(
+      rawResult.response, using: method.responseDescriptor)
+    return GRPCUnaryResult(
+      responseBytes: rawResult.response,
+      responseJSON: try await codec.encodeJSON(responseMessage),
       initialMetadata: makeMetadataItems(rawResult.initialMetadata),
       trailingMetadata: makeMetadataItems(rawResult.trailingMetadata),
       duration: startedAt.duration(to: .now))

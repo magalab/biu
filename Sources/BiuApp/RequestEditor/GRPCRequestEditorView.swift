@@ -1,5 +1,6 @@
 import BiuCore
 import BiuCoreGRPC
+import CryptoKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -20,7 +21,9 @@ struct GRPCRequestEditorView: View {
   let onMessage: (String) -> Void
 
   @State private var schemaCatalog: GRPCSchemaCatalog?
+  @State private var schemaDiagnostics: [GRPCSchemaDiagnostic] = []
   @State private var schemaError: String?
+  @State private var schemaErrorHint: String?
   @State private var isSchemaLoading = false
   @State private var schemaReloadID = 0
   @State private var fileImportKind: FileImportKind?
@@ -29,18 +32,24 @@ struct GRPCRequestEditorView: View {
   @State private var isMethodMenuPresented = false
   @State private var hoveredService: String?
   @State private var hoveredMethod: String?
+  @State private var lastCustomCAPertificatePath: String?
+  @State private var lastCustomCAPertificateURL: URL?
 
   private static let protoContentType = UTType(filenameExtension: "proto") ?? .plainText
 
   private enum FileImportKind: Equatable {
     case proto
     case importDirectory
+    case caCertificate
   }
 
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 18) {
         schemaSection
+        if shouldShowTLSSection {
+          tlsSection
+        }
         methodSection
       }
       .padding(4)
@@ -48,15 +57,20 @@ struct GRPCRequestEditorView: View {
     .fileImporter(
       isPresented: $isFileImporterPresented,
       allowedContentTypes: fileImportContentTypes,
-      allowsMultipleSelection: true,
+      allowsMultipleSelection: fileImportKind != .caCertificate,
       onCompletion: handleFileImport
     )
     .task(id: schemaReloadID) {
       await loadSchemaIfPossible()
     }
+    .task(id: localSchemaWatchID) {
+      await watchLocalSchemaFiles()
+    }
     .onChange(of: configuration.schemaKind) { _, kind in
       schemaCatalog = nil
+      schemaDiagnostics = []
       schemaError = nil
+      schemaErrorHint = nil
       guard kind == .localProto || kind == .serverReflection else { return }
       refreshSchema()
     }
@@ -64,44 +78,67 @@ struct GRPCRequestEditorView: View {
       guard configuration.schemaKind == .localProto else { return }
       reconcileSecurityScopedResources()
       schemaCatalog = nil
+      schemaDiagnostics = []
       schemaError = nil
+      schemaErrorHint = nil
       refreshSchema()
     }
     .onChange(of: configuration.importPaths) { _, _ in
       guard configuration.schemaKind == .localProto else { return }
       reconcileSecurityScopedResources()
       schemaCatalog = nil
+      schemaDiagnostics = []
       schemaError = nil
+      schemaErrorHint = nil
       refreshSchema()
     }
     .onChange(of: configuration.endpoint) { _, _ in
       guard configuration.schemaKind == .serverReflection else { return }
       schemaCatalog = nil
+      schemaDiagnostics = []
       schemaError = nil
+      schemaErrorHint = nil
       refreshSchema()
     }
     .onChange(of: configuration.metadata) { _, _ in
       guard configuration.schemaKind == .serverReflection else { return }
       schemaCatalog = nil
+      schemaDiagnostics = []
       schemaError = nil
+      schemaErrorHint = nil
+      refreshSchema()
+    }
+    .onChange(of: configuration.tls) { _, _ in
+      reconcileSecurityScopedResources()
+      guard configuration.schemaKind == .serverReflection else { return }
+      schemaCatalog = nil
+      schemaDiagnostics = []
+      schemaError = nil
+      schemaErrorHint = nil
       refreshSchema()
     }
     .onChange(of: environment) { _, _ in
       guard configuration.schemaKind == .serverReflection else { return }
       schemaCatalog = nil
+      schemaDiagnostics = []
       schemaError = nil
+      schemaErrorHint = nil
       refreshSchema()
     }
     .onChange(of: environmentName) { _, _ in
       guard configuration.schemaKind == .serverReflection else { return }
       schemaCatalog = nil
+      schemaDiagnostics = []
       schemaError = nil
+      schemaErrorHint = nil
       refreshSchema()
     }
     .onChange(of: proxyConfigured) { _, configured in
       guard configuration.schemaKind == .serverReflection else { return }
       schemaCatalog = nil
+      schemaDiagnostics = []
       schemaError = configured ? "gRPC does not support the configured workspace proxy" : nil
+      schemaErrorHint = nil
       if !configured { refreshSchema() }
     }
   }
@@ -150,6 +187,11 @@ struct GRPCRequestEditorView: View {
           .font(.caption)
           .foregroundStyle(.red)
           .textSelection(.enabled)
+        if let schemaErrorHint {
+          Text(LocalizedStringKey(schemaErrorHint))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
       } else if schemaCatalog != nil {
         Text(
           availableServices.isEmpty
@@ -163,6 +205,24 @@ struct GRPCRequestEditorView: View {
             .font(.caption)
             .foregroundStyle(.secondary)
         }
+      }
+      if !schemaDiagnostics.isEmpty {
+        VStack(alignment: .leading, spacing: 6) {
+          Label("Schema compatibility warnings", systemImage: "exclamationmark.triangle.fill")
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.orange)
+          ForEach(schemaDiagnostics) { diagnostic in
+            VStack(alignment: .leading, spacing: 2) {
+              Text(localizedDiagnosticMessage(diagnostic))
+                .font(.caption)
+              Text(diagnostic.path)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+          }
+        }
+        .padding(.top, 2)
       }
     }
     .padding(14)
@@ -193,7 +253,9 @@ struct GRPCRequestEditorView: View {
           schemaFileRow(path: path) {
             configuration.protoFiles.removeAll { $0 == path }
             schemaCatalog = nil
+            schemaDiagnostics = []
             schemaError = nil
+            schemaErrorHint = nil
           }
         }
       }
@@ -221,7 +283,9 @@ struct GRPCRequestEditorView: View {
               schemaFileRow(path: path, systemImage: "folder") {
                 configuration.importPaths.removeAll { $0 == path }
                 schemaCatalog = nil
+                schemaDiagnostics = []
                 schemaError = nil
+                schemaErrorHint = nil
               }
             }
           }
@@ -229,7 +293,7 @@ struct GRPCRequestEditorView: View {
         .padding(.top, 4)
       }
 
-      Text("Files are referenced in place; changes are picked up on the next send.")
+      Text("Files are referenced in place; changes are detected automatically.")
         .font(.caption)
         .foregroundStyle(.secondary)
     }
@@ -245,6 +309,54 @@ struct GRPCRequestEditorView: View {
     )
     .font(.callout)
     .foregroundStyle(proxyConfigured ? .orange : .secondary)
+  }
+
+  private var tlsSection: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      sectionTitle("TLS trust", systemImage: "checkmark.shield")
+      Picker("TLS trust", selection: tlsModeBinding) {
+        Text("System trust").tag(false)
+        Text("Custom CA (PEM)").tag(true)
+      }
+      .pickerStyle(.segmented)
+
+      if let path = configuration.tls?.caCertificatePath {
+        schemaFileRow(path: path, systemImage: "checkmark.seal") {
+          lastCustomCAPertificatePath = nil
+          lastCustomCAPertificateURL = nil
+          configuration.tls = nil
+          reconcileSecurityScopedResources()
+        }
+        Button {
+          presentFileImporter(for: .caCertificate)
+        } label: {
+          Label("Replace CA certificate...", systemImage: "arrow.triangle.2.circlepath")
+        }
+        .buttonStyle(.borderless)
+      } else if configuration.tls != nil {
+        HStack {
+          Text("No CA certificate selected")
+            .font(.caption)
+            .foregroundStyle(.orange)
+          Spacer()
+          Button {
+            presentFileImporter(for: .caCertificate)
+          } label: {
+            Label("Choose CA certificate...", systemImage: "folder.badge.plus")
+          }
+          .buttonStyle(.borderless)
+        }
+      }
+
+      Text(
+        "HTTPS uses the system trust store by default. A custom PEM CA adds trust roots while hostname verification remains enabled."
+      )
+      .font(.caption)
+      .foregroundStyle(.secondary)
+    }
+    .padding(14)
+    .background(surfaceRaised)
+    .clipShape(.rect(cornerRadius: 8))
   }
 
   private var methodSection: some View {
@@ -263,11 +375,14 @@ struct GRPCRequestEditorView: View {
           }
         }
         if let method = availableMethods.first(where: { $0.methodName == configuration.method }),
-          method.callType != .unary && method.callType != .serverStreaming
+          method.callType != .unary && method.callType != .clientStreaming
+            && method.callType != .serverStreaming
         {
-          Text("This call type is not supported. Unary and server-streaming calls are supported.")
-            .font(.caption)
-            .foregroundStyle(.orange)
+          Text(
+            "This gRPC call type is not supported. Unary, client-streaming and server-streaming calls are supported."
+          )
+          .font(.caption)
+          .foregroundStyle(.orange)
         }
         selectedRPCSummary
       } else {
@@ -521,12 +636,43 @@ struct GRPCRequestEditorView: View {
     }
   }
 
+  private var localSchemaWatchID: String {
+    guard configuration.schemaKind == .localProto else { return "disabled" }
+    return Self.localSchemaWatchIdentifier(
+      workspaceRoot: workspaceRoot,
+      protoFiles: configuration.protoFiles,
+      importPaths: configuration.importPaths)
+  }
+
+  static func localSchemaWatchIdentifier(
+    workspaceRoot: URL?, protoFiles: [String], importPaths: [String]
+  ) -> String {
+    let workspacePath = workspaceRoot?.standardizedFileURL.resolvingSymlinksInPath().path
+    func encodedGroup(_ values: [String]) -> String {
+      let encodedValues = values.map { Data($0.utf8).base64EncodedString() }
+      return "\(values.count):" + encodedValues.joined(separator: ",")
+    }
+    let material = [
+      encodedGroup([workspacePath ?? ""]),
+      encodedGroup(protoFiles.sorted()),
+      encodedGroup(importPaths.sorted()),
+    ].joined(separator: "|")
+    return SHA256.hash(data: Data(material.utf8)).map { String(format: "%02x", $0) }
+      .joined()
+  }
+
   private var fileImportContentTypes: [UTType] {
     switch fileImportKind {
     case .proto:
       return [Self.protoContentType]
     case .importDirectory:
       return [.folder]
+    case .caCertificate:
+      return [
+        UTType(filenameExtension: "pem") ?? .plainText,
+        UTType(filenameExtension: "crt") ?? .plainText,
+        UTType(filenameExtension: "cer") ?? .plainText,
+      ]
     case nil:
       return [.item]
     }
@@ -625,6 +771,8 @@ struct GRPCRequestEditorView: View {
     guard canLoadSchema else { return }
     isSchemaLoading = true
     schemaError = nil
+    schemaDiagnostics = []
+    schemaErrorHint = nil
     defer { isSchemaLoading = false }
     let secretValues = SecretValueCollector()
 
@@ -632,14 +780,47 @@ struct GRPCRequestEditorView: View {
       let schemaConfiguration = try reflectionConfiguration(using: secretValues)
       let input = try GRPCSchemaSourceLoader().input(
         for: schemaConfiguration, workspaceRoot: workspaceRoot)
-      let catalog = try await GRPCSchemaResolver().resolve(input)
+      let customCACertificatePEM = try GRPCCertificateLoader.load(
+        schemaConfiguration.tls, workspaceRoot: workspaceRoot)
+      // Editor refreshes intentionally bypass the shared reflection cache so file, endpoint,
+      // metadata, and CA changes are visible immediately. Execution uses the shared cache.
+      let catalog = try await GRPCSchemaResolver().resolve(
+        input,
+        customCACertificatePEM: customCACertificatePEM,
+        cachePolicy: .reload)
       guard !Task.isCancelled else { return }
       schemaCatalog = catalog
+      schemaDiagnostics = catalog.diagnostics
       applyCatalog(catalog)
     } catch {
       guard !Task.isCancelled else { return }
       schemaCatalog = nil
+      schemaDiagnostics = []
       schemaError = Redactor().redact(error.localizedDescription, secrets: secretValues.values)
+      schemaErrorHint = (error as? GRPCSchemaError)?.reflectionRecoverySuggestionKey
+    }
+  }
+
+  @MainActor
+  private func watchLocalSchemaFiles() async {
+    guard configuration.schemaKind == .localProto, canLoadSchema,
+      let input = try? GRPCSchemaSourceLoader().input(
+        for: configuration, workspaceRoot: workspaceRoot)
+    else { return }
+    guard case .localProto = input else { return }
+
+    let watcher = GRPCSchemaFileWatcher(input: input)
+    _ = await watcher.poll()
+    while !Task.isCancelled {
+      do {
+        try await Task.sleep(for: .seconds(2))
+      } catch {
+        return
+      }
+      guard !Task.isCancelled else { return }
+      if await watcher.poll() {
+        refreshSchema()
+      }
     }
   }
 
@@ -662,12 +843,18 @@ struct GRPCRequestEditorView: View {
     var resolved = configuration
     resolved.endpoint = prepared.endpoint.absoluteString
     resolved.metadata = prepared.metadata
+    resolved.tls = prepared.tls
+    // A nil CA path is an editor-only pending state. Schema discovery may use system trust while
+    // the picker is open; the original request remains invalid until execution has a real path.
+    if resolved.tls?.caCertificatePath == nil {
+      resolved.tls = nil
+    }
     try resolved.validate()
     return resolved
   }
 
   private static func isSupportedCallType(_ callType: GRPCCallType) -> Bool {
-    callType == .unary || callType == .serverStreaming
+    callType.isSupportedByCurrentClient
   }
 
   @MainActor
@@ -719,31 +906,178 @@ struct GRPCRequestEditorView: View {
         let parentDirectories = urls.map {
           $0.deletingLastPathComponent().standardizedFileURL
         }
-        securityScopedResourceAccess.retain(urls + parentDirectories)
+        reportSecurityScopedAccessFailures(
+          securityScopedResourceAccess.retain(urls + parentDirectories))
         let paths = urls.map { $0.standardizedFileURL.path }
         configuration.protoFiles = Self.unique(configuration.protoFiles + paths)
         configuration.importPaths = Self.unique(
           configuration.importPaths + parentDirectories.map(\.path))
         configuration.schemaKind = .localProto
       case .importDirectory:
-        securityScopedResourceAccess.retain(urls)
+        reportSecurityScopedAccessFailures(securityScopedResourceAccess.retain(urls))
         configuration.importPaths = Self.unique(
           configuration.importPaths + urls.map { $0.standardizedFileURL.path })
+      case .caCertificate:
+        guard let url = urls.first else { break }
+        let path = url.standardizedFileURL.path
+        let tls = GRPCTLSConfiguration(caCertificatePath: path)
+        let failedURLs = securityScopedResourceAccess.retain([url])
+        guard failedURLs.isEmpty else {
+          reportSecurityScopedAccessFailures(failedURLs)
+          break
+        }
+        do {
+          _ = try GRPCCertificateLoader.load(tls, workspaceRoot: workspaceRoot)
+          lastCustomCAPertificatePath = path
+          lastCustomCAPertificateURL = url
+          configuration.tls = tls
+          reconcileSecurityScopedResources()
+        } catch {
+          // The newly retained URL is not part of the current configuration after a failed
+          // validation, so reconcile it away while preserving existing proto/CA scopes.
+          reconcileSecurityScopedResources()
+          reportRedactedError(error)
+        }
       case nil:
         break
       }
     case .failure(let error):
-      let message =
-        importKind == .importDirectory
-        ? "Could not choose import directories: \(error.localizedDescription)"
-        : "Could not choose proto files: \(error.localizedDescription)"
-      onMessage(message)
+      let format: String
+      switch importKind {
+      case .importDirectory:
+        format = String(localized: "Could not choose import directories: %@")
+      case .caCertificate:
+        format = String(localized: "Could not choose CA certificate: %@")
+      case .proto, nil:
+        format = String(localized: "Could not choose proto files: %@")
+      }
+      onMessage(String(format: format, reportRedactedErrorMessage(error)))
+    }
+  }
+
+  private func reportSecurityScopedAccessFailures(_ urls: [URL]) {
+    guard !urls.isEmpty else { return }
+    let names = urls.map(\.lastPathComponent).joined(separator: ", ")
+    onMessage(
+      String(
+        format: String(localized: "Could not access selected file: %@"), names))
+  }
+
+  private func reportRedactedError(_ error: Error) {
+    onMessage(reportRedactedErrorMessage(error))
+  }
+
+  private func reportRedactedErrorMessage(_ error: Error) -> String {
+    let keychain = KeychainSecretStore()
+    let secretLookup: VariableResolver.SecretLookup = { [manifest, environmentName] name in
+      guard let manifest, !environmentName.isEmpty else { return nil }
+      return keychain.get(
+        workspaceID: manifest.id, environment: environmentName, name: name)
+    }
+    return Self.redactedEditorErrorMessage(
+      error,
+      request: request,
+      configuration: configuration,
+      environment: environment,
+      secretLookup: secretLookup)
+  }
+
+  static func redactedEditorErrorMessage(
+    _ error: Error,
+    request: RequestDocument,
+    configuration: GRPCRequestConfiguration,
+    environment: BiuCore.Environment?,
+    secretLookup: @escaping VariableResolver.SecretLookup = { _ in nil }
+  ) -> String {
+    let collector = SecretValueCollector()
+    let resolver = VariableResolver()
+    let scopes = [request.variables, environment?.values ?? [:]]
+    var values = [configuration.endpoint, configuration.requestJSON]
+    values += [configuration.service, configuration.method].compactMap { $0 }
+    if let caCertificatePath = configuration.tls?.caCertificatePath {
+      values.append(caCertificatePath)
+    }
+    values += configuration.metadata.flatMap { [$0.name, $0.value] }
+    for value in values {
+      _ = try? resolver.resolve(
+        value,
+        scopes: scopes,
+        secretLookup: { name in collector.lookup(name, using: secretLookup) })
+    }
+    return Redactor().redact(error.localizedDescription, secrets: collector.values)
+  }
+
+  private func localizedDiagnosticMessage(_ diagnostic: GRPCSchemaDiagnostic) -> String {
+    switch diagnostic.kind {
+    case .editions:
+      return String(localized: "grpc.schema.diagnostic.editions")
+    case .unresolvedExtension:
+      return String(
+        format: String(localized: "grpc.schema.diagnostic.unresolvedExtension"),
+        diagnostic.localizationArguments.first ?? "")
+    case .extensionRange:
+      return String(localized: "grpc.schema.diagnostic.extensionRange")
+    case .option:
+      return String(
+        format: String(localized: "grpc.schema.diagnostic.option"),
+        diagnostic.localizationArguments.first ?? "")
+    case .unknown:
+      return String(localized: "grpc.schema.diagnostic.generic")
     }
   }
 
   private func reconcileSecurityScopedResources() {
     securityScopedResourceAccess.reconcile(
-      paths: configuration.protoFiles + configuration.importPaths)
+      paths: configuration.protoFiles + configuration.importPaths
+        + (configuration.tls?.caCertificatePath.map { [$0] } ?? []))
+  }
+
+  private var isExplicitHTTPSEndpoint: Bool? {
+    guard
+      let scheme = URL(
+        string: configuration.endpoint.trimmingCharacters(in: .whitespacesAndNewlines))?.scheme
+    else { return nil }
+    return scheme.caseInsensitiveCompare("https") == .orderedSame
+  }
+
+  private var shouldShowTLSSection: Bool {
+    isExplicitHTTPSEndpoint == true
+  }
+
+  private var tlsModeBinding: Binding<Bool> {
+    Binding(
+      get: { configuration.tls != nil },
+      set: { usesCustomCA in
+        if usesCustomCA {
+          guard configuration.tls == nil else { return }
+          let tls = GRPCTLSConfiguration(caCertificatePath: lastCustomCAPertificatePath)
+          if let path = lastCustomCAPertificatePath, path.hasPrefix("/") {
+            let accessURL = lastCustomCAPertificateURL ?? URL(fileURLWithPath: path)
+            let failedURLs = securityScopedResourceAccess.retain([accessURL])
+            guard failedURLs.isEmpty else {
+              reportSecurityScopedAccessFailures(failedURLs)
+              return
+            }
+          }
+          do {
+            _ = try GRPCCertificateLoader.load(tls, workspaceRoot: workspaceRoot)
+            configuration.tls = tls
+          } catch {
+            reconcileSecurityScopedResources()
+            reportRedactedError(error)
+          }
+        } else {
+          let path = configuration.tls?.caCertificatePath
+          if lastCustomCAPertificateURL?.standardizedFileURL.path
+            != path.map({ URL(fileURLWithPath: $0).standardizedFileURL.path })
+          {
+            lastCustomCAPertificateURL = nil
+          }
+          lastCustomCAPertificatePath = path
+          configuration.tls = nil
+          reconcileSecurityScopedResources()
+        }
+      })
   }
 
   private static func unique(_ paths: [String]) -> [String] {
@@ -817,13 +1151,33 @@ struct GRPCMessageEditorView: View {
   let surfaceRaised: Color
 
   private var isValidJSON: Bool {
-    Self.formatJSON(configuration.requestJSON) != nil
+    if configuration.callType == .clientStreaming {
+      return GRPCRequestExecutionService.isValidClientStreamingRequestJSON(
+        configuration.requestJSON)
+    }
+    return Self.formatJSON(configuration.requestJSON) != nil
+  }
+
+  private var requestLabel: LocalizedStringKey {
+    configuration.callType == .clientStreaming
+      ? "Request messages JSON array" : "Request message JSON"
+  }
+
+  private var requestAccessibilityLabel: LocalizedStringKey {
+    configuration.callType == .clientStreaming
+      ? "gRPC request messages JSON array" : "gRPC request message JSON"
+  }
+
+  private var requestHelp: LocalizedStringKey {
+    configuration.callType == .clientStreaming
+      ? "Use a JSON array; each item is one protobuf request message."
+      : "The JSON is validated against the selected protobuf message when sent."
   }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack {
-        Label("Request message JSON", systemImage: "curlybraces")
+        Label(requestLabel, systemImage: "curlybraces")
           .font(.headline)
           .foregroundStyle(accent)
         Spacer()
@@ -848,8 +1202,8 @@ struct GRPCMessageEditorView: View {
           RoundedRectangle(cornerRadius: 8, style: .continuous)
             .stroke(Color.primary.opacity(0.10), lineWidth: 1)
         }
-        .accessibilityLabel("gRPC request message JSON")
-      Text("The JSON is validated against the selected protobuf message when sent.")
+        .accessibilityLabel(requestAccessibilityLabel)
+      Text(requestHelp)
         .font(.caption)
         .foregroundStyle(.secondary)
     }
@@ -857,9 +1211,9 @@ struct GRPCMessageEditorView: View {
 
   static func formatJSON(_ value: String) -> String? {
     guard let data = value.data(using: .utf8),
-      let object = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]),
+      let object = try? JSONSerialization.jsonObject(with: data),
       let formattedData = try? JSONSerialization.data(
-        withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .fragmentsAllowed])
+        withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
     else { return nil }
     return String(data: formattedData, encoding: .utf8)
   }

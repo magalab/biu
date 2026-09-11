@@ -523,6 +523,16 @@ public struct WorkspaceStore: Sendable {
       } else {
         callType = nil
       }
+      let tls: GRPCTLSConfiguration?
+      let tlsTable = reader.table("grpc.tls")
+      if tlsTable.isEmpty {
+        tls = nil
+      } else {
+        guard let caCertificatePath = tlsTable["ca_certificate_path"] else {
+          throw BiuError.validation("gRPC TLS configuration must contain a CA certificate path")
+        }
+        tls = GRPCTLSConfiguration(caCertificatePath: caCertificatePath)
+      }
       grpc = GRPCRequestConfiguration(
         endpoint: endpoint,
         schemaKind: schemaKind,
@@ -534,7 +544,8 @@ public struct WorkspaceStore: Sendable {
         deadlineMilliseconds: deadlineMilliseconds,
         metadata: metadata,
         callType: callType,
-        schemaFingerprint: grpcTable["schema_fingerprint"])
+        schemaFingerprint: grpcTable["schema_fingerprint"],
+        tls: tls)
     } else {
       grpc = nil
     }
@@ -715,6 +726,13 @@ public struct WorkspaceStore: Sendable {
       if let callType = grpc.callType { lines.append("call_type = \"\(callType.rawValue)\"") }
       if let fingerprint = grpc.schemaFingerprint {
         lines.append("schema_fingerprint = \"\(escape(fingerprint))\"")
+      }
+      if let tls = grpc.tls, let caCertificatePath = tls.caCertificatePath {
+        lines += [
+          "",
+          "[grpc.tls]",
+          "ca_certificate_path = \"\(escape(caCertificatePath))\"",
+        ]
       }
       lines.append("")
       for metadata in grpc.metadata {
@@ -908,6 +926,13 @@ public struct WorkspaceStore: Sendable {
           metadata.value = "<redacted>"
         }
         return metadata
+      }
+      grpc.tls = grpc.tls.map { tls in
+        var tls = tls
+        tls.caCertificatePath = tls.caCertificatePath.map {
+          Redactor().redact($0)
+        }
+        return tls
       }
       return grpc
     }

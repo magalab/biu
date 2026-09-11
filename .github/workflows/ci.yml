@@ -11,8 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-15 is Apple Silicon; macos-15-intel covers the x86_64 gate.
-        runner: [macos-15, macos-15-intel]
+        runner: [macos-15]
     steps:
       - uses: actions/checkout@v7
       - name: Show toolchain

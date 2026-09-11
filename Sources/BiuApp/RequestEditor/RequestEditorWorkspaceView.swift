@@ -96,7 +96,7 @@ struct RequestEditorWorkspaceView: View {
 
   private var canSendGRPC: Bool {
     guard isGRPC, let callType = grpc.callType else { return true }
-    return callType == .unary || callType == .serverStreaming
+    return callType.isSupportedByCurrentClient
   }
 
   private var isSendingOrConnected: Bool {

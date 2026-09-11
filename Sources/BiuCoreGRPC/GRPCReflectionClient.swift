@@ -22,9 +22,11 @@ public struct GRPCReflectionClient: Sendable {
   private let executorFactory: @Sendable (URL) throws -> any GRPCCallExecutor
   private let limits: GRPCReflectionLimits
 
-  public init() {
+  public init(customCACertificatePEM: Data? = nil) {
     self.init(
-      executorFactory: { try GRPCNIOCallExecutor(endpoint: $0) }, limits: .defaults)
+      executorFactory: {
+        try GRPCNIOCallExecutor(endpoint: $0, customCACertificatePEM: customCACertificatePEM)
+      }, limits: .defaults)
   }
 
   init(
@@ -232,6 +234,17 @@ public struct GRPCReflectionClient: Sendable {
       return responses
     } catch let error as GRPCSchemaError {
       throw error
+    } catch let error as GRPCClientError {
+      switch error {
+      case .rpcFailure(let code, let message):
+        throw GRPCSchemaError.reflectionFailure(
+          code: code, message: operation + ": " + message)
+      case .responseTooManyMessages(let limit):
+        throw GRPCSchemaError.reflectionLimitExceeded(
+          resource: operation + " response message count", limit: limit)
+      default:
+        throw error
+      }
     } catch let error as RPCError {
       throw GRPCSchemaError.reflectionFailure(
         code: error.code.rawValue, message: operation + ": " + error.message)

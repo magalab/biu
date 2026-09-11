@@ -361,21 +361,34 @@ final class RequestSessionCoordinator {
         workspaceRoot: context.workspaceRoot,
         proxy: context.proxy,
         timeout: context.timeout,
-        maxResponseBytes: context.maxResponseBytes)
+        maxResponseBytes: context.maxResponseBytes,
+        onServerStreamingMessage: { [weak self] message in
+          self?.responseState.appendGRPCStreamingMessage(message)
+        })
       guard requestGeneration == generation else { return }
       reportStatus(output.status)
       responseState.apply(output)
       loadHistory(workspaceRoot: context.workspaceRoot, requestID: request.id)
     } catch is CancellationError {
       guard requestGeneration == generation else { return }
-      reportStatus("Cancelled")
-      responseState.body = "gRPC request cancelled."
-      responseState.statusCode = nil
+      reportStatus(responseState.applyGRPCCancellation())
+      loadHistory(workspaceRoot: context.workspaceRoot, requestID: request.id)
     } catch {
       guard requestGeneration == generation else { return }
-      reportStatus("gRPC failed")
-      responseState.clearAfterFailure(protocolName: "gRPC")
-      responseState.body = error.localizedDescription
+      if responseState.streamingMessageCount > 0 {
+        responseState.finalizeGRPCStreamingBody()
+        responseState.isTruncated = true
+        let failureMessage =
+          (error as? GRPCRequestExecutionOutputError)?.message
+          ?? error.localizedDescription
+        reportStatus(
+          String(format: String(localized: "gRPC failed: %@"), failureMessage))
+      } else {
+        reportStatus(String(localized: "gRPC failed"))
+        responseState.clearAfterFailure(protocolName: "gRPC")
+        responseState.body = error.localizedDescription
+      }
+      loadHistory(workspaceRoot: context.workspaceRoot, requestID: request.id)
       responseStorage.cleanupResponsePreview(responseState)
       responseStorage.cleanupFullResponseSpool(responseState)
     }

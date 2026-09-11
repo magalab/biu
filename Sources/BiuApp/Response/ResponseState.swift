@@ -1,4 +1,5 @@
 import BiuCore
+import BiuCoreGRPC
 import Foundation
 import Observation
 
@@ -21,12 +22,17 @@ final class ResponseState {
   var statusCode: Int?
   var duration = ""
   var byteCount = 0
+  private(set) var streamingMessageCount = 0
+  private(set) var hasReachedMessageCap = false
   var fullResponseURL: URL?
   var captureFullResponse = false
   var tab = ResponseTab.preview
   var bodyMode = ResponseBodyMode.raw
   var searchText = ""
   var isSearchPresented = false
+  @ObservationIgnored private var streamingBodyData = Data()
+  @ObservationIgnored private var streamingBodyText = ""
+  private static let streamingBodyRenderBatchSize = 32
 
   func resetForNewRequest(protocolName: String = "HTTP") {
     runID = nil
@@ -43,6 +49,10 @@ final class ResponseState {
     statusCode = nil
     duration = ""
     byteCount = 0
+    streamingMessageCount = 0
+    hasReachedMessageCap = false
+    streamingBodyData.removeAll(keepingCapacity: false)
+    streamingBodyText.removeAll(keepingCapacity: false)
     tab = .preview
     bodyMode = .raw
   }
@@ -68,7 +78,61 @@ final class ResponseState {
     assertionEvaluations = output.assertionEvaluations
     fullResponseURL = output.fullResponseURL
     bodyMode = output.prettyResponse.isEmpty ? .raw : .pretty
+    clearStreamingAccumulator()
     tab = .preview
+  }
+
+  func appendGRPCStreamingMessage(_ message: GRPCStreamingMessage) {
+    protocolName = "gRPC"
+    guard streamingMessageCount < GRPCStreamingLimits.maximumResponseMessages else {
+      isTruncated = true
+      return
+    }
+    if streamingMessageCount > 0 {
+      streamingBodyText.append("\n\n")
+      streamingBodyData.append(contentsOf: Data("\n\n".utf8))
+    }
+    streamingBodyText.append(message.responseJSON)
+    streamingBodyData.append(contentsOf: Data(message.responseJSON.utf8))
+    contentType = "application/json"
+    byteCount += message.responseBytes.count
+    streamingMessageCount += 1
+    if streamingMessageCount == GRPCStreamingLimits.maximumResponseMessages {
+      hasReachedMessageCap = true
+      flushStreamingBody()
+      bodyMode = .raw
+      return
+    }
+    let shouldFlush =
+      streamingMessageCount < Self.streamingBodyRenderBatchSize
+      || streamingMessageCount.isMultiple(of: Self.streamingBodyRenderBatchSize)
+    if shouldFlush {
+      flushStreamingBody()
+    }
+    bodyMode = .raw
+  }
+
+  func applyGRPCCancellation() -> String {
+    flushStreamingBody()
+    statusCode = nil
+    let retainedMessageCount = streamingMessageCount
+    clearStreamingAccumulator()
+    guard retainedMessageCount > 0 else {
+      body = String(localized: "gRPC request cancelled.")
+      prettyBody = ""
+      data = nil
+      return String(localized: "Cancelled")
+    }
+    isTruncated = true
+    body += "\n\n\(String(localized: "gRPC request cancelled."))"
+    data = Data(body.utf8)
+    prettyBody = ""
+    let format = String(localized: "Cancelled · %lld message(s) retained")
+    return String(format: format, Int64(retainedMessageCount))
+  }
+
+  func finalizeGRPCStreamingBody() {
+    flushStreamingBody()
   }
 
   func clearAfterFailure(protocolName: String = "HTTP") {
@@ -86,6 +150,20 @@ final class ResponseState {
     statusCode = nil
     duration = ""
     byteCount = 0
+    clearStreamingAccumulator()
     bodyMode = .raw
+  }
+
+  private func flushStreamingBody() {
+    body = streamingBodyText
+    data = streamingBodyData
+    prettyBody = ""
+  }
+
+  private func clearStreamingAccumulator() {
+    streamingMessageCount = 0
+    hasReachedMessageCap = false
+    streamingBodyData.removeAll(keepingCapacity: false)
+    streamingBodyText.removeAll(keepingCapacity: false)
   }
 }

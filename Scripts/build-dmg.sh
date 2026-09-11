@@ -17,22 +17,15 @@ if [[ -z "$VERSION" ]]; then
 fi
 
 case "$HOST_ARCH" in
-  arm64 | x86_64) ;;
+  arm64) ;;
   *)
-    echo "Error: unsupported architecture $HOST_ARCH; set TARGET manually." >&2
+    echo "Error: release packaging requires an arm64 host; found $HOST_ARCH." >&2
     exit 1
     ;;
 esac
 
-TARGET="${TARGET:-${HOST_ARCH}-apple-macosx}"
-TARGET_ARCH="${TARGET%%-*}"
-case "$TARGET_ARCH" in
-  arm64 | x86_64) ;;
-  *)
-    echo "Error: TARGET must begin with arm64 or x86_64: $TARGET" >&2
-    exit 1
-    ;;
-esac
+TARGET="arm64-apple-macosx"
+TARGET_ARCH="arm64"
 
 if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]]; then
   echo "Error: VERSION must be a semantic version, got $VERSION" >&2

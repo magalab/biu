@@ -147,6 +147,38 @@ final class DomainTests: XCTestCase {
     XCTAssertEqual(prepared.deadlineMilliseconds, 5000)
   }
 
+  func testGRPCPreparationResolvesCustomCAPathAndRequiresHTTPS() throws {
+    let request = RequestDocument(
+      name: "Secure Greeter", protocolName: "grpc", url: "http://unused",
+      grpc: GRPCRequestConfiguration(
+        endpoint: "https://grpc.example.test:443",
+        tls: GRPCTLSConfiguration(caCertificatePath: "certs/{{ca_file}}")))
+
+    let prepared = try RequestPreparer().prepareGRPC(
+      request, environment: Environment(name: "dev", values: ["ca_file": "root.pem"]))
+    XCTAssertEqual(prepared.tls?.caCertificatePath, "certs/root.pem")
+
+    let insecureRequest = RequestDocument(
+      name: "Insecure custom CA", protocolName: "grpc", url: "http://unused",
+      grpc: GRPCRequestConfiguration(
+        endpoint: "http://grpc.example.test:80",
+        tls: GRPCTLSConfiguration(caCertificatePath: "root.pem")))
+    XCTAssertThrowsError(try RequestPreparer().prepareGRPC(insecureRequest))
+  }
+
+  func testGRPCPreparationKeepsEmptyCustomCATLSStateForEditing() throws {
+    let request = RequestDocument(
+      name: "Pending custom CA", protocolName: "grpc", url: "http://unused",
+      grpc: GRPCRequestConfiguration(
+        endpoint: "https://grpc.example.test:443", tls: GRPCTLSConfiguration()))
+
+    let prepared = try RequestPreparer().prepareGRPC(request)
+
+    XCTAssertNotNil(prepared.tls)
+    XCTAssertNil(prepared.tls?.caCertificatePath)
+    XCTAssertThrowsError(try request.grpc!.validate())
+  }
+
   func testGRPCPreparationUsesMetadataAndRPCIdentity() throws {
     let request = RequestDocument(
       name: "Greeter", protocolName: "grpc", url: "http://unused",
