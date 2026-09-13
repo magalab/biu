@@ -66,6 +66,6 @@ let package = Package(
       ]),
     .testTarget(
       name: "BiuAppTests", dependencies: ["BiuCore", "BiuCoreMQTT", "BiuApp"]),
-    .testTarget(name: "BiuIntegrationTests", dependencies: ["BiuCore"]),
+    .testTarget(name: "BiuIntegrationTests", dependencies: ["BiuCore", "BiuApp"]),
   ]
 )

@@ -4,6 +4,7 @@ import Foundation
 import Network
 import XCTest
 
+@testable import BiuApp
 @testable import BiuCore
 
 final class HTTPFixtureIntegrationTests: XCTestCase {
@@ -304,6 +305,176 @@ final class HTTPFixtureIntegrationTests: XCTestCase {
   }
 }
 
+@MainActor
+final class GraphQLSessionIntegrationTests: XCTestCase {
+  func testSchemaSessionIntrospectsAgainstLoopbackFixture() async throws {
+    let server = try LocalHTTPFixtureServer()
+    let baseURL = try await server.start()
+    defer { server.stop() }
+
+    let request = RequestDocument(
+      name: "GraphQL schema", protocolName: "graphql", method: .post,
+      url: baseURL.appendingPathComponent("graphql-introspection").absoluteString,
+      headers: [HeaderField(name: "X-Test-Tenant", value: "integration")],
+      auth: AuthDefinition(kind: "bearer", token: "integration-token"),
+      graphql: GraphQLRequestConfiguration(query: "query Viewer { viewer { id } }"))
+    let service = GraphQLSchemaSessionService()
+
+    service.introspect(
+      request: request, environment: nil, environmentName: "", manifest: nil,
+      workspaceRoot: nil, proxy: nil, cookieJar: CookieJar(), timeout: 1)
+    await waitUntil { !service.isLoading }
+
+    XCTAssertEqual(service.schema?.queryTypeName, "Query")
+    XCTAssertEqual(
+      service.schema?.type(named: "Query")?.field(named: "viewer")?.type.namedType, "User")
+    XCTAssertNil(service.loadedPath)
+    XCTAssertFalse(service.diagnostics.contains { $0.severity == .error })
+    XCTAssertTrue(service.statusMessage.contains("Loaded endpoint schema"))
+  }
+
+  func testSchemaSessionKeepsPreviousSchemaWhenIntrospectionReturnsGraphQLError() async throws {
+    let server = try LocalHTTPFixtureServer()
+    let baseURL = try await server.start()
+    defer { server.stop() }
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent(
+        "biu-graphql-introspection-error-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let schemaURL = root.appendingPathComponent("schema.graphql")
+    try Data("type Query { viewer: String }".utf8).write(to: schemaURL)
+
+    let service = GraphQLSchemaSessionService()
+    service.loadLocal(from: schemaURL, workspaceRoot: root, endpoint: nil)
+    await waitUntil { !service.isLoading }
+    XCTAssertEqual(service.schema?.queryTypeName, "Query")
+
+    let request = RequestDocument(
+      name: "GraphQL schema", protocolName: "graphql", method: .post,
+      url: baseURL.appendingPathComponent("graphql-introspection-errors").absoluteString,
+      graphql: GraphQLRequestConfiguration(query: "query Viewer { viewer { id } }"))
+    service.introspect(
+      request: request, environment: nil, environmentName: "", manifest: nil,
+      workspaceRoot: nil, proxy: nil, cookieJar: CookieJar(), timeout: 1)
+    await waitUntil { !service.isLoading }
+
+    XCTAssertEqual(service.schema?.queryTypeName, "Query")
+    XCTAssertEqual(service.loadedPath, "schema.graphql")
+    XCTAssertTrue(service.diagnostics.contains { $0.severity == .error })
+    XCTAssertTrue(service.statusMessage.contains("introspection denied"))
+  }
+
+  func testSchemaSessionCancellationDoesNotPublishSlowResponse() async throws {
+    let server = try LocalHTTPFixtureServer()
+    let baseURL = try await server.start()
+    defer { server.stop() }
+
+    let request = RequestDocument(
+      name: "Slow GraphQL schema", protocolName: "graphql", method: .post,
+      url: baseURL.appendingPathComponent("slow").absoluteString,
+      graphql: GraphQLRequestConfiguration(query: "query Viewer { viewer { id } }"))
+    let service = GraphQLSchemaSessionService()
+
+    service.introspect(
+      request: request, environment: nil, environmentName: "", manifest: nil,
+      workspaceRoot: nil, proxy: nil, cookieJar: CookieJar(), timeout: 5)
+    await waitUntil { service.isLoading }
+    service.cancel()
+    await waitUntil { !service.isLoading }
+    try await Task.sleep(for: .milliseconds(50))
+
+    XCTAssertNil(service.schema)
+    XCTAssertTrue(service.diagnostics.isEmpty)
+    XCTAssertEqual(service.statusMessage, "Schema loading cancelled")
+  }
+
+  func testSubscriptionSessionRunsLoopbackTransportLifecycle() async throws {
+    let server = try LocalWebSocketFixtureServer(
+      acceptedSubprotocol: "graphql-transport-ws", graphqlTransport: true)
+    let url = try await server.start()
+    defer { server.stop() }
+
+    let service = GraphQLSubscriptionSessionService()
+    service.start(
+      request: Self.subscriptionRequest(url: url), environment: nil, environmentName: "",
+      manifest: nil, workspaceRoot: nil, proxy: nil, cookieJar: CookieJar(), timeout: 1)
+    await waitUntil { service.state == .completed }
+
+    XCTAssertEqual(service.negotiatedSubprotocol, "graphql-transport-ws")
+    XCTAssertEqual(service.dataEventCount, 1)
+    XCTAssertEqual(
+      service.events.map(\.kind),
+      [.status, .connectionInit, .connectionAck, .subscribe, .next, .complete])
+    XCTAssertTrue(service.events.contains { $0.payloadJSON?.contains("fixture") == true })
+  }
+
+  func testSubscriptionSessionStopClosesLoopbackConnection() async throws {
+    let server = try LocalWebSocketFixtureServer(
+      acceptedSubprotocol: "graphql-transport-ws", graphqlTransport: true,
+      holdsGraphQLSubscription: true)
+    let url = try await server.start()
+    defer { server.stop() }
+
+    let service = GraphQLSubscriptionSessionService()
+    service.start(
+      request: Self.subscriptionRequest(url: url), environment: nil, environmentName: "",
+      manifest: nil, workspaceRoot: nil, proxy: nil, cookieJar: CookieJar(), timeout: 1)
+    await waitUntil { service.state == .active }
+
+    service.stop()
+    await waitUntil { service.state == .cancelled }
+    await waitUntil { server.isConnectionClosed }
+    let eventCount = service.events.count
+    try await Task.sleep(for: .milliseconds(50))
+
+    XCTAssertEqual(service.state, .cancelled)
+    XCTAssertEqual(service.events.count, eventCount)
+    XCTAssertEqual(service.statusMessage, "Cancelled")
+  }
+
+  func testSubscriptionSessionReportsProtocolErrorAndClosesLoopbackConnection() async throws {
+    let server = try LocalWebSocketFixtureServer(
+      acceptedSubprotocol: "graphql-transport-ws", graphqlTransport: true,
+      sendsGraphQLError: true)
+    let url = try await server.start()
+    defer { server.stop() }
+
+    let service = GraphQLSubscriptionSessionService()
+    service.start(
+      request: Self.subscriptionRequest(url: url), environment: nil, environmentName: "",
+      manifest: nil, workspaceRoot: nil, proxy: nil, cookieJar: CookieJar(), timeout: 1)
+    await waitUntil { service.state == .failed }
+    await waitUntil { server.isConnectionClosed }
+
+    XCTAssertTrue(service.statusMessage.contains("fixture rejected"))
+    XCTAssertTrue(
+      service.events.contains {
+        $0.kind == .error && $0.payloadJSON?.contains("fixture rejected") == true
+      })
+  }
+
+  private static func subscriptionRequest(url: URL) -> RequestDocument {
+    RequestDocument(
+      name: "GraphQL events", protocolName: "graphql", method: .post, url: url.absoluteString,
+      graphql: GraphQLRequestConfiguration(
+        query: "subscription Events { events { id } }", variablesJSON: "{}",
+        operationName: "Events"))
+  }
+
+  private func waitUntil(
+    _ condition: @escaping @MainActor () -> Bool,
+    file: StaticString = #filePath,
+    line: UInt = #line
+  ) async {
+    for _ in 0..<500 {
+      if condition() { return }
+      try? await Task.sleep(for: .milliseconds(10))
+    }
+    XCTFail("Timed out waiting for GraphQL session state", file: file, line: line)
+  }
+}
+
 // NWListener callbacks run on the private queue; the fixture is only shared through that queue.
 private final class LocalHTTPFixtureServer: @unchecked Sendable {
   private let listener: NWListener
@@ -414,6 +585,21 @@ private final class LocalHTTPFixtureServer: @unchecked Sendable {
       return makeResponse(
         status: "400 Bad Request", headers: ["Content-Type: application/json"],
         body: #"{"errors":[{"message":"bad query"}]}"#)
+    case "/graphql-introspection":
+      let validRequest =
+        request.contains("X-Test-Tenant: integration")
+        && request.contains("Authorization: Bearer integration-token")
+        && request.contains("query IntrospectionQuery")
+      let body =
+        #"{"data":{"__schema":{"queryType":{"name":"Query"},"mutationType":null,"subscriptionType":null,"types":[{"kind":"OBJECT","name":"Query","description":null,"fields":[{"name":"viewer","description":null,"args":[],"type":{"kind":"OBJECT","name":"User","ofType":null},"isDeprecated":false,"deprecationReason":null}],"interfaces":[],"possibleTypes":[],"enumValues":null,"inputFields":null},{"kind":"OBJECT","name":"User","description":null,"fields":[{"name":"id","description":null,"args":[],"type":{"kind":"NON_NULL","name":null,"ofType":{"kind":"SCALAR","name":"ID","ofType":null}},"isDeprecated":false,"deprecationReason":null}],"interfaces":[],"possibleTypes":[],"enumValues":null,"inputFields":null}],"directives":[]}}}"#
+      return makeResponse(
+        status: validRequest ? "200 OK" : "400 Bad Request",
+        headers: ["Content-Type: application/json"],
+        body: validRequest ? body : #"{"errors":[{"message":"invalid introspection request"}]}"#)
+    case "/graphql-introspection-errors":
+      return makeResponse(
+        status: "200 OK", headers: ["Content-Type: application/json"],
+        body: #"{"errors":[{"message":"introspection denied"}]}"#)
     case let path where path.contains("/proxy"):
       return makeResponse(status: "200 OK", headers: [], body: "proxied")
     default: return makeResponse(status: "404 Not Found", headers: [], body: "missing")
@@ -579,22 +765,34 @@ private final class LocalWebSocketFixtureServer: @unchecked Sendable {
   private let acceptedSubprotocol: String?
   private let respondsToPing: Bool
   private let graphqlTransport: Bool
+  private let holdsGraphQLSubscription: Bool
+  private let sendsGraphQLError: Bool
   private var requestedSubprotocolHeaderValue: String?
+  private var connectionClosed = false
 
   init(
     acceptedSubprotocol: String? = nil, respondsToPing: Bool = true,
-    graphqlTransport: Bool = false
+    graphqlTransport: Bool = false, holdsGraphQLSubscription: Bool = false,
+    sendsGraphQLError: Bool = false
   ) throws {
     listener = try NWListener(using: .tcp, on: .any)
     self.acceptedSubprotocol = acceptedSubprotocol
     self.respondsToPing = respondsToPing
     self.graphqlTransport = graphqlTransport
+    self.holdsGraphQLSubscription = holdsGraphQLSubscription
+    self.sendsGraphQLError = sendsGraphQLError
   }
 
   var requestedSubprotocolHeader: String? {
     lock.lock()
     defer { lock.unlock() }
     return requestedSubprotocolHeaderValue
+  }
+
+  var isConnectionClosed: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return connectionClosed
   }
 
   func start() async throws -> URL {
@@ -646,8 +844,22 @@ private final class LocalWebSocketFixtureServer: @unchecked Sendable {
   }
 
   private func handle(_ connection: NWConnection) {
+    connection.stateUpdateHandler = { [weak self] state in
+      switch state {
+      case .cancelled, .failed:
+        self?.markConnectionClosed()
+      default:
+        break
+      }
+    }
     connection.start(queue: queue)
     receiveHandshake(on: connection, buffer: Data())
+  }
+
+  private func markConnectionClosed() {
+    lock.lock()
+    connectionClosed = true
+    lock.unlock()
   }
 
   private func receiveHandshake(on connection: NWConnection, buffer: Data) {
@@ -745,7 +957,8 @@ private final class LocalWebSocketFixtureServer: @unchecked Sendable {
                 case 0x2:
                   self.sendFrame(on: connection, opcode: 0x2, payload: payload)
                 case 0x8:
-                  self.sendFrame(on: connection, opcode: 0x8, payload: payload)
+                  self.markConnectionClosed()
+                  connection.cancel()
                 case 0x9:
                   if self.respondsToPing {
                     self.sendFrame(on: connection, opcode: 0xA, payload: payload)
@@ -780,6 +993,20 @@ private final class LocalWebSocketFixtureServer: @unchecked Sendable {
         on: connection,
         messages: [GraphQLTransportWSMessage(type: .connectionAck)])
     case .subscribe:
+      if holdsGraphQLSubscription {
+        receiveFrame(on: connection)
+        return
+      }
+      if sendsGraphQLError {
+        sendFrameSequence(
+          on: connection,
+          messages: [
+            GraphQLTransportWSMessage(
+              type: .error, id: message.id,
+              payloadJSON: #"[{"message":"fixture rejected"}]"#)
+          ])
+        return
+      }
       sendFrameSequence(
         on: connection,
         messages: [
