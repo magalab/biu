@@ -730,6 +730,46 @@ final class GraphQLTests: XCTestCase {
     XCTAssertTrue(result.isValid)
   }
 
+  func testSchemaValidatorChecksDirectiveLocationsAndRepeatability() throws {
+    let schema = try GraphQLSchemaLoader().loadSDL(
+      Data(
+        """
+        directive @operationOnly on QUERY
+        directive @fieldOnly on FIELD
+        directive @repeatableField repeatable on FIELD
+        type Query { viewer: User }
+        type User { id: ID }
+        """.utf8))
+
+    let result = try GraphQLSchemaValidator().validate(
+      document: """
+        query Viewer @fieldOnly @operationOnly @operationOnly {
+          viewer { id @repeatableField @repeatableField }
+        }
+        """,
+      schema: schema)
+
+    let codes = result.diagnostics.map(\.code)
+    XCTAssertEqual(codes.filter { $0 == "directive_location" }.count, 1)
+    XCTAssertEqual(codes.filter { $0 == "duplicate_directive" }.count, 1)
+    XCTAssertFalse(result.isValid)
+  }
+
+  func testSchemaValidatorReportsConflictingFieldsByResponseName() throws {
+    let schema = try GraphQLSchemaLoader().loadSDL(
+      Data(
+        """
+        type Query { user: User viewer: User }
+        type User { id: ID }
+        """.utf8))
+
+    let result = try GraphQLSchemaValidator().validate(
+      document: "query { value: user { id } value: viewer { id } }", schema: schema)
+
+    XCTAssertTrue(result.diagnostics.contains { $0.code == "field_conflict" })
+    XCTAssertFalse(result.isValid)
+  }
+
   func testSchemaLoaderAcceptsFederationStyleSchemaExtensionWithoutOperationBlock() throws {
     let schema = try GraphQLSchemaLoader().loadSDL(
       Data(

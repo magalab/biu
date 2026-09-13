@@ -48,6 +48,7 @@ struct GraphQLRequestEditorView: View {
       validate()
     }
     .onChange(of: configuration.query) { _, _ in
+      operations = []
       validate()
     }
     .onChange(of: configuration.variablesJSON) { _, _ in

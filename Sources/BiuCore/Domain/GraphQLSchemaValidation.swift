@@ -72,6 +72,11 @@ public struct GraphQLSchemaValidator: Sendable {
   }
 
   private struct Context {
+    private struct FieldOccurrence {
+      let field: GraphQLFieldSelection
+      let parentType: GraphQLSchemaTypeDefinition
+    }
+
     let document: GraphQLExecutableDocument
     let schema: GraphQLSchema
     let variablesJSON: String?
@@ -116,12 +121,15 @@ public struct GraphQLSchemaValidator: Sendable {
           validateValue(
             defaultValue, expected: variable.type, variables: variables, at: variable.location)
         }
+        validateDirectives(
+          variable.directives, location: "VARIABLE_DEFINITION", variables: variables)
       }
       if shouldValidateProvidedVariables, let variablesJSON {
         validateProvidedVariables(
           variablesJSON, operation: operation, definitions: variables)
       }
-      validateDirectives(operation.directives, location: "QUERY", variables: variables)
+      validateDirectives(
+        operation.directives, location: operation.kind.rawValue.uppercased(), variables: variables)
       validateSelections(
         operation.selectionSet, on: root, variables: variables, visitedFragments: [])
     }
@@ -130,12 +138,13 @@ public struct GraphQLSchemaValidator: Sendable {
       _ selections: [GraphQLSelection], on type: GraphQLSchemaTypeDefinition,
       variables: [String: GraphQLVariableDefinition], visitedFragments: Set<String>
     ) {
+      validateFieldConflicts(in: selections, on: type, visitedFragments: visitedFragments)
       for selection in selections {
         switch selection {
         case .field(let field):
           validateField(field, on: type, variables: variables, visitedFragments: visitedFragments)
         case .fragmentSpread(let name, let directives, let location):
-          validateDirectives(directives, location: "FIELD", variables: variables)
+          validateDirectives(directives, location: "FRAGMENT_SPREAD", variables: variables)
           guard let fragment = fragmentsByName[name] else {
             add("Fragment '\(name)' is not defined", at: location, code: "unknown_fragment")
             continue
@@ -153,6 +162,8 @@ public struct GraphQLSchemaValidator: Sendable {
             continue
           }
           if !visitedFragments.contains(name) {
+            validateDirectives(
+              fragment.directives, location: "FRAGMENT_DEFINITION", variables: variables)
             validateSelections(
               fragment.selectionSet, on: fragmentType, variables: variables,
               visitedFragments: visitedFragments.union([name]))
@@ -182,6 +193,73 @@ public struct GraphQLSchemaValidator: Sendable {
             visitedFragments: visitedFragments)
         }
       }
+    }
+
+    mutating func validateFieldConflicts(
+      in selections: [GraphQLSelection], on type: GraphQLSchemaTypeDefinition,
+      visitedFragments: Set<String>
+    ) {
+      let occurrences = collectFieldOccurrences(
+        in: selections, on: type, visitedFragments: visitedFragments)
+      var firstByResponseName = [String: FieldOccurrence]()
+      for occurrence in occurrences {
+        let responseName = occurrence.field.alias ?? occurrence.field.name
+        guard let first = firstByResponseName[responseName] else {
+          firstByResponseName[responseName] = occurrence
+          continue
+        }
+        guard typesCanOverlap(first.parentType, occurrence.parentType) else { continue }
+        guard
+          first.field.name != occurrence.field.name
+            || !argumentsMatch(first.field.arguments, occurrence.field.arguments)
+        else { continue }
+        add(
+          "Fields '\(responseName)' conflict because they select different fields or arguments",
+          at: occurrence.field.location, code: "field_conflict")
+      }
+    }
+
+    private func collectFieldOccurrences(
+      in selections: [GraphQLSelection], on type: GraphQLSchemaTypeDefinition,
+      visitedFragments: Set<String>
+    ) -> [FieldOccurrence] {
+      var result = [FieldOccurrence]()
+      for selection in selections {
+        switch selection {
+        case .field(let field):
+          result.append(FieldOccurrence(field: field, parentType: type))
+        case .fragmentSpread(let name, _, _):
+          guard !visitedFragments.contains(name),
+            let fragment = fragmentsByName[name],
+            let fragmentType = schema.type(named: fragment.typeCondition)
+          else { continue }
+          result += collectFieldOccurrences(
+            in: fragment.selectionSet, on: fragmentType,
+            visitedFragments: visitedFragments.union([name]))
+        case .inlineFragment(let fragment):
+          let target: GraphQLSchemaTypeDefinition
+          if let typeCondition = fragment.typeCondition,
+            let condition = schema.type(named: typeCondition)
+          {
+            target = condition
+          } else if fragment.typeCondition == nil {
+            target = type
+          } else {
+            continue
+          }
+          result += collectFieldOccurrences(
+            in: fragment.selectionSet, on: target, visitedFragments: visitedFragments)
+        }
+      }
+      return result
+    }
+
+    func argumentsMatch(_ lhs: [GraphQLArgument], _ rhs: [GraphQLArgument]) -> Bool {
+      let left = Dictionary(
+        lhs.map { ($0.name, $0.value) }, uniquingKeysWith: { first, _ in first })
+      let right = Dictionary(
+        rhs.map { ($0.name, $0.value) }, uniquingKeysWith: { first, _ in first })
+      return left == right
     }
 
     mutating func validateField(
@@ -291,6 +369,7 @@ public struct GraphQLSchemaValidator: Sendable {
               name: "reason", type: .named("String"), defaultValue: "No longer supported")
           ], locations: ["FIELD_DEFINITION", "ENUM_VALUE"]),
       ]
+      var usedDirectiveNames = Set<String>()
       for directive in directives {
         guard let definition = schema.directive(named: directive.name) ?? builtIns[directive.name]
         else {
@@ -298,6 +377,20 @@ public struct GraphQLSchemaValidator: Sendable {
             "Directive '@\(directive.name)' is not defined", at: directive.location,
             code: "unknown_directive")
           continue
+        }
+        if !usedDirectiveNames.insert(directive.name).inserted && !definition.isRepeatable {
+          add(
+            "Directive '@\(directive.name)' may be used only once at \(location)",
+            at: directive.location, code: "duplicate_directive")
+        }
+        if !definition.locations.isEmpty,
+          !definition.locations.contains(where: {
+            $0.caseInsensitiveCompare(location) == .orderedSame
+          })
+        {
+          add(
+            "Directive '@\(directive.name)' is not allowed at \(location)",
+            at: directive.location, code: "directive_location")
         }
         let expectedArguments = Dictionary(
           definition.arguments.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })

@@ -98,6 +98,33 @@ final class UITests: XCTestCase {
     XCTAssertFalse(service.diagnostics.contains { $0.severity == .error })
   }
 
+  func testGraphQLSchemaSessionKeepsPreviousSchemaWhenReloadFails() async throws {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("biu-graphql-schema-reload-(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let schemaURL = root.appendingPathComponent("schema.graphql")
+    try Data("type Query { viewer: String }".utf8).write(to: schemaURL)
+
+    let service = GraphQLSchemaSessionService()
+    service.loadLocal(from: schemaURL, workspaceRoot: root, endpoint: nil)
+    for _ in 0..<100 where service.isLoading {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertEqual(service.schema?.queryTypeName, "Query")
+
+    try FileManager.default.removeItem(at: schemaURL)
+    service.loadLocal(from: schemaURL, workspaceRoot: root, endpoint: nil)
+    for _ in 0..<100 where service.isLoading {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+
+    XCTAssertFalse(service.isLoading)
+    XCTAssertEqual(service.loadedPath, "schema.graphql")
+    XCTAssertEqual(service.schema?.queryTypeName, "Query")
+    XCTAssertTrue(service.diagnostics.contains { $0.severity == .error })
+  }
+
   func testGraphQLDraftRoundTripPreservesDedicatedConfiguration() throws {
     let request = RequestDocument(
       name: "GraphQL", protocolName: "graphql", method: .post,

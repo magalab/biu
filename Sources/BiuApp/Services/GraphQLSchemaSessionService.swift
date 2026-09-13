@@ -34,8 +34,6 @@ final class GraphQLSchemaSessionService {
     cancel()
     let generation = UUID()
     loadGeneration = generation
-    schema = nil
-    loadedPath = nil
     let isWorkspaceRelative = Self.localPath(for: url, workspaceRoot: workspaceRoot) != nil
     if isWorkspaceRelative {
       releaseLocalAccess()
@@ -102,8 +100,6 @@ final class GraphQLSchemaSessionService {
     cancel()
     let generation = UUID()
     loadGeneration = generation
-    schema = nil
-    loadedPath = nil
     isLoading = true
     statusMessage = String(localized: "Loading GraphQL schema from endpoint…")
     diagnostics = []
@@ -181,8 +177,6 @@ final class GraphQLSchemaSessionService {
   }
 
   private func showFailure(_ message: String) {
-    schema = nil
-    loadedPath = nil
     isLoading = false
     statusMessage = message
     diagnostics = [
