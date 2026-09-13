@@ -8,6 +8,7 @@ enum ToolKind: String, CaseIterable, Hashable, Identifiable {
   case timeAndID
   case url
   case curl
+  case har
 
   var id: String { rawValue }
 
@@ -19,6 +20,7 @@ enum ToolKind: String, CaseIterable, Hashable, Identifiable {
     case .timeAndID: return "Time & IDs"
     case .url: return "URL Tools"
     case .curl: return "Import cURL"
+    case .har: return "Import HAR"
     }
   }
 
@@ -30,6 +32,7 @@ enum ToolKind: String, CaseIterable, Hashable, Identifiable {
     case .timeAndID: return "clock.arrow.circlepath"
     case .url: return "link"
     case .curl: return "arrow.down.doc"
+    case .har: return "arrow.down.doc.fill"
     }
   }
 }
@@ -89,6 +92,8 @@ private struct ToolDetail: View {
         URLView()
       case .curl:
         CurlView(onImportRequest: onImportRequest)
+      case .har:
+        HARView(onImportRequest: onImportRequest)
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)

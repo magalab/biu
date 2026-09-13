@@ -889,3 +889,25 @@
 "Active" = "活动中";
 "Completed" = "已完成";
 "Failed" = "失败";
+
+"Import HAR" = "导入 HAR";
+"Preview a browser capture and import one API request into the workspace." = "预览浏览器抓包内容，并将一个 API 请求导入工作区。";
+"Choose HAR file…" = "选择 HAR 文件…";
+"Likely API only" = "仅显示可能的 API";
+"Remove sensitive fields" = "移除敏感字段";
+"No HAR file selected" = "尚未选择 HAR 文件";
+"Choose a HAR file to preview captured browser requests." = "选择 HAR 文件以预览浏览器抓取的请求。";
+"Captured requests" = "抓取的请求";
+"No matching requests" = "没有匹配的请求";
+"Turn off the API filter to inspect all captured entries." = "关闭 API 过滤器以查看全部抓取条目。";
+"Request preview" = "请求预览";
+"Import request" = "导入请求";
+"Resource type" = "资源类型";
+"Response" = "响应";
+"Response type" = "响应类型";
+"Sensitive headers, credentials, and obvious form fields will be removed or disabled." = "敏感 Header、凭证和明显的表单字段将被移除或禁用。";
+"This request contains captured credentials or other sensitive fields." = "此请求包含抓取到的凭证或其他敏感字段。";
+"Import warnings" = "导入警告";
+"No request selected" = "尚未选择请求";
+"Select a captured request to inspect it." = "选择一个抓取的请求以查看详情。";
+"Contains sensitive fields" = "包含敏感字段";

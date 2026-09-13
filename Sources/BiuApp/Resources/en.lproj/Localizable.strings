@@ -889,3 +889,25 @@
 "Active" = "Active";
 "Completed" = "Completed";
 "Failed" = "Failed";
+
+"Import HAR" = "Import HAR";
+"Preview a browser capture and import one API request into the workspace." = "Preview a browser capture and import one API request into the workspace.";
+"Choose HAR file…" = "Choose HAR file…";
+"Likely API only" = "Likely API only";
+"Remove sensitive fields" = "Remove sensitive fields";
+"No HAR file selected" = "No HAR file selected";
+"Choose a HAR file to preview captured browser requests." = "Choose a HAR file to preview captured browser requests.";
+"Captured requests" = "Captured requests";
+"No matching requests" = "No matching requests";
+"Turn off the API filter to inspect all captured entries." = "Turn off the API filter to inspect all captured entries.";
+"Request preview" = "Request preview";
+"Import request" = "Import request";
+"Resource type" = "Resource type";
+"Response" = "Response";
+"Response type" = "Response type";
+"Sensitive headers, credentials, and obvious form fields will be removed or disabled." = "Sensitive headers, credentials, and obvious form fields will be removed or disabled.";
+"This request contains captured credentials or other sensitive fields." = "This request contains captured credentials or other sensitive fields.";
+"Import warnings" = "Import warnings";
+"No request selected" = "No request selected";
+"Select a captured request to inspect it." = "Select a captured request to inspect it.";
+"Contains sensitive fields" = "Contains sensitive fields";

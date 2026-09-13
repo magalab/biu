@@ -16,6 +16,9 @@ the tools do not send input to a network service.
 - **URL Tools** encodes and decodes URL values and displays URL components and query items.
 - **Import cURL** parses common cURL commands and previews the resulting request before adding it
   to the active workspace.
+- **Import HAR** reads browser Network exports, filters likely API requests, previews a selected
+  request, and removes captured credentials by default before import. Unsupported entries are
+  skipped with a warning; multipart file fields require choosing the local file again.
 - **SQLite Lab** opens local SQLite databases in an independent window, browses schema, table data,
   and structure, runs bounded SQL queries, edits data, and exports query results as CSV or JSON.
 
@@ -94,9 +97,17 @@ command language. It currently covers request methods, URLs, headers, cookies, b
 form data, URL-encoded data, multipart fields, and the common transport flags that do not change
 the request model.
 
+HAR import accepts HAR 1.x JSON files up to 50 MiB. It imports HTTP and HTTPS requests, including
+query parameters, headers, cookies, JSON, URL-encoded forms, and multipart metadata. XHR/fetch,
+GraphQL, non-GET, and JSON requests are marked as likely API requests. Authorization headers are
+converted to the supported Bearer or Basic auth fields when possible; captured credentials,
+cookies, token-like headers, and obvious sensitive form fields are removed or disabled by the safe
+default import path. The current UI imports one selected request; collection/batch import remains
+a future enhancement.
+
 ## Code boundaries
 
 The SwiftUI entry point and individual tool views live under `Sources/BiuApp/Tools/`. Shared
 presentation components and localized status labels are in `DeveloperToolSupport.swift`. Parsing
-and cryptographic or data-processing logic lives in `Sources/BiuCore/Tools/` and cURL parsing
+and cryptographic or data-processing logic lives in `Sources/BiuCore/Tools/`; cURL and HAR parsing
 lives in `Sources/BiuCore/Import/`, so tool views do not own networking tasks.

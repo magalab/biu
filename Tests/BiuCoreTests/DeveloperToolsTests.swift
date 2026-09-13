@@ -195,4 +195,187 @@ final class DeveloperToolsTests: XCTestCase {
     XCTAssertEqual(request.body, .none)
     XCTAssertTrue(request.headers.isEmpty)
   }
+
+  func testHARImporterParsesAPIEntriesAndSanitizesCredentials() throws {
+    let result = try HARImporter.parse(
+      #"""
+      {
+        "log": {
+          "version": "1.2",
+          "title": "Biu capture",
+          "entries": [
+            {
+              "_resourceType": "xhr",
+              "comment": "List users",
+              "request": {
+                "method": "GET",
+                "url": "https://api.example.test/users?active=true",
+                "headers": [
+                  {"name": "Accept", "value": "application/json"},
+                  {"name": "Authorization", "value": "Bearer secret-token"},
+                  {"name": "X-Trace", "value": "abc"}
+                ],
+                "queryString": [
+                  {"name": "active", "value": "true"}
+                ],
+                "cookies": [
+                  {"name": "session", "value": "cookie-secret"}
+                ]
+              },
+              "response": {
+                "status": 200,
+                "content": {"mimeType": "application/json"}
+              }
+            },
+            {
+              "_resourceType": "image",
+              "request": {
+                "method": "GET",
+                "url": "https://api.example.test/logo.png",
+                "headers": [],
+                "queryString": [],
+                "cookies": []
+              },
+              "response": {
+                "status": 200,
+                "content": {"mimeType": "image/png"}
+              }
+            },
+            {
+              "_resourceType": "fetch",
+              "request": {
+                "method": "POST",
+                "url": "https://api.example.test/graphql",
+                "headers": [
+                  {"name": "Content-Type", "value": "application/json"}
+                ],
+                "queryString": [],
+                "cookies": [],
+                "postData": {
+                  "mimeType": "application/json; charset=UTF-8",
+                  "text": "{\"query\":\"query Viewer { viewer { id } }\"}"
+                }
+              },
+              "response": {
+                "status": 200,
+                "content": {"mimeType": "application/json"}
+              }
+            }
+          ]
+        }
+      }
+      """#)
+
+    XCTAssertEqual(result.title, "Biu capture")
+    XCTAssertEqual(result.entries.count, 3)
+    XCTAssertEqual(result.likelyAPIEntries.map(\.request.name), ["List users", "POST graphql"])
+    XCTAssertEqual(result.entries[0].responseStatus, 200)
+    XCTAssertEqual(result.entries[0].request.url, "https://api.example.test/users")
+    XCTAssertEqual(result.entries[0].request.queryParameters.map(\.name), ["active"])
+    XCTAssertEqual(result.entries[0].request.auth.kind, "bearer")
+    XCTAssertTrue(result.entries[0].containsSensitiveFields)
+
+    let sanitized = result.entries[0].sanitizedRequest()
+    XCTAssertEqual(sanitized.auth.kind, "none")
+    XCTAssertEqual(sanitized.headers.map(\.name), ["Accept", "X-Trace"])
+    XCTAssertEqual(sanitized.queryParameters.map(\.name), ["active"])
+
+    guard case .json(let body) = result.entries[2].request.body else {
+      return XCTFail("Expected JSON body")
+    }
+    XCTAssertEqual(body, #"{"query":"query Viewer { viewer { id } }"}"#)
+  }
+
+  func testHARImporterRecoversQueryParametersWhenHAROmitsQueryString() throws {
+    let result = try HARImporter.parse(
+      #"{"log":{"entries":[{"request":{"method":"GET","url":"https://api.example.test/users?token=secret&active=true","headers":[]}}]}}"#
+    )
+
+    let entry = try XCTUnwrap(result.entries.first)
+    XCTAssertEqual(entry.request.url, "https://api.example.test/users")
+    XCTAssertEqual(entry.request.queryParameters.map(\.name), ["token", "active"])
+    XCTAssertEqual(entry.sanitizedRequest().queryParameters.map(\.name), ["active"])
+  }
+
+  func testHARImporterMapsFormAndMultipartBodiesAndReportsUnsupportedEntries() throws {
+    let result = try HARImporter.parse(
+      #"""
+      {
+        "log": {
+          "version": "1.2",
+          "entries": [
+            {
+              "request": {
+                "method": "POST",
+                "url": "https://api.example.test/search",
+                "headers": [],
+                "queryString": [],
+                "cookies": [],
+                "postData": {
+                  "mimeType": "application/x-www-form-urlencoded",
+                  "params": [
+                    {"name": "q", "value": "hello world"},
+                    {"name": "page", "value": "2"}
+                  ]
+                }
+              }
+            },
+            {
+              "request": {
+                "method": "POST",
+                "url": "https://api.example.test/upload",
+                "headers": [],
+                "queryString": [],
+                "cookies": [],
+                "postData": {
+                  "mimeType": "multipart/form-data; boundary=abc",
+                  "params": [
+                    {"name": "name", "value": "Biu"},
+                    {"name": "avatar", "fileName": "avatar.png", "contentType": "image/png"}
+                  ]
+                }
+              }
+            },
+            {
+              "request": {
+                "method": "GET",
+                "url": "file:///tmp/logo.png",
+                "headers": [],
+                "queryString": [],
+                "cookies": []
+              }
+            }
+          ]
+        }
+      }
+      """#)
+
+    XCTAssertEqual(result.entries.count, 2)
+    XCTAssertEqual(result.warnings.count, 1)
+    guard case .form(let fields) = result.entries[0].request.body else {
+      return XCTFail("Expected form body")
+    }
+    XCTAssertEqual(fields.map(\.value), ["hello world", "2"])
+    guard case .multipart(let parts) = result.entries[1].request.body else {
+      return XCTFail("Expected multipart body")
+    }
+    XCTAssertEqual(parts[0].value, "Biu")
+    XCTAssertEqual(parts[1].valueKind, "file")
+    XCTAssertNil(parts[1].filePath)
+    XCTAssertTrue(result.entries[1].warnings.contains { $0.contains("local file") })
+  }
+
+  func testHARImporterRejectsInvalidRootAndOversizedDocument() {
+    XCTAssertThrowsError(try HARImporter.parse(#"{"version":"1.2"}"#)) { error in
+      XCTAssertEqual(
+        error as? DeveloperToolError,
+        .invalidJSON("The HAR document must contain a log object."))
+    }
+    let oversized = Data(repeating: 0x20, count: 50 * 1024 * 1024 + 1)
+    XCTAssertThrowsError(try HARImporter.parse(oversized)) { error in
+      XCTAssertEqual(
+        error as? DeveloperToolError,
+        .unsupported("The HAR file exceeds the 50 MiB limit."))
+    }
+  }
 }
