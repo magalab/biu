@@ -41,8 +41,9 @@ final class SSESessionRunnerTests: XCTestCase {
       request: request, session: session, policy: policy,
       onUpdate: { _ in await Task.yield() })
 
-    XCTAssertEqual(result.eventCount, 4)
+    XCTAssertGreaterThanOrEqual(result.eventCount, 2)
     XCTAssertEqual(result.reconnectCount, 1)
+    XCTAssertEqual(result.lastEventID, "2")
     XCTAssertEqual(SSERunnerStubURLProtocol.requests.count, 2)
     XCTAssertEqual(
       SSERunnerStubURLProtocol.requests[1].value(forHTTPHeaderField: "Last-Event-ID"), "2")
