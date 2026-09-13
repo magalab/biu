@@ -18,6 +18,8 @@ struct RequestToolbarView: View {
   let environmentName: String
   let isSending: Bool
   let canSend: Bool
+  let isGraphQLSubscription: Bool
+  let invalidRequestHelp: LocalizedStringKey
   let isConnected: Bool
   let surface: Color
   let inputSurface: Color
@@ -130,7 +132,11 @@ struct RequestToolbarView: View {
   }
 
   private var fixedProtocolDisplayName: String {
-    fixedProtocolName == "WebSocket" ? "WS" : (fixedProtocolName ?? method.rawValue)
+    switch fixedProtocolName {
+    case "WebSocket": return "WS"
+    case "GraphQL": return "GQL"
+    default: return fixedProtocolName ?? method.rawValue
+    }
   }
 
   private func methodLabel(title: String, showChevron: Bool) -> some View {
@@ -185,7 +191,7 @@ struct RequestToolbarView: View {
       .keyboardShortcut(.return, modifiers: [.command])
       .buttonStyle(.plain)
       .disabled(!isSending && !canSend)
-      .help(canSend ? "" : "This gRPC call type is not supported")
+      .help(canSend ? "" : invalidRequestHelp)
       .contentShape(Rectangle())
       .onHover { isSendHovered = $0 }
     } else {
@@ -244,7 +250,14 @@ struct RequestToolbarView: View {
   }
 
   private var primaryActionLabel: LocalizedStringKey {
-    if fixedProtocolName == "gRPC" { return isSending ? "Stop" : "Send" }
+    if fixedProtocolName == "GraphQL" && isGraphQLSubscription {
+      if isConnected { return "Disconnect" }
+      if isSending { return "Connecting…" }
+      return "Connect"
+    }
+    if fixedProtocolName == "gRPC" || fixedProtocolName == "GraphQL" {
+      return isSending ? "Stop" : "Send"
+    }
     guard fixedProtocolName != nil else { return isSending ? "Stop" : "Send" }
     if isConnected { return "Disconnect" }
     if isSending { return "Connecting…" }
@@ -350,7 +363,7 @@ extension RequestTab {
     for requestProtocol: RequestProtocol, method: HTTPMethod
   ) -> [RequestTab] {
     allCases.filter { tab in
-      if tab == .auth && requestProtocol != .http {
+      if tab == .auth && requestProtocol != .http && requestProtocol != .graphql {
         return false
       }
       if requestProtocol == .http && method == .get && tab == .body {
@@ -372,6 +385,13 @@ extension RequestTab {
       case .params: return "Connection"
       case .body: return "Publish on connect"
       case .headers: return "Subscriptions"
+      default: return rawValue
+      }
+    }
+    if requestProtocol == .graphql {
+      switch self {
+      case .body: return "Query"
+      case .variables: return "Variables"
       default: return rawValue
       }
     }

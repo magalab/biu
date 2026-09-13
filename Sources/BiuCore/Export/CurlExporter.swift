@@ -60,11 +60,37 @@ public struct CurlExporter: Sendable {
       }
     }
 
+    let body: RequestBody
+    if request.requestProtocol == .graphql, let graphql = request.graphql {
+      exportedHeaders = exportedHeaders.filter {
+        $0.name.caseInsensitiveCompare("Content-Type") != .orderedSame
+          && $0.name.caseInsensitiveCompare("Accept") != .orderedSame
+      }
+      exportedHeaders += [
+        (name: "Content-Type", value: "application/json"),
+        (name: "Accept", value: "application/graphql-response+json, application/json"),
+      ]
+      let queryData = try JSONSerialization.data(
+        withJSONObject: graphql.query, options: [.fragmentsAllowed, .sortedKeys])
+      let queryLiteral = String(decoding: queryData, as: UTF8.self)
+      let variables = graphql.variablesJSON.trimmingCharacters(in: .whitespacesAndNewlines)
+      var fields = [
+        "\"query\":\(queryLiteral)", "\"variables\":\(variables.isEmpty ? "{}" : variables)",
+      ]
+      if let operationName = graphql.operationName, !operationName.isEmpty {
+        let operationData = try JSONSerialization.data(
+          withJSONObject: operationName, options: [.fragmentsAllowed, .sortedKeys])
+        fields.append("\"operationName\":\(String(decoding: operationData, as: UTF8.self))")
+      }
+      body = .json("{\(fields.joined(separator: ","))}")
+    } else {
+      body = request.body
+    }
     for header in exportedHeaders {
       arguments += ["--header", shellQuote("\(header.name): \(header.value)")]
     }
     appendBody(
-      request.body, to: &arguments, headers: exportedHeaders, includeSecrets: includeSecrets,
+      body, to: &arguments, headers: exportedHeaders, includeSecrets: includeSecrets,
       secretValues: secretValues)
     arguments.append(shellQuote(url))
     return arguments.joined(separator: " ")

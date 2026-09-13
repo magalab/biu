@@ -1,8 +1,8 @@
 # Biu architecture
 
 R1 is a local-first API client beta. The macOS GUI uses the shared `BiuCore` library for request
-models, workspace persistence, and HTTP execution, with gRPC and MQTT support provided by
-`BiuCoreGRPC` and `BiuCoreMQTT`.
+models, workspace persistence, and HTTP execution, with GraphQL over HTTP preparation in `BiuCore`,
+and gRPC and MQTT support provided by `BiuCoreGRPC` and `BiuCoreMQTT`.
 
 `BiuCore/Domain` owns request models, validation, variable resolution, assertions, JSON
 Builder/Raw conversion, and immutable snapshots. `BiuCore/Workspace` owns TOML files, atomic
@@ -24,13 +24,34 @@ Request TOML → validate → resolve environment/Keychain → PreparedRequest
              → ExecutionSnapshot → URLSession → redacted response history/result
 ```
 
+GraphQL over HTTP uses the same transport and execution boundary, but has a protocol-specific
+configuration and envelope/response layer:
+
+```text
+GraphQL request TOML → parse operation/resolve variables → JSON envelope
+                    → ExecutionSnapshot → URLSession → redacted JSON + error summary
+```
+
+GraphQL query and mutation requests use POST and the operation kind drives production confirmation:
+queries are treated as read-only, while mutations and unparseable documents fail closed. Optional
+SDL or endpoint-introspection schemas are loaded by `GraphQLSchemaSessionService`, cached by workspace,
+endpoint, kind, and fingerprint, and validated by the Core AST/schema validator without making basic
+execution depend on a schema. GraphQL errors remain separate from the response body so partial data
+and errors-only responses remain valid JSON for preview, assertions, history, and diff.
+
 The persistent-session path keeps the same preparation and snapshot boundary, then hands the
 connection to a protocol-specific client and app service:
 
 ```text
 Request TOML → validate/resolve → PreparedRequest → session transport
-             → SSE/WebSocket/MQTT service → Session UI + bounded metadata/history
+             → SSE/WebSocket/GraphQL WS/MQTT service → Session UI + bounded metadata/history
 ```
+
+GraphQL Subscription has its own `graphql-transport-ws` state machine. It sends
+`connection_init`, waits for `connection_ack`, sends one `subscribe` envelope, handles
+`next`/`error`/`complete` and ping/pong, and closes the lower-level WebSocket on cancellation.
+Subscription events are redacted and bounded in a dedicated panel; they do not enter the one-shot
+HTTP `ResponseState`.
 
 Workspace switching is coordinated as a lifecycle transition. The target manifest, settings,
 environment index, request index, local database, and file watcher are prepared before the active

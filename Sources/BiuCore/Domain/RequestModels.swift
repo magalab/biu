@@ -16,6 +16,7 @@ public enum RequestProtocol: String, Codable, CaseIterable, Hashable, Sendable {
   case websocket
   case grpc
   case mqtt
+  case graphql
 
   public var displayName: String {
     switch self {
@@ -24,6 +25,7 @@ public enum RequestProtocol: String, Codable, CaseIterable, Hashable, Sendable {
     case .websocket: return "WebSocket"
     case .grpc: return "gRPC"
     case .mqtt: return "MQTT"
+    case .graphql: return "GraphQL"
     }
   }
 
@@ -332,6 +334,7 @@ public struct RequestDocument: Codable, Hashable, Sendable {
   public var webSocketSubprotocols: [String]
   public var grpc: GRPCRequestConfiguration?
   public var mqtt: MQTTRequestConfiguration?
+  public var graphql: GraphQLRequestConfiguration?
 
   public var requestProtocol: RequestProtocol? {
     RequestProtocol(rawValue: protocolName.lowercased())
@@ -344,7 +347,7 @@ public struct RequestDocument: Codable, Hashable, Sendable {
     auth: AuthDefinition = .init(), body: RequestBody = .none,
     variables: [String: String] = [:], assertions: [Assertion] = [],
     webSocketSubprotocols: [String] = [], grpc: GRPCRequestConfiguration? = nil,
-    mqtt: MQTTRequestConfiguration? = nil
+    mqtt: MQTTRequestConfiguration? = nil, graphql: GraphQLRequestConfiguration? = nil
   ) {
     self.id = id
     self.name = name
@@ -360,11 +363,12 @@ public struct RequestDocument: Codable, Hashable, Sendable {
     self.webSocketSubprotocols = webSocketSubprotocols
     self.grpc = grpc
     self.mqtt = mqtt
+    self.graphql = graphql
   }
 
   private enum CodingKeys: String, CodingKey {
     case id, name, protocolName, method, url, queryParameters, headers, auth, body, variables,
-      assertions, webSocketSubprotocols, grpc, mqtt
+      assertions, webSocketSubprotocols, grpc, mqtt, graphql
   }
 
   public init(from decoder: Decoder) throws {
@@ -383,6 +387,7 @@ public struct RequestDocument: Codable, Hashable, Sendable {
     webSocketSubprotocols = try container.decode([String].self, forKey: .webSocketSubprotocols)
     grpc = try container.decodeIfPresent(GRPCRequestConfiguration.self, forKey: .grpc)
     mqtt = try container.decodeIfPresent(MQTTRequestConfiguration.self, forKey: .mqtt)
+    graphql = try container.decodeIfPresent(GraphQLRequestConfiguration.self, forKey: .graphql)
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -401,5 +406,6 @@ public struct RequestDocument: Codable, Hashable, Sendable {
     try container.encode(webSocketSubprotocols, forKey: .webSocketSubprotocols)
     try container.encodeIfPresent(grpc, forKey: .grpc)
     try container.encodeIfPresent(mqtt, forKey: .mqtt)
+    try container.encodeIfPresent(graphql, forKey: .graphql)
   }
 }

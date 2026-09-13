@@ -13,12 +13,59 @@ environments/*.toml
 
 R1 supports simple string interpolation such as `{{base_url}}/users/{{user_id}}` and `{{secret:token}}`. Expressions, scripts, and Postman variable compatibility are not supported.
 
-Request files must set `protocol` to `http`, `sse`, `websocket`, `grpc`, or `mqtt`. SSE, WebSocket,
-and MQTT requests use `GET` and do not have a request body. WebSocket requests may additionally contain
+Request files must set `protocol` to `http`, `sse`, `websocket`, `grpc`, `mqtt`, or `graphql`. SSE, WebSocket,
+and MQTT requests use `GET` and do not have a request body. GraphQL requests use `POST` and store their
+operation document in a dedicated `[graphql]` table rather than the generic HTTP body. WebSocket requests may additionally contain
 `websocket_subprotocols`, an ordered list of subprotocol candidates. Connection events, frames, and
 session-only Ping/Pong activity are not written into request files. The current format is strict:
 missing required fields and unsupported protocol, body, schema, or authorization types are rejected;
 there are no legacy aliases or automatic data migrations.
+
+GraphQL requests reuse the HTTP URL, query parameters, headers, authentication, variables, assertions,
+CookieJar, proxy, timeout, response limit, cancellation, and redaction behavior. The `[graphql]` table
+contains `query`, `variables_json` (a JSON object, defaulting to `{}`), and an optional `operation_name`.
+The request editor parses the document to identify the selected query, mutation, or subscription operation.
+An optional `schema_kind` of `local_sdl` or `introspection` enables schema diagnostics and completion;
+`schema_path` is relative to the workspace and `schema_fingerprint` identifies the loaded schema.
+`subscription_url` overrides the derived `ws://`/`wss://` endpoint for a Subscription, and
+`connection_init_payload_json` is an optional JSON object sent in `connection_init`. Header/Auth
+credentials are not copied into that payload automatically. Query and Mutation use GraphQL over HTTP;
+Subscription uses a separate `graphql-transport-ws` session.
+
+```toml
+protocol = "graphql"
+method = "POST"
+url = "https://api.example.test/graphql"
+
+[graphql]
+query = "query GetUser($id: ID!) { user(id: $id) { id name } }"
+variables_json = "{\"id\": \"{{user_id}}\"}"
+operation_name = "GetUser"
+schema_kind = "local_sdl"
+schema_path = "schema/api.graphql"
+schema_fingerprint = "<64 hex characters after loading>"
+```
+
+GraphQL sends the standard JSON envelope with `query`, `variables`, and (when selected)
+`operationName`. It advertises `application/graphql-response+json, application/json` and accepts both
+the current GraphQL response media type and the legacy JSON media type. Responses with `data` and
+`errors` retain the legal JSON body and show errors in a separate response summary.
+
+For a Subscription request, keep `method = "POST"` in the request file—the method selects the
+GraphQL editor and is not sent as a WebSocket method. Biu derives the WebSocket URL from the
+GraphQL endpoint unless `subscription_url` is set:
+
+```toml
+[graphql]
+query = "subscription Events { events { id value } }"
+variables_json = "{}"
+subscription_url = "wss://api.example.test/graphql"
+connection_init_payload_json = "{\"tenant\":\"demo\"}"
+```
+
+The first Subscription release supports one active operation per session and bounds event count,
+individual payload size, cumulative payload size, and error count. It implements only
+`graphql-transport-ws`; legacy `subscriptions-transport-ws` and GraphQL-over-SSE are not implied.
 
 gRPC requests store their endpoint and schema selection in a `[grpc]` table. `schema_kind` is
 `local_proto` or `server_reflection`; local proto requests use `proto_files` and optional

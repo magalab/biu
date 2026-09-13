@@ -396,6 +396,7 @@ struct SidebarMethodBadge: View {
     case .websocket: return "WS"
     case .grpc: return "gRPC"
     case .mqtt: return "MQTT"
+    case .graphql: return "GQL"
     }
   }
 
@@ -406,6 +407,7 @@ struct SidebarMethodBadge: View {
     case .websocket: return Color(red: 0.16, green: 0.64, blue: 0.58)
     case .grpc: return Color(red: 0.20, green: 0.48, blue: 0.88)
     case .mqtt: return Color(red: 0.90, green: 0.58, blue: 0.18)
+    case .graphql: return Color(red: 0.82, green: 0.26, blue: 0.50)
     }
   }
 
@@ -416,6 +418,7 @@ struct SidebarMethodBadge: View {
     case .websocket: return "WebSocket"
     case .grpc: return "gRPC"
     case .mqtt: return "MQTT"
+    case .graphql: return "GraphQL"
     }
   }
 }

@@ -107,9 +107,12 @@ final class RequestSessionCoordinator {
   var sseSession = SSESessionService()
   var webSocketSession = WebSocketSessionService()
   var mqttSession = MQTTSessionService()
+  var graphQLSubscriptionSession = GraphQLSubscriptionSessionService()
+  var graphQLSchemaSession = GraphQLSchemaSessionService()
 
   var isBusy: Bool {
     isSending || sseSession.isActive || webSocketSession.isActive || mqttSession.isActive
+      || graphQLSubscriptionSession.isActive || graphQLSchemaSession.isActive
   }
 
   @ObservationIgnored private var sendTask: Task<Void, Never>?
@@ -134,6 +137,12 @@ final class RequestSessionCoordinator {
       startGRPC(request: request, context: context)
     case .mqtt:
       startMQTT(request: request, context: context)
+    case .graphql:
+      if try resolvedGraphQLOperation(request, context: context).kind == .subscription {
+        startGraphQLSubscription(request: request, context: context)
+      } else {
+        startHTTP(request: request, context: context, protocolName: "GraphQL")
+      }
     }
   }
 
@@ -153,6 +162,7 @@ final class RequestSessionCoordinator {
     sendTask = nil
     stopStreamingSessions()
     mqttSession.resetForRequestSwitch()
+    graphQLSchemaSession.clearLoadedSchema()
     isSending = false
     reportStatus("Ready")
   }
@@ -167,6 +177,12 @@ final class RequestSessionCoordinator {
     if mqttSession.isActive {
       mqttSession.stop()
     }
+    if graphQLSubscriptionSession.isActive {
+      graphQLSubscriptionSession.stop()
+    }
+    if graphQLSchemaSession.isActive {
+      graphQLSchemaSession.cancel()
+    }
   }
 
   func clearSessionCookies() {
@@ -180,6 +196,8 @@ final class RequestSessionCoordinator {
   }
 
   func cleanupForNewRequest(protocolName: String = "HTTP") {
+    graphQLSubscriptionSession.stop()
+    graphQLSchemaSession.clearLoadedSchema()
     responseStorage.cleanupResponsePreview(responseState)
     responseStorage.cleanupFullResponseSpool(responseState)
     responseState.resetForNewRequest(protocolName: protocolName)
@@ -205,12 +223,14 @@ final class RequestSessionCoordinator {
       from: source, to: workspaceRoot, requestID: requestID)
   }
 
-  private func startHTTP(request: RequestDocument, context: RequestSessionContext) {
+  private func startHTTP(
+    request: RequestDocument, context: RequestSessionContext, protocolName: String = "HTTP"
+  ) {
     let generation = UUID()
     requestGeneration = generation
     isSending = true
     reportStatus("Sending…")
-    responseState.resetForSend()
+    responseState.resetForSend(protocolName: protocolName)
     responseStorage.cleanupResponsePreview(responseState)
     responseStorage.cleanupFullResponseSpool(responseState)
     sendTask = Task { @MainActor [weak self] in
@@ -287,7 +307,8 @@ final class RequestSessionCoordinator {
       } else {
         reportStatus("Failed")
       }
-      responseState.clearAfterFailure()
+      responseState.clearAfterFailure(
+        protocolName: request.requestProtocol?.displayName ?? "HTTP")
       responseState.body = error.localizedDescription
       responseStorage.cleanupResponsePreview(responseState)
       responseStorage.cleanupFullResponseSpool(responseState)
@@ -339,6 +360,33 @@ final class RequestSessionCoordinator {
       proxy: context.proxy, timeout: context.timeout)
     reportStatus(
       mqttSession.state == .failed ? mqttSession.statusMessage : "MQTT session started")
+  }
+
+  private func startGraphQLSubscription(request: RequestDocument, context: RequestSessionContext) {
+    graphQLSubscriptionSession.start(
+      request: request, environment: context.environment,
+      environmentName: context.environmentName, manifest: context.manifest,
+      workspaceRoot: context.workspaceRoot, proxy: context.proxy,
+      cookieJar: cookieJar(for: context), timeout: context.timeout)
+    reportStatus(
+      graphQLSubscriptionSession.state == .failed
+        ? graphQLSubscriptionSession.statusMessage
+        : String(localized: "GraphQL subscription started"))
+  }
+
+  private func resolvedGraphQLOperation(
+    _ request: RequestDocument, context: RequestSessionContext
+  ) throws -> GraphQLOperation {
+    let keychain = KeychainSecretStore()
+    let collector = SecretValueCollector()
+    return try GraphQLRequestPreparer().resolveOperation(
+      request, environment: context.environment,
+      secretLookup: { name in
+        guard let manifest = context.manifest, !context.environmentName.isEmpty else { return nil }
+        return collector.lookup(name) {
+          keychain.get(workspaceID: manifest.id, environment: context.environmentName, name: $0)
+        }
+      })
   }
 
   private func executeGRPC(
@@ -394,12 +442,20 @@ final class RequestSessionCoordinator {
     }
   }
 
-  private func cookieJar(for context: RequestSessionContext) -> CookieJar {
+  func cookieJar(
+    environmentName: String, manifest: WorkspaceManifest?, workspaceRoot: URL?
+  ) -> CookieJar {
     let cookieKey =
-      "\(context.manifest?.id.uuidString ?? context.workspaceRoot?.path ?? "scratch"):\(context.environmentName)"
+      "\(manifest?.id.uuidString ?? workspaceRoot?.path ?? "scratch"):\(environmentName)"
     let cookieJar = cookieJars[cookieKey] ?? CookieJar()
     cookieJars[cookieKey] = cookieJar
     return cookieJar
+  }
+
+  private func cookieJar(for context: RequestSessionContext) -> CookieJar {
+    cookieJar(
+      environmentName: context.environmentName, manifest: context.manifest,
+      workspaceRoot: context.workspaceRoot)
   }
 
   private func fetchHistory(workspaceRoot: URL?, requestID: UUID) -> [RunSummary] {

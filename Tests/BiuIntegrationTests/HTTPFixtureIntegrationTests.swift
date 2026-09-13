@@ -78,6 +78,29 @@ final class HTTPFixtureIntegrationTests: XCTestCase {
     XCTAssertEqual(String(decoding: malformedResponse.body, as: UTF8.self), "{not-json")
   }
 
+  func testGraphQLHTTPFixtureCoversPartialErrorsAndHTTPFailure() async throws {
+    let server = try LocalHTTPFixtureServer()
+    let baseURL = try await server.start()
+    defer { server.stop() }
+
+    let cases: [(String, Int, Bool, Bool)] = [
+      ("/graphql-partial", 200, true, true),
+      ("/graphql-errors", 200, false, true),
+      ("/graphql-failure", 400, false, true),
+    ]
+    for (path, statusCode, isPartial, hasErrors) in cases {
+      let request = PreparedRequest(
+        id: BiuID.uuidv7(), method: .post, url: baseURL.appendingPathComponent(path),
+        headers: ["Content-Type": "application/json"],
+        body: Data(#"{"query":"{ viewer { id } }"}"#.utf8))
+      let response = try await HTTPClient().send(request)
+      XCTAssertEqual(response.statusCode, statusCode)
+      let analysis = try XCTUnwrap(GraphQLResponseAnalyzer.analyze(response.body))
+      XCTAssertEqual(analysis.isPartialData, isPartial)
+      XCTAssertEqual(!analysis.errors.isEmpty, hasErrors)
+    }
+  }
+
   func testURLSessionUsesWorkspaceProxyFixture() async throws {
     let server = try LocalHTTPFixtureServer()
     let proxyURL = try await server.start()
@@ -231,6 +254,54 @@ final class HTTPFixtureIntegrationTests: XCTestCase {
     XCTAssertEqual(connection.closeMetadata()?.code, 1000)
     XCTAssertEqual(connection.closeMetadata()?.reason, "server done")
   }
+
+  func testGraphQLTransportFixtureRunsAckNextAndCompleteSequence() async throws {
+    let server = try LocalWebSocketFixtureServer(
+      acceptedSubprotocol: "graphql-transport-ws", graphqlTransport: true)
+    let url = try await server.start()
+    defer { server.stop() }
+    let request = PreparedRequest(
+      id: BiuID.uuidv7(), method: .get, url: url, headers: [:], body: nil,
+      webSocketSubprotocols: ["graphql-transport-ws"])
+    let connection = try await WebSocketClient().connect(request)
+    XCTAssertEqual(connection.negotiatedSubprotocol, "graphql-transport-ws")
+
+    var machine = GraphQLSubscriptionStateMachine(operationID: "1")
+    _ = machine.start()
+    try await connection.send(
+      .text(
+        String(
+          decoding: try GraphQLTransportWSMessage(type: .connectionInit).encodedData(),
+          as: UTF8.self)))
+    let ackFrame = try await connection.receive()
+    guard case .text(let ackText) = ackFrame else { return XCTFail("Expected an ack text frame") }
+    XCTAssertEqual(
+      try machine.receive(GraphQLTransportWSMessage.decode(Data(ackText.utf8))).count, 1)
+
+    try await connection.send(
+      .text(
+        String(
+          decoding: try GraphQLTransportWSMessage(type: .subscribe, id: "1").encodedData(),
+          as: UTF8.self)))
+    let nextFrame = try await connection.receive()
+    guard case .text(let nextText) = nextFrame else {
+      return XCTFail("Expected a next text frame")
+    }
+    let nextActions = try machine.receive(GraphQLTransportWSMessage.decode(Data(nextText.utf8)))
+    XCTAssertTrue(
+      nextActions.contains {
+        if case .event(let event) = $0 { return event.kind == .next }
+        return false
+      })
+
+    let completeFrame = try await connection.receive()
+    guard case .text(let completeText) = completeFrame else {
+      return XCTFail("Expected a complete text frame")
+    }
+    _ = try machine.receive(GraphQLTransportWSMessage.decode(Data(completeText.utf8)))
+    XCTAssertEqual(machine.state, .completed)
+    connection.close(1000, "done")
+  }
 }
 
 // NWListener callbacks run on the private queue; the fixture is only shared through that queue.
@@ -331,6 +402,18 @@ private final class LocalHTTPFixtureServer: @unchecked Sendable {
     case "/malformed-json":
       return makeResponse(
         status: "200 OK", headers: ["Content-Type: application/json"], body: "{not-json")
+    case "/graphql-partial":
+      return makeResponse(
+        status: "200 OK", headers: ["Content-Type: application/json"],
+        body: #"{"data":{"viewer":null},"errors":[{"message":"viewer failed","path":["viewer"]}]}"#)
+    case "/graphql-errors":
+      return makeResponse(
+        status: "200 OK", headers: ["Content-Type: application/json"],
+        body: #"{"errors":[{"message":"unauthorized"}]}"#)
+    case "/graphql-failure":
+      return makeResponse(
+        status: "400 Bad Request", headers: ["Content-Type: application/json"],
+        body: #"{"errors":[{"message":"bad query"}]}"#)
     case let path where path.contains("/proxy"):
       return makeResponse(status: "200 OK", headers: [], body: "proxied")
     default: return makeResponse(status: "404 Not Found", headers: [], body: "missing")
@@ -495,12 +578,17 @@ private final class LocalWebSocketFixtureServer: @unchecked Sendable {
   private var connection: NWConnection?
   private let acceptedSubprotocol: String?
   private let respondsToPing: Bool
+  private let graphqlTransport: Bool
   private var requestedSubprotocolHeaderValue: String?
 
-  init(acceptedSubprotocol: String? = nil, respondsToPing: Bool = true) throws {
+  init(
+    acceptedSubprotocol: String? = nil, respondsToPing: Bool = true,
+    graphqlTransport: Bool = false
+  ) throws {
     listener = try NWListener(using: .tcp, on: .any)
     self.acceptedSubprotocol = acceptedSubprotocol
     self.respondsToPing = respondsToPing
+    self.graphqlTransport = graphqlTransport
   }
 
   var requestedSubprotocolHeader: String? {
@@ -647,9 +735,13 @@ private final class LocalWebSocketFixtureServer: @unchecked Sendable {
                 let payload = try self.unmask(try result.get(), masked: masked, length: length)
                 switch opcode {
                 case 0x1:
-                  self.sendFrame(
-                    on: connection, opcode: 0x1,
-                    payload: Data("echo:\(String(decoding: payload, as: UTF8.self))".utf8))
+                  if self.graphqlTransport {
+                    self.handleGraphQLMessage(payload, on: connection)
+                  } else {
+                    self.sendFrame(
+                      on: connection, opcode: 0x1,
+                      payload: Data("echo:\(String(decoding: payload, as: UTF8.self))".utf8))
+                  }
                 case 0x2:
                   self.sendFrame(on: connection, opcode: 0x2, payload: payload)
                 case 0x8:
@@ -675,6 +767,69 @@ private final class LocalWebSocketFixtureServer: @unchecked Sendable {
         connection.cancel()
       }
     }
+  }
+
+  private func handleGraphQLMessage(_ payload: Data, on connection: NWConnection) {
+    guard let message = try? GraphQLTransportWSMessage.decode(payload) else {
+      connection.cancel()
+      return
+    }
+    switch message.type {
+    case .connectionInit:
+      sendFrameSequence(
+        on: connection,
+        messages: [GraphQLTransportWSMessage(type: .connectionAck)])
+    case .subscribe:
+      sendFrameSequence(
+        on: connection,
+        messages: [
+          GraphQLTransportWSMessage(
+            type: .next, id: message.id, payloadJSON: #"{"data":{"value":"fixture"}}"#),
+          GraphQLTransportWSMessage(type: .complete, id: message.id),
+        ])
+    case .complete:
+      sendFrame(on: connection, opcode: 0x8, payload: Data([0x03, 0xE8]))
+    default:
+      receiveFrame(on: connection)
+    }
+  }
+
+  private func sendFrameSequence(
+    on connection: NWConnection, messages: [GraphQLTransportWSMessage], index: Int = 0
+  ) {
+    guard index < messages.count, let payload = try? messages[index].encodedData() else {
+      connection.cancel()
+      return
+    }
+    var frame = Data([0x81])
+    if payload.count < 126 {
+      frame.append(UInt8(payload.count))
+    } else if payload.count <= UInt16.max {
+      frame.append(126)
+      let length = UInt16(payload.count)
+      frame.append(UInt8(length >> 8))
+      frame.append(UInt8(length & 0xff))
+    } else {
+      frame.append(127)
+      let length = UInt64(payload.count)
+      for shift in stride(from: 56, through: 0, by: -8) {
+        frame.append(UInt8((length >> UInt64(shift)) & 0xff))
+      }
+    }
+    frame.append(payload)
+    connection.send(
+      content: frame,
+      completion: .contentProcessed { [weak self, weak connection] error in
+        guard let self, let connection, error == nil else {
+          connection?.cancel()
+          return
+        }
+        if index + 1 < messages.count {
+          self.sendFrameSequence(on: connection, messages: messages, index: index + 1)
+        } else {
+          self.receiveFrame(on: connection)
+        }
+      })
   }
 
   private func receiveExactly(

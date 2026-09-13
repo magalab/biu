@@ -373,6 +373,7 @@ public struct ContentView: View {
       manifest: workspaceCoordinator.manifest,
       environmentName: environmentName,
       workspaceRoot: workspaceCoordinator.workspaceRoot,
+      proxy: workspaceCoordinator.proxyConfiguration,
       proxyConfigured: workspaceCoordinator.proxyConfiguration != nil,
       workspaceAvailable: workspaceCoordinator.workspaceRoot != nil,
       canSaveFullResponse: requestArtifacts.canSaveCapturedResponse,

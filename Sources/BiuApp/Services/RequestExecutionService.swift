@@ -17,6 +17,7 @@ struct RequestExecutionOutput {
   let cookieRows: [ResponseCookieRow]
   let isTruncated: Bool
   let assertionEvaluations: [AssertionEvaluation]
+  let graphqlErrors: [GraphQLError]
   let fullResponseURL: URL?
 }
 
@@ -38,21 +39,29 @@ struct RequestExecutionService {
       throw BiuError.unsupported(
         "Unsupported request protocol '\(request.protocolName)'")
     }
-    guard requestProtocol == .http else {
+    guard requestProtocol == .http || requestProtocol == .graphql else {
       throw BiuError.unsupported(
         "\(requestProtocol.displayName) requests must be started as a session")
     }
     let keychain = KeychainSecretStore()
     let secretValues = SecretValueCollector()
-    let prepared = try RequestPreparer().prepare(
-      request, environment: environment,
-      secretLookup: { name in
-        guard let manifest, !environmentName.isEmpty else { return nil }
-        return secretValues.lookup(name) {
-          keychain.get(workspaceID: manifest.id, environment: environmentName, name: $0)
-        }
-      },
-      fileBaseURL: workspaceRoot)
+    let secretLookup: VariableResolver.SecretLookup = { name in
+      guard let manifest, !environmentName.isEmpty else { return nil }
+      return secretValues.lookup(name) {
+        keychain.get(workspaceID: manifest.id, environment: environmentName, name: $0)
+      }
+    }
+    let prepared: PreparedRequest
+    if requestProtocol == .graphql {
+      prepared = try GraphQLRequestPreparer().prepare(
+        request, environment: environment, secretLookup: secretLookup,
+        fileBaseURL: workspaceRoot
+      ).request
+    } else {
+      prepared = try RequestPreparer().prepare(
+        request, environment: environment, secretLookup: secretLookup,
+        fileBaseURL: workspaceRoot)
+    }
 
     let snapshot = try SnapshotFactory().make(
       for: request,
@@ -83,6 +92,14 @@ struct RequestExecutionService {
       })
 
     let redactor = Redactor()
+    let graphqlAnalysis =
+      requestProtocol == .graphql ? GraphQLResponseAnalyzer.analyze(result.body) : nil
+    let graphqlErrors =
+      graphqlAnalysis?.errors.map { error in
+        GraphQLError(
+          message: redactor.redact(error.message, secrets: secretValues.values),
+          path: error.path.map { redactor.redact($0, secrets: secretValues.values) })
+      } ?? []
     var response = redactor.redact(
       String(data: result.body, encoding: .utf8) ?? "<binary response>",
       secrets: secretValues.values)
@@ -133,7 +150,7 @@ struct RequestExecutionService {
     )
     .map { $0.redacted(using: redactor, secrets: secretValues.values) }
     let failures = evaluations.filter { !$0.passed }
-    if !failures.isEmpty {
+    if !failures.isEmpty, requestProtocol != .graphql {
       response +=
         "\n\nAssertions:\n"
         + evaluations.map {
@@ -143,14 +160,39 @@ struct RequestExecutionService {
     }
 
     let duration = ResponsePresentationFormatter.duration(result.duration)
-    let statusLabel = (200..<400).contains(result.statusCode) ? "HTTP" : "HTTP failure"
-    let truncated = result.isTruncated ? " · response truncated" : ""
-    let assertionStatus = failures.isEmpty ? "" : " · \(failures.count) assertion failure(s)"
+    let statusLabel: String
+    if requestProtocol == .graphql {
+      if !(200..<400).contains(result.statusCode) {
+        statusLabel = String(localized: "GraphQL HTTP failure")
+      } else if graphqlAnalysis?.isValidResponse == false || graphqlAnalysis == nil {
+        statusLabel = String(localized: "GraphQL invalid response")
+      } else if graphqlAnalysis?.isPartialData == true {
+        statusLabel = String(localized: "GraphQL partial data")
+      } else if !graphqlErrors.isEmpty {
+        statusLabel = String(localized: "GraphQL errors")
+      } else {
+        statusLabel = String(localized: "GraphQL")
+      }
+    } else {
+      statusLabel = (200..<400).contains(result.statusCode) ? "HTTP" : "HTTP failure"
+    }
+    let truncated = result.isTruncated ? String(localized: " · response truncated") : ""
+    let assertionStatus =
+      failures.isEmpty
+      ? ""
+      : String(
+        format: String(localized: " · %lld assertion failure(s)"), Int64(failures.count))
+    let graphqlErrorStatus =
+      graphqlErrors.isEmpty
+      ? ""
+      : String(
+        format: String(localized: " · %lld GraphQL error(s)"),
+        Int64(graphqlErrors.count))
     return RequestExecutionOutput(
       runID: snapshot.runID,
-      protocolName: "HTTP",
+      protocolName: requestProtocol == .graphql ? "GraphQL" : "HTTP",
       status:
-        "\(statusLabel) \(result.statusCode) · \(result.totalBytes) bytes · \(duration)\(truncated)\(assertionStatus)",
+        "\(statusLabel) \(result.statusCode) · \(result.totalBytes) bytes · \(duration)\(truncated)\(assertionStatus)\(graphqlErrorStatus)",
       statusCode: result.statusCode,
       duration: duration,
       byteCount: result.totalBytes,
@@ -163,6 +205,7 @@ struct RequestExecutionService {
       cookieRows: cookieRows,
       isTruncated: result.isTruncated,
       assertionEvaluations: evaluations,
+      graphqlErrors: graphqlErrors,
       fullResponseURL: result.fullResponseURL)
   }
 

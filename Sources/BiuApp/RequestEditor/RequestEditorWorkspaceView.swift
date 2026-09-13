@@ -1,4 +1,5 @@
 import BiuCore
+import Foundation
 import SwiftUI
 
 struct RequestEditorWorkspaceView: View {
@@ -6,6 +7,7 @@ struct RequestEditorWorkspaceView: View {
   @Binding var webSocketSubprotocolsText: String
   @Binding var grpc: GRPCRequestConfiguration
   @Binding var mqtt: MQTTRequestConfiguration
+  @Binding var graphql: GraphQLRequestConfiguration
   @Binding var requestTab: RequestTab
   let request: RequestDocument
   let environment: BiuCore.Environment?
@@ -30,6 +32,8 @@ struct RequestEditorWorkspaceView: View {
   @Binding var isResponseSearchPresented: Bool
   @Binding var responseSearchText: String
   @Binding var captureFullResponse: Bool
+  @State private var graphQLValidationState = false
+  @State private var graphQLOperationKind: GraphQLOperationKind?
 
   let requestProtocol: RequestProtocol
   let method: HTTPMethod
@@ -39,6 +43,10 @@ struct RequestEditorWorkspaceView: View {
   let sseSession: SSESessionService
   let webSocketSession: WebSocketSessionService
   let mqttSession: MQTTSessionService
+  let graphQLSubscriptionSession: GraphQLSubscriptionSessionService
+  let graphQLSchemaSession: GraphQLSchemaSessionService
+  let graphQLCookieJar: () -> CookieJar
+  let proxy: HTTPProxyConfiguration?
   let automaticContentType: String?
   let headerCount: Int
   let variableCount: Int
@@ -56,6 +64,7 @@ struct RequestEditorWorkspaceView: View {
   let responseCookieRows: [ResponseCookieRow]
   let responsePretty: String
   let responseTree: [JSONTreeNode]
+  let responseGraphQLErrors: [GraphQLError]
   let responseRunID: UUID?
   let responseHistory: [RunSummary]
   let responseIsTruncated: Bool
@@ -93,14 +102,119 @@ struct RequestEditorWorkspaceView: View {
 
   private var isGRPC: Bool { requestProtocol == .grpc }
   private var isMQTT: Bool { requestProtocol == .mqtt }
+  private var isGraphQL: Bool { requestProtocol == .graphql }
+  private var isGraphQLSubscription: Bool {
+    isGraphQL && graphQLOperationKind == .subscription
+  }
 
   private var canSendGRPC: Bool {
     guard isGRPC, let callType = grpc.callType else { return true }
     return callType.isSupportedByCurrentClient
   }
 
+  private var canSendGraphQL: Bool {
+    !isGraphQL || graphQLValidationState
+  }
+
+  private func updateGraphQLValidationState() {
+    guard isGraphQL else {
+      graphQLOperationKind = nil
+      graphQLValidationState = true
+      return
+    }
+    guard let document = try? resolvedDocumentForValidation(),
+      (try? graphql.validate()) != nil
+    else {
+      graphQLOperationKind = nil
+      graphQLValidationState = false
+      return
+    }
+    let operation: GraphQLOperationDefinition
+    if graphql.operationName?.contains("{{") == true {
+      guard let resolved = try? resolvedOperationForValidation(),
+        let resolvedOperation = try? document.operation(named: resolved.name)
+      else {
+        graphQLOperationKind = nil
+        graphQLValidationState = false
+        return
+      }
+      operation = resolvedOperation
+    } else {
+      guard let selectedOperation = try? document.operation(named: graphql.operationName) else {
+        graphQLOperationKind = nil
+        graphQLValidationState = false
+        return
+      }
+      operation = selectedOperation
+    }
+    graphQLOperationKind = operation.kind
+    guard let variables = try? resolvedVariablesForValidation(),
+      let data = variables.data(using: .utf8),
+      let object = try? JSONSerialization.jsonObject(with: data),
+      object is [String: Any]
+    else {
+      graphQLValidationState = false
+      return
+    }
+    if let schema = graphQLSchemaSession.schema {
+      let result = GraphQLSchemaValidator().validate(
+        document: document, schema: schema, variablesJSON: variables,
+        variablesOperation: operation)
+      graphQLValidationState = result.isValid
+      return
+    }
+    graphQLValidationState = true
+  }
+
+  private func resolvedDocumentForValidation() throws -> GraphQLExecutableDocument {
+    var requestForValidation = request
+    requestForValidation.graphql = graphql
+    let keychain = KeychainSecretStore()
+    let secretCollector = SecretValueCollector()
+    let secretLookup: VariableResolver.SecretLookup = { name in
+      guard let manifest, !environmentName.isEmpty else { return nil }
+      return secretCollector.lookup(name) {
+        keychain.get(workspaceID: manifest.id, environment: environmentName, name: $0)
+      }
+    }
+    let document = try GraphQLRequestPreparer().resolveDocument(
+      requestForValidation, environment: environment, secretLookup: secretLookup)
+    return try GraphQLRequestPreparer().parseDocument(document)
+  }
+
+  private func resolvedOperationForValidation() throws -> GraphQLOperation {
+    var requestForValidation = request
+    requestForValidation.graphql = graphql
+    let keychain = KeychainSecretStore()
+    let secretCollector = SecretValueCollector()
+    let secretLookup: VariableResolver.SecretLookup = { name in
+      guard let manifest, !environmentName.isEmpty else { return nil }
+      return secretCollector.lookup(name) {
+        keychain.get(workspaceID: manifest.id, environment: environmentName, name: $0)
+      }
+    }
+    return try GraphQLRequestPreparer().resolveOperation(
+      requestForValidation, environment: environment, secretLookup: secretLookup)
+  }
+
+  private func resolvedVariablesForValidation() throws -> String {
+    var requestForValidation = request
+    requestForValidation.graphql = graphql
+    let keychain = KeychainSecretStore()
+    let secretCollector = SecretValueCollector()
+    let secretLookup: VariableResolver.SecretLookup = { name in
+      guard let manifest, !environmentName.isEmpty else { return nil }
+      return secretCollector.lookup(name) {
+        keychain.get(workspaceID: manifest.id, environment: environmentName, name: $0)
+      }
+    }
+    return try GraphQLRequestPreparer().resolveVariables(
+      requestForValidation, environment: environment, secretLookup: secretLookup)
+  }
+
   private var isSendingOrConnected: Bool {
     isSending || sseSession.isActive || webSocketSession.isActive || mqttSession.isActive
+      || graphQLSubscriptionSession.isActive || graphQLSchemaSession.isActive
   }
 
   var body: some View {
@@ -133,13 +247,23 @@ struct RequestEditorWorkspaceView: View {
           onPublish: onMQTTPublish
         )
         .frame(minWidth: 320, idealWidth: 560, maxWidth: .infinity, maxHeight: .infinity)
+      } else if isGraphQLSubscription {
+        GraphQLSubscriptionSessionPanelView(
+          service: graphQLSubscriptionSession, surface: surface, surfaceRaised: surfaceRaised,
+          accent: accent
+        )
+        .frame(minWidth: 320, idealWidth: 560, maxWidth: .infinity, maxHeight: .infinity)
       } else {
         responsePanel
           .frame(minWidth: 320, idealWidth: 560, maxWidth: .infinity, maxHeight: .infinity)
       }
     }
     .background(editorBackground)
+    .onAppear {
+      updateGraphQLValidationState()
+    }
     .onChange(of: requestProtocol) { _, _ in
+      updateGraphQLValidationState()
       if !visibleRequestTabs.contains(requestTab) {
         requestTab = .params
       }
@@ -147,31 +271,61 @@ struct RequestEditorWorkspaceView: View {
         captureFullResponse = false
       }
     }
+    .onChange(of: request.id) { _, _ in
+      updateGraphQLValidationState()
+    }
     .onChange(of: method) { _, _ in
       if !visibleRequestTabs.contains(requestTab) {
         requestTab = .params
       }
     }
+    .onChange(of: graphql.query) { _, _ in
+      updateGraphQLValidationState()
+    }
+    .onChange(of: graphql.variablesJSON) { _, _ in
+      updateGraphQLValidationState()
+    }
+    .onChange(of: graphql.operationName) { _, _ in
+      updateGraphQLValidationState()
+    }
+    .onChange(of: environmentName) { _, _ in
+      updateGraphQLValidationState()
+    }
+    .onChange(of: environment) { _, _ in
+      updateGraphQLValidationState()
+    }
+    .onChange(of: graphQLSchemaSession.statusMessage) { _, _ in
+      updateGraphQLValidationState()
+    }
+    .onChange(of: graphql.schema) { _, _ in
+      updateGraphQLValidationState()
+    }
     .onDisappear {
       securityScopedResourceAccess.releaseAll()
+      graphQLSchemaSession.releaseLocalAccess()
     }
   }
 
   private var requestToolbar: some View {
     RequestToolbarView(
       endpointURL: $endpointURL,
-      isFixedProtocol: isStreaming || isGRPC,
+      isFixedProtocol: isStreaming || isGRPC || isGraphQL,
       fixedProtocolName: requestProtocol == .sse
         ? "SSE"
         : requestProtocol == .websocket
           ? "WebSocket"
-          : isGRPC ? "gRPC" : isMQTT ? "MQTT" : nil,
+          : isGRPC ? "gRPC" : isMQTT ? "MQTT" : isGraphQL ? "GraphQL" : nil,
       method: method,
       environmentName: environmentName,
       isSending: isSendingOrConnected,
-      canSend: canSendGRPC,
+      canSend: canSendGRPC && canSendGraphQL,
+      isGraphQLSubscription: isGraphQLSubscription,
+      invalidRequestHelp: isGRPC && !canSendGRPC
+        ? "This gRPC call type is not supported. Unary, client-streaming and server-streaming calls are supported."
+        : "This request is not valid",
       isConnected: sseSession.state == .connected || webSocketSession.state == .connected
-        || mqttSession.state == .connected || mqttSession.state == .subscribed,
+        || mqttSession.state == .connected || mqttSession.state == .subscribed
+        || graphQLSubscriptionSession.state == .active,
       surface: surface,
       inputSurface: inputSurface,
       onURLChanged: onURLChanged,
@@ -208,14 +362,19 @@ struct RequestEditorWorkspaceView: View {
       method: method,
       grpc: $grpc,
       mqtt: $mqtt,
+      graphql: $graphql,
       webSocketSubprotocolsText: $webSocketSubprotocolsText,
       request: request,
       environment: environment,
       manifest: manifest,
       environmentName: environmentName,
       workspaceRoot: workspaceRoot,
+      proxy: proxy,
       proxyConfigured: proxyConfigured,
       securityScopedResourceAccess: securityScopedResourceAccess,
+      graphQLSubscriptionSession: graphQLSubscriptionSession,
+      graphQLSchemaSession: graphQLSchemaSession,
+      graphQLCookieJar: graphQLCookieJar,
       headers: $headers,
       requestAuth: $requestAuth,
       requestVariableRows: $requestVariableRows,
@@ -264,6 +423,7 @@ struct RequestEditorWorkspaceView: View {
       cookieRows: responseCookieRows,
       prettyResponse: responsePretty,
       responseTree: responseTree,
+      graphqlErrors: responseGraphQLErrors,
       responseIsTruncated: responseIsTruncated,
       mediaPreviewURL: responsePreviewURL,
       fullResponseCaptureSupported: !isGRPC && !isMQTT,

@@ -102,7 +102,7 @@ public struct SnapshotFactory: Sendable {
       url: Self.sanitizeURL(request.url, secretValues: secretValues),
       rpcService: request.grpc?.service,
       rpcMethod: request.grpc?.method,
-      schemaFingerprint: request.grpc?.schemaFingerprint,
+      schemaFingerprint: request.grpc?.schemaFingerprint ?? request.graphql?.schema?.fingerprint,
       environment: environmentName,
       environmentHash: environmentHash,
       resolvedRequest: resolvedRequest,

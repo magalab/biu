@@ -61,9 +61,13 @@ struct ResponsePreviewView: View {
       let displayedContent =
         bodyMode == .pretty && !prettyResponse.isEmpty
         ? prettyResponse
-        : (response.isEmpty ? "Response will appear here" : response)
+        : response
       ScrollView {
-        if isJSON && bodyMode == .pretty && searchText.isEmpty {
+        if response.isEmpty && !(bodyMode == .pretty && !prettyResponse.isEmpty) {
+          Text("Response will appear here")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .foregroundStyle(.secondary)
+        } else if isJSON && bodyMode == .pretty && searchText.isEmpty {
           JSONSyntaxText(text: displayedContent, accent: accent)
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {

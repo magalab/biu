@@ -339,6 +339,7 @@ struct GRPCRequestExecutionService {
         cookieRows: [],
         isTruncated: false,
         assertionEvaluations: assertionEvaluations,
+        graphqlErrors: [],
         fullResponseURL: nil)
     } catch is CancellationError {
       throw CancellationError()

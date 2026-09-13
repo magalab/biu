@@ -45,6 +45,18 @@ public struct EnvironmentSafety: Sendable {
       // Connecting is non-mutating, but an MQTT request may publish automatically after it has
       // subscribed. The session panel applies the same policy to manual publishes.
       return request.mqtt?.publish != nil
+    case .graphql:
+      guard let configuration = request.graphql,
+        let operation = try? GraphQLRequestPreparer().parseDocument(configuration.query)
+          .operation(
+            named: configuration.operationName?.contains("{{") == true
+              ? nil : configuration.operationName)
+      else {
+        // An unparseable GraphQL document is safer to treat as mutating until the editor reports
+        // the validation error and the user fixes it.
+        return true
+      }
+      return operation.kind != .query
     case nil:
       return requiresConfirmation(environmentName: environmentName, method: request.method)
     }

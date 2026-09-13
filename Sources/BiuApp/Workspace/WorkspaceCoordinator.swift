@@ -194,10 +194,14 @@ final class WorkspaceCoordinator {
         ? "New SSE Stream"
         : requestProtocol == .websocket
           ? "New WebSocket"
-          : requestProtocol == .mqtt ? "New MQTT Client" : "New Request",
+          : requestProtocol == .mqtt
+            ? "New MQTT Client"
+            : requestProtocol == .graphql ? "New GraphQL Request" : "New Request",
       url: requestProtocol == .websocket
         ? "wss://example.com"
-        : requestProtocol == .mqtt ? "mqtt://localhost:1883" : "https://example.com",
+        : requestProtocol == .mqtt
+          ? "mqtt://localhost:1883"
+          : requestProtocol == .graphql ? "https://example.com/graphql" : "https://example.com",
       defaultUserAgent: defaultUserAgent, requestProtocol: requestProtocol)
     markLocalMutation()
     try reloadWorkspaceIndex(in: workspaceRoot)

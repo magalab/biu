@@ -298,11 +298,16 @@ struct ContentViewDialogs<Content: View, CommandPalette: View>: View {
   private var confirmationTitle: LocalizedStringKey {
     switch confirmation {
     case .production:
-      return requestProtocol == .grpc
-        ? "Send gRPC call to production?"
-        : requestProtocol == .mqtt
-          ? "Publish MQTT message to production?"
-          : "Send request to production?"
+      if requestProtocol == .grpc {
+        return "Send gRPC call to production?"
+      }
+      if requestProtocol == .mqtt {
+        return "Publish MQTT message to production?"
+      }
+      if requestProtocol == .graphql {
+        return "Send GraphQL mutation to production?"
+      }
+      return "Send request to production?"
     case .mqttPublish:
       return "Publish MQTT message to production?"
     case nil:
@@ -338,6 +343,8 @@ struct ContentViewDialogs<Content: View, CommandPalette: View>: View {
         }
       } else if requestProtocol == .mqtt {
         Text("This MQTT message will be published to the Production environment.")
+      } else if requestProtocol == .graphql {
+        Text("This GraphQL mutation may modify data in the Production environment.")
       } else {
         Text(
           "This is a mutating \(method.rawValue) request targeting the Production environment."

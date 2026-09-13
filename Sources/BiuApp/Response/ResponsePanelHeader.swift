@@ -75,7 +75,7 @@ struct ResponsePanelHeader: View {
           responseTab = tab
         } label: {
           HStack(spacing: 7) {
-            Text(LocalizedStringKey(tab.title(for: protocolName)))
+            tabTitle(tab)
             tabBadge(tab)
           }
           .font(.callout.weight(responseTab == tab ? .semibold : .regular))
@@ -101,6 +101,24 @@ struct ResponsePanelHeader: View {
       Spacer()
     }
     .background(surface)
+  }
+
+  @ViewBuilder
+  private func tabTitle(_ tab: ResponseTab) -> some View {
+    switch tab {
+    case .preview:
+      Text("Preview", bundle: .module)
+    case .headers:
+      if protocolName.caseInsensitiveCompare("gRPC") == .orderedSame {
+        Text("Metadata", bundle: .module)
+      } else {
+        Text("Headers", bundle: .module)
+      }
+    case .cookies:
+      Text("Cookies", bundle: .module)
+    case .tests:
+      Text("Tests", bundle: .module)
+    }
   }
 
   @ViewBuilder

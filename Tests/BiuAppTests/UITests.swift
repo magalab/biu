@@ -13,6 +13,108 @@ final class UITests: XCTestCase {
     _ = view.body
   }
 
+  func testGraphQLRequestEditorAndTabsCanBeConstructed() {
+    let configuration = GraphQLRequestConfiguration(
+      query: "query Viewer { viewer { id } }", variablesJSON: "{}")
+    let view = GraphQLRequestEditorView(
+      configuration: .constant(configuration), accent: .purple, surfaceRaised: .black,
+      request: RequestDocument(
+        name: "GraphQL", protocolName: "graphql", method: .post,
+        url: "https://example.com/graphql", graphql: configuration),
+      environment: nil, manifest: nil, environmentName: "", workspaceRoot: nil,
+      proxy: nil, schemaSession: GraphQLSchemaSessionService(), graphQLCookieJar: { CookieJar() })
+
+    _ = view.body
+    let tabs = RequestTab.visibleTabs(for: .graphql, method: .post)
+    XCTAssertTrue(tabs.contains(.body))
+    XCTAssertTrue(tabs.contains(.auth))
+    XCTAssertTrue(tabs.contains(.variables))
+  }
+
+  func testGraphQLSubscriptionPanelAndSchemaSessionCanBeConstructed() {
+    let session = GraphQLSubscriptionSessionService()
+    let panel = GraphQLSubscriptionSessionPanelView(
+      service: session, surface: .black, surfaceRaised: .gray, accent: .purple)
+
+    _ = panel.body
+    XCTAssertEqual(session.state, .idle)
+    XCTAssertTrue(session.events.isEmpty)
+  }
+
+  func testGraphQLSubscriptionAckWaitHasATimeout() async {
+    let connection = WebSocketConnection(
+      url: URL(string: "wss://example.test/graphql")!,
+      send: { _ in },
+      receive: {
+        try await Task.sleep(for: .seconds(1))
+        return .text("{}")
+      },
+      ping: { WebSocketPingResult(latency: 0) },
+      close: { _, _ in },
+      cancel: {})
+
+    do {
+      _ = try await GraphQLSubscriptionSessionService.receiveWithTimeout(
+        from: connection, timeout: 0.01)
+      XCTFail("Expected the connection acknowledgement wait to time out")
+    } catch let error as BiuError {
+      XCTAssertEqual(error.category, .timeout)
+    } catch {
+      XCTFail("Unexpected error: \(error)")
+    }
+  }
+
+  func testGraphQLSchemaLocalPathRequiresWorkspace() {
+    let schemaURL = URL(fileURLWithPath: "/tmp/schema.graphql")
+    XCTAssertNil(GraphQLSchemaSessionService.localPath(for: schemaURL, workspaceRoot: nil))
+
+    let workspaceRoot = URL(fileURLWithPath: "/tmp/biu-workspace")
+    XCTAssertEqual(
+      GraphQLSchemaSessionService.localPath(
+        for: workspaceRoot.appendingPathComponent("schema.graphql"),
+        workspaceRoot: workspaceRoot),
+      "schema.graphql")
+  }
+
+  func testGraphQLSchemaSessionLoadsWorkspaceRelativeSDLWithoutSecurityScope() async throws {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("biu-graphql-schema-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    try Data("type Query { viewer: String }".utf8)
+      .write(to: root.appendingPathComponent("schema.graphql"))
+
+    let service = GraphQLSchemaSessionService()
+    service.loadLocal(
+      from: root.appendingPathComponent("schema.graphql"), workspaceRoot: root, endpoint: nil)
+
+    for _ in 0..<100 where service.isLoading {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+
+    XCTAssertFalse(service.isLoading)
+    XCTAssertEqual(service.loadedPath, "schema.graphql")
+    XCTAssertEqual(service.schema?.queryTypeName, "Query")
+    XCTAssertFalse(service.diagnostics.contains { $0.severity == .error })
+  }
+
+  func testGraphQLDraftRoundTripPreservesDedicatedConfiguration() throws {
+    let request = RequestDocument(
+      name: "GraphQL", protocolName: "graphql", method: .post,
+      url: "https://example.com/graphql",
+      graphql: GraphQLRequestConfiguration(
+        query: "mutation Update { update { id } }", variablesJSON: "{}",
+        operationName: "Update"))
+    let draft = RequestDraftState()
+
+    try draft.apply(request, defaultUserAgent: BiuProductInfo.defaultUserAgent)
+
+    XCTAssertEqual(draft.requestProtocol, .graphql)
+    XCTAssertEqual(draft.method, .post)
+    XCTAssertEqual(draft.currentRequest().graphql, request.graphql)
+    XCTAssertEqual(draft.currentRequest().body, .none)
+  }
+
   func testGRPCLocalSchemaWatchIdentifierTracksWorkspaceButIgnoresPathOrdering() {
     let firstWorkspace = URL(fileURLWithPath: "/tmp/biu-workspace-a")
     let secondWorkspace = URL(fileURLWithPath: "/tmp/biu-workspace-b")
@@ -340,8 +442,8 @@ final class UITests: XCTestCase {
 
   func testGRPCResponseTabsExposePreviewMetadataAndTests() {
     XCTAssertEqual(ResponseTab.visibleTabs(for: "gRPC"), [.preview, .headers, .tests])
-    XCTAssertEqual(ResponseTab.headers.title(for: "gRPC"), "Metadata")
     XCTAssertEqual(ResponseTab.visibleTabs(for: "HTTP"), ResponseTab.allCases)
+    XCTAssertEqual(ResponseTab.headers.rawValue, "Headers")
   }
 
   func testNonHTTPRequestAuthIsNotKeptInDraft() throws {

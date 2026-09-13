@@ -1,6 +1,6 @@
 # Biu
 
-Biu is a native, local-first API client for macOS, with REST, SSE, WebSocket, gRPC, and MQTT
+Biu is a native, local-first API client for macOS, with REST, GraphQL, SSE, WebSocket, gRPC, and MQTT
 support. Requests, collections, and environments are stored as ordinary files so a workspace can
 be inspected, backed up, and versioned with Git.
 
@@ -16,6 +16,8 @@ be inspected, backed up, and versioned with Git.
 - SSE event sessions with reconnect, bounded buffering, and connection metadata
 - WebSocket sessions with text/binary frames, subprotocols, close metadata, and ping/pong
 - gRPC unary, client-streaming, and server-streaming calls with local proto files or server reflection
+- GraphQL query/mutation over HTTP, SDL or endpoint introspection schema diagnostics, completion metadata,
+  and one-operation `graphql-transport-ws` subscriptions with bounded redacted events
 - MQTT 3.1.1/5.0 sessions over TCP/TLS, WebSocket/WSS, and MQTT-over-QUIC endpoints with subscriptions, publish, custom CA,
   mTLS via Keychain references, bounded opt-in reconnect with optional in-memory publish queue,
   per-message assertions, filtering, and CSV/JSON export

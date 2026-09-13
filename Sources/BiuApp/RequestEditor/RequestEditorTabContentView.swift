@@ -11,14 +11,19 @@ struct RequestEditorTabContentView: View {
   let method: HTTPMethod
   @Binding var grpc: GRPCRequestConfiguration
   @Binding var mqtt: MQTTRequestConfiguration
+  @Binding var graphql: GraphQLRequestConfiguration
   @Binding var webSocketSubprotocolsText: String
   let request: RequestDocument
   let environment: BiuCore.Environment?
   let manifest: WorkspaceManifest?
   let environmentName: String
   let workspaceRoot: URL?
+  let proxy: HTTPProxyConfiguration?
   let proxyConfigured: Bool
   let securityScopedResourceAccess: GRPCSecurityScopedResourceAccess
+  let graphQLSubscriptionSession: GraphQLSubscriptionSessionService
+  let graphQLSchemaSession: GraphQLSchemaSessionService
+  let graphQLCookieJar: () -> CookieJar
   @Binding var headers: [HeaderField]
   @Binding var requestAuth: AuthDefinition
   @Binding var requestVariableRows: [VariableRow]
@@ -81,6 +86,8 @@ struct RequestEditorTabContentView: View {
         grpcMessageEditor
       } else if requestProtocol == .mqtt {
         mqttPublishEditor
+      } else if requestProtocol == .graphql {
+        graphqlEditor
       } else if !isBodyTabEnabled {
         disabledBodyView(
           icon: "arrow.right.circle",
@@ -176,6 +183,9 @@ struct RequestEditorTabContentView: View {
     case .mqtt:
       return
         "Saved with this request. Use {{name}} in the endpoint, connection settings, topics, or payload."
+    case .graphql:
+      return
+        "Saved with this request. Use {{name}} in the endpoint, query, variables, headers, or assertions."
     }
   }
 
@@ -211,6 +221,20 @@ struct RequestEditorTabContentView: View {
   private var mqttPublishEditor: some View {
     MQTTPublishEditorView(
       publish: $mqtt.publish, surface: surface, accent: accent)
+  }
+
+  private var graphqlEditor: some View {
+    ScrollView(.vertical) {
+      GraphQLRequestEditorView(
+        configuration: $graphql, accent: accent, surfaceRaised: surfaceRaised,
+        request: request, environment: environment, manifest: manifest,
+        environmentName: environmentName, workspaceRoot: workspaceRoot, proxy: proxy,
+        schemaSession: graphQLSchemaSession, graphQLCookieJar: graphQLCookieJar
+      )
+      .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+    .scrollIndicators(.automatic)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
   }
 
   private var authEditor: some View {

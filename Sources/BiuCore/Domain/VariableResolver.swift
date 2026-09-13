@@ -164,7 +164,7 @@ public struct RequestPreparer: Sendable {
     _ request: RequestDocument, environment: Environment? = nil,
     workspaceDefaults: [String: String] = [:], runtimeOverrides: [String: String] = [:],
     secretLookup: @escaping VariableResolver.SecretLookup = { _ in nil },
-    fileBaseURL: URL? = nil
+    fileBaseURL: URL? = nil, includeAuthentication: Bool = false
   ) throws -> PreparedRequest {
     guard let requestProtocol = request.requestProtocol, requestProtocol == .websocket else {
       throw BiuError.validation("Request protocol is not WebSocket")
@@ -178,7 +178,7 @@ public struct RequestPreparer: Sendable {
     var prepared = try prepare(
       request, environment: environment, workspaceDefaults: workspaceDefaults,
       runtimeOverrides: runtimeOverrides, secretLookup: secretLookup, fileBaseURL: fileBaseURL,
-      includeAuthentication: false)
+      includeAuthentication: includeAuthentication)
     guard let scheme = prepared.url.scheme?.lowercased(), scheme == "ws" || scheme == "wss" else {
       throw BiuError.validation("WebSocket URL must use ws:// or wss://")
     }

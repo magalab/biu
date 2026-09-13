@@ -45,9 +45,11 @@ struct RequestEditorContainerView: View {
   let manifest: WorkspaceManifest?
   let environmentName: String
   let workspaceRoot: URL?
+  let proxy: HTTPProxyConfiguration?
   let proxyConfigured: Bool
   let workspaceAvailable: Bool
   let canSaveFullResponse: Bool
+  let graphQLCookieJar: () -> CookieJar
   let style: RequestEditorStyle
   let actions: RequestEditorActions
 
@@ -61,6 +63,7 @@ struct RequestEditorContainerView: View {
     manifest: WorkspaceManifest?,
     environmentName: String,
     workspaceRoot: URL?,
+    proxy: HTTPProxyConfiguration?,
     proxyConfigured: Bool,
     workspaceAvailable: Bool,
     canSaveFullResponse: Bool,
@@ -76,9 +79,15 @@ struct RequestEditorContainerView: View {
     self.manifest = manifest
     self.environmentName = environmentName
     self.workspaceRoot = workspaceRoot
+    self.proxy = proxy
     self.proxyConfigured = proxyConfigured
     self.workspaceAvailable = workspaceAvailable
     self.canSaveFullResponse = canSaveFullResponse
+    let sessionCoordinator = session
+    self.graphQLCookieJar = {
+      sessionCoordinator.cookieJar(
+        environmentName: environmentName, manifest: manifest, workspaceRoot: workspaceRoot)
+    }
     self.style = style
     self.actions = actions
   }
@@ -89,6 +98,7 @@ struct RequestEditorContainerView: View {
       webSocketSubprotocolsText: $draft.webSocketSubprotocolsText,
       grpc: $draft.grpc,
       mqtt: $draft.mqtt,
+      graphql: $draft.graphql,
       requestTab: $requestTab,
       request: request,
       environment: environment,
@@ -121,6 +131,10 @@ struct RequestEditorContainerView: View {
       sseSession: session.sseSession,
       webSocketSession: session.webSocketSession,
       mqttSession: session.mqttSession,
+      graphQLSubscriptionSession: session.graphQLSubscriptionSession,
+      graphQLSchemaSession: session.graphQLSchemaSession,
+      graphQLCookieJar: graphQLCookieJar,
+      proxy: proxy,
       automaticContentType: draft.automaticContentType,
       headerCount: headerCount,
       variableCount: draft.requestVariableRows.count,
@@ -138,6 +152,7 @@ struct RequestEditorContainerView: View {
       responseCookieRows: response.cookieRows,
       responsePretty: response.prettyBody,
       responseTree: response.tree,
+      responseGraphQLErrors: response.graphqlErrors,
       responseRunID: response.runID,
       responseHistory: session.responseHistory,
       responseIsTruncated: response.isTruncated,

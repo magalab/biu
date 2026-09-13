@@ -4,7 +4,7 @@ import SwiftUI
 
 enum ResponseTab: String, CaseIterable {
   case preview = "Preview"
-  case headers = "Response Headers"
+  case headers = "Headers"
   case cookies = "Cookies"
   case tests = "Tests"
 
@@ -12,13 +12,6 @@ enum ResponseTab: String, CaseIterable {
     protocolName.caseInsensitiveCompare("gRPC") == .orderedSame
       ? [.preview, .headers, .tests]
       : allCases
-  }
-
-  func title(for protocolName: String) -> String {
-    if self == .headers && protocolName.caseInsensitiveCompare("gRPC") == .orderedSame {
-      return "Metadata"
-    }
-    return rawValue
   }
 }
 
@@ -53,6 +46,7 @@ struct ResponsePanelView: View {
   let cookieRows: [ResponseCookieRow]
   let prettyResponse: String
   let responseTree: [JSONTreeNode]
+  let graphqlErrors: [GraphQLError]
   let responseIsTruncated: Bool
   let mediaPreviewURL: URL?
   let fullResponseCaptureSupported: Bool
@@ -275,20 +269,25 @@ struct ResponsePanelView: View {
 
   @ViewBuilder
   private var previewContent: some View {
-    ResponsePreviewView(
-      accent: accent,
-      response: response,
-      bodyData: bodyData,
-      prettyResponse: prettyResponse,
-      responseTree: responseTree,
-      responseIsTruncated: responseIsTruncated,
-      mediaPreviewURL: mediaPreviewURL,
-      isJSON: isJSON,
-      isImage: isImage,
-      isAudio: isAudio,
-      isVideo: isVideo,
-      bodyMode: effectiveBodyMode,
-      searchText: searchText)
+    VStack(spacing: 0) {
+      if protocolName.caseInsensitiveCompare("GraphQL") == .orderedSame, !graphqlErrors.isEmpty {
+        GraphQLErrorsSummaryView(errors: graphqlErrors)
+      }
+      ResponsePreviewView(
+        accent: accent,
+        response: response,
+        bodyData: bodyData,
+        prettyResponse: prettyResponse,
+        responseTree: responseTree,
+        responseIsTruncated: responseIsTruncated,
+        mediaPreviewURL: mediaPreviewURL,
+        isJSON: isJSON,
+        isImage: isImage,
+        isAudio: isAudio,
+        isVideo: isVideo,
+        bodyMode: effectiveBodyMode,
+        searchText: searchText)
+    }
   }
 
   private var effectiveBodyMode: ResponseBodyMode {
@@ -315,4 +314,32 @@ struct ResponsePanelView: View {
     }
   }
 
+}
+
+private struct GraphQLErrorsSummaryView: View {
+  let errors: [GraphQLError]
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Label("GraphQL errors", systemImage: "exclamationmark.triangle.fill")
+        .font(.headline)
+        .foregroundStyle(.orange)
+      ForEach(errors.indices, id: \.self) { index in
+        let error = errors[index]
+        VStack(alignment: .leading, spacing: 2) {
+          Text(error.message)
+          if let path = error.path, !path.isEmpty {
+            Text("Path: \(path)")
+              .font(.caption)
+              .foregroundStyle(.secondary)
+          }
+        }
+        .textSelection(.enabled)
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.horizontal, 16)
+    .padding(.vertical, 12)
+    .background(Color.orange.opacity(0.08))
+  }
 }

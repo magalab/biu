@@ -23,6 +23,7 @@ struct RequestEditorSnapshot {
   let webSocketSubprotocols: [String]
   let grpc: GRPCRequestConfiguration?
   let mqtt: MQTTRequestConfiguration?
+  let graphql: GraphQLRequestConfiguration?
 }
 
 enum RequestDocumentMapper {
@@ -51,7 +52,9 @@ enum RequestDocumentMapper {
     }
 
     let body = bodySnapshot(request.body)
-    let auth = request.requestProtocol == .http ? request.auth : AuthDefinition()
+    let auth =
+      request.requestProtocol == .http || request.requestProtocol == .graphql
+      ? request.auth : AuthDefinition()
     return RequestEditorSnapshot(
       id: request.id, name: request.name, protocolName: request.protocolName,
       method: request.method, url: request.url,
@@ -63,7 +66,7 @@ enum RequestDocumentMapper {
       jsonBuilderItems: body.jsonBuilderItems,
       jsonBuilderSupported: body.jsonBuilderSupported,
       webSocketSubprotocols: request.webSocketSubprotocols,
-      grpc: request.grpc, mqtt: request.mqtt)
+      grpc: request.grpc, mqtt: request.mqtt, graphql: request.graphql)
   }
 
   static func document(
@@ -84,7 +87,7 @@ enum RequestDocumentMapper {
     jsonBuilderSupported: Bool,
     variables: [String: String], assertions: [Assertion],
     webSocketSubprotocols: [String], grpc: GRPCRequestConfiguration?,
-    mqtt: MQTTRequestConfiguration? = nil
+    mqtt: MQTTRequestConfiguration? = nil, graphql: GraphQLRequestConfiguration? = nil
   ) -> RequestDocument {
     let body: RequestBody
     switch bodyMode {
@@ -105,12 +108,14 @@ enum RequestDocumentMapper {
       ? headers.filter { !RequestHeaderDefaults.isAccept($0.name) }
       : headers
     let persistedAuth =
-      protocolName.lowercased() == RequestProtocol.http.rawValue ? auth : AuthDefinition()
+      protocolName.lowercased() == RequestProtocol.http.rawValue
+        || protocolName.lowercased() == RequestProtocol.graphql.rawValue
+      ? auth : AuthDefinition()
     return RequestDocument(
       id: id, name: name, protocolName: protocolName, method: method, url: url,
       queryParameters: queryParameters, headers: persistedHeaders, auth: persistedAuth, body: body,
       variables: variables, assertions: assertions,
-      webSocketSubprotocols: webSocketSubprotocols, grpc: grpc, mqtt: mqtt)
+      webSocketSubprotocols: webSocketSubprotocols, grpc: grpc, mqtt: mqtt, graphql: graphql)
   }
 
   private static func bodySnapshot(_ body: RequestBody) -> (

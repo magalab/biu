@@ -12,6 +12,7 @@ final class RequestDraftState {
   var requestProtocol: RequestProtocol = .http
   var grpc = GRPCRequestConfiguration()
   var mqtt = MQTTRequestConfiguration()
+  var graphql = GraphQLRequestConfiguration()
   var webSocketSubprotocolsText = ""
   var method = HTTPMethod.get
   var requestID = BiuID.uuidv7()
@@ -89,6 +90,7 @@ final class RequestDraftState {
     webSocketSubprotocolsText = snapshot.webSocketSubprotocols.joined(separator: ", ")
     grpc = snapshot.grpc ?? GRPCRequestConfiguration()
     mqtt = snapshot.mqtt ?? MQTTRequestConfiguration()
+    graphql = snapshot.graphql ?? GraphQLRequestConfiguration()
     if loadedProtocol == .grpc {
       guard let grpcConfiguration = snapshot.grpc else {
         throw BiuError.validation("gRPC request must contain a gRPC configuration")
@@ -126,6 +128,13 @@ final class RequestDraftState {
       queryDocument = snapshot.queryDocument
       queryParameters = snapshot.queryParameters
       clearBody()
+    } else if loadedProtocol == .graphql {
+      guard let graphqlConfiguration = snapshot.graphql else {
+        throw BiuError.validation("GraphQL request must contain a GraphQL configuration")
+      }
+      graphql = graphqlConfiguration
+      method = .post
+      clearBody()
     }
     grpcSecurityScopedResourceAccess.reconcile(
       paths: requestProtocol == .grpc
@@ -154,7 +163,8 @@ final class RequestDraftState {
       variables: variableValues(from: requestVariableRows), assertions: requestAssertions,
       webSocketSubprotocols: parsedWebSocketSubprotocols,
       grpc: requestProtocol == .grpc ? grpcForCurrentRequest() : nil,
-      mqtt: requestProtocol == .mqtt ? mqtt : nil)
+      mqtt: requestProtocol == .mqtt ? mqtt : nil,
+      graphql: requestProtocol == .graphql ? graphql : nil)
   }
 
   func signature(for request: RequestDocument) -> String {

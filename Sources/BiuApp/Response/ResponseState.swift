@@ -19,6 +19,7 @@ final class ResponseState {
   var previewURL: URL?
   var previewUsesFullResponseSpool = false
   var assertionEvaluations: [AssertionEvaluation] = []
+  var graphqlErrors: [GraphQLError] = []
   var statusCode: Int?
   var duration = ""
   var byteCount = 0
@@ -46,6 +47,7 @@ final class ResponseState {
     cookieRows = []
     isTruncated = false
     assertionEvaluations = []
+    graphqlErrors = []
     statusCode = nil
     duration = ""
     byteCount = 0
@@ -76,6 +78,7 @@ final class ResponseState {
     cookieRows = output.cookieRows
     isTruncated = output.isTruncated
     assertionEvaluations = output.assertionEvaluations
+    graphqlErrors = output.graphqlErrors
     fullResponseURL = output.fullResponseURL
     bodyMode = output.prettyResponse.isEmpty ? .raw : .pretty
     clearStreamingAccumulator()
@@ -147,6 +150,7 @@ final class ResponseState {
     cookieRows = []
     isTruncated = false
     assertionEvaluations = []
+    graphqlErrors = []
     statusCode = nil
     duration = ""
     byteCount = 0

@@ -68,6 +68,8 @@ public struct WorkspaceStore: Sendable {
       requestURL = "http://localhost:50051"
     case .mqtt where url == "https://example.com":
       requestURL = "mqtt://localhost:1883"
+    case .graphql where url == "https://example.com":
+      requestURL = "https://example.com/graphql"
     default:
       requestURL = url
     }
@@ -76,16 +78,18 @@ public struct WorkspaceStore: Sendable {
       ? GRPCRequestConfiguration(endpoint: requestURL)
       : nil
     let mqtt = requestProtocol == .mqtt ? MQTTRequestConfiguration() : nil
+    let graphql = requestProtocol == .graphql ? GraphQLRequestConfiguration() : nil
     let headers =
       requestProtocol == .grpc || requestProtocol == .mqtt
       ? []
       : [HeaderField(name: "User-Agent", value: defaultUserAgent)]
+    let method = requestProtocol == .graphql ? HTTPMethod.post : .get
     return try createRequest(
       in: root,
       collection: collection,
       document: RequestDocument(
-        name: name, protocolName: requestProtocol.rawValue, url: requestURL,
-        headers: headers, grpc: grpc, mqtt: mqtt))
+        name: name, protocolName: requestProtocol.rawValue, method: method, url: requestURL,
+        headers: headers, grpc: grpc, mqtt: mqtt, graphql: graphql))
   }
 
   public func createRequest(
@@ -383,6 +387,28 @@ public struct WorkspaceStore: Sendable {
       throw BiuError.unsupported(
         "Unsupported request protocol '\(protocolName)' in \(url.lastPathComponent)")
     }
+    let hasGraphQLSection =
+      reader.sections.keys.contains {
+        $0 == "graphql" || $0.hasPrefix("graphql.")
+      } || reader.arrays.keys.contains { $0 == "graphql" || $0.hasPrefix("graphql.") }
+    guard requestProtocol == .graphql || !hasGraphQLSection else {
+      throw BiuError.validation(
+        "\(requestProtocol.displayName) requests cannot contain GraphQL configuration tables")
+    }
+    if requestProtocol == .graphql {
+      let hasIncompatibleGRPCSection =
+        reader.sections.keys.contains {
+          $0 == "grpc" || $0.hasPrefix("grpc.")
+        } || reader.arrays.keys.contains { $0 == "grpc" || $0.hasPrefix("grpc.") }
+      let hasIncompatibleMQTTSection =
+        reader.sections.keys.contains {
+          $0 == "mqtt" || $0.hasPrefix("mqtt.")
+        } || reader.arrays.keys.contains { $0 == "mqtt" || $0.hasPrefix("mqtt.") }
+      guard !hasIncompatibleGRPCSection, !hasIncompatibleMQTTSection else {
+        throw BiuError.validation(
+          "GraphQL requests cannot contain gRPC or MQTT configuration tables")
+      }
+    }
     guard let requestID = reader.uuid("id") else {
       throw BiuError.validation("Request must contain a valid id: \(url.lastPathComponent)")
     }
@@ -549,6 +575,30 @@ public struct WorkspaceStore: Sendable {
     } else {
       grpc = nil
     }
+    let graphql: GraphQLRequestConfiguration?
+    if requestProtocol == .graphql {
+      guard method == .post else {
+        throw BiuError.validation("GraphQL requests must use POST")
+      }
+      guard case .none = body else {
+        throw BiuError.validation("GraphQL requests cannot contain a generic HTTP body")
+      }
+      let graphqlTable = reader.table("graphql")
+      guard let query = graphqlTable["query"] else {
+        throw BiuError.validation("GraphQL request must contain a valid graphql table")
+      }
+      let configuration = GraphQLRequestConfiguration(
+        query: query,
+        variablesJSON: graphqlTable["variables_json"] ?? "{}",
+        operationName: graphqlTable["operation_name"],
+        schema: try Self.graphQLSchemaConfiguration(from: graphqlTable),
+        subscriptionURL: graphqlTable["subscription_url"],
+        connectionInitPayloadJSON: graphqlTable["connection_init_payload_json"])
+      try configuration.validate()
+      graphql = configuration
+    } else {
+      graphql = nil
+    }
     let mqtt: MQTTRequestConfiguration?
     if requestProtocol == .mqtt {
       guard headers.isEmpty else {
@@ -666,7 +716,8 @@ public struct WorkspaceStore: Sendable {
       queryParameters: queryParameters, headers: headers, auth: auth, body: body,
       variables: reader.table("variables"),
       assertions: assertions,
-      webSocketSubprotocols: reader.stringArray("websocket_subprotocols"), grpc: grpc, mqtt: mqtt
+      webSocketSubprotocols: reader.stringArray("websocket_subprotocols"), grpc: grpc, mqtt: mqtt,
+      graphql: graphql
     )
   }
 
@@ -807,6 +858,32 @@ public struct WorkspaceStore: Sendable {
           "qos = \(publish.qos.rawValue)", "retain = \(publish.retain)", "",
         ]
       }
+    }
+    if request.requestProtocol == .graphql, let graphql = request.graphql {
+      lines += [
+        "[graphql]",
+        "query = \"\(escape(graphql.query))\"",
+        "variables_json = \"\(escape(graphql.variablesJSON))\"",
+      ]
+      if let operationName = graphql.operationName, !operationName.isEmpty {
+        lines.append("operation_name = \"\(escape(operationName))\"")
+      }
+      if let schema = graphql.schema {
+        lines.append("schema_kind = \"\(schema.kind.rawValue)\"")
+        if let path = schema.path, !path.isEmpty {
+          lines.append("schema_path = \"\(escape(path))\"")
+        }
+        if let fingerprint = schema.fingerprint, !fingerprint.isEmpty {
+          lines.append("schema_fingerprint = \"\(escape(fingerprint))\"")
+        }
+      }
+      if let subscriptionURL = graphql.subscriptionURL, !subscriptionURL.isEmpty {
+        lines.append("subscription_url = \"\(escape(subscriptionURL))\"")
+      }
+      if let payload = graphql.connectionInitPayloadJSON, !payload.isEmpty {
+        lines.append("connection_init_payload_json = \"\(escape(payload))\"")
+      }
+      lines.append("")
     }
     for parameter in request.queryParameters {
       lines += [
@@ -968,7 +1045,41 @@ public struct WorkspaceStore: Sendable {
       }
       return mqtt
     }
+    redacted.graphql = request.graphql.map { graphql in
+      var graphql = graphql
+      graphql.query = Redactor().redact(graphql.query)
+      graphql.variablesJSON = "<redacted>"
+      graphql.operationName = graphql.operationName.map { Redactor().redact($0) }
+      graphql.schema = graphql.schema.map { schema in
+        var schema = schema
+        schema.path = schema.path.map { Redactor().redact($0) }
+        return schema
+      }
+      graphql.subscriptionURL = graphql.subscriptionURL.map { Redactor().redactURL($0) }
+      graphql.connectionInitPayloadJSON = graphql.connectionInitPayloadJSON.map { _ in "<redacted>"
+      }
+      return graphql
+    }
     return redacted
+  }
+
+  private static func graphQLSchemaConfiguration(from table: [String: String]) throws
+    -> GraphQLSchemaConfiguration?
+  {
+    let hasSchemaConfiguration =
+      table["schema_kind"] != nil || table["schema_path"] != nil
+      || table["schema_fingerprint"] != nil
+    guard hasSchemaConfiguration else { return nil }
+    guard let rawKind = table["schema_kind"] else {
+      throw BiuError.validation("GraphQL schema configuration must contain schema_kind")
+    }
+    guard let kind = GraphQLSchemaKind(rawValue: rawKind) else {
+      throw BiuError.unsupported("Unsupported GraphQL schema kind '\(rawKind)'")
+    }
+    let configuration = GraphQLSchemaConfiguration(
+      kind: kind, path: table["schema_path"], fingerprint: table["schema_fingerprint"])
+    try configuration.validate()
+    return configuration
   }
 
   private func redactedBody(_ body: RequestBody) -> RequestBody {

@@ -54,6 +54,12 @@ struct RequestCreationActions: View {
       }
 
       Button {
+        onCreate(.graphql)
+      } label: {
+        Label("GraphQL", systemImage: "point.3.connected.trianglepath.dotted")
+      }
+
+      Button {
         onCreate(.mqtt)
       } label: {
         Label("MQTT", systemImage: "antenna.radiowaves.left.and.right")
