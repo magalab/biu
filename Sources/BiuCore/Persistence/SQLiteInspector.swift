@@ -980,21 +980,27 @@ public enum SQLiteInspectorService {
     stagingDirectoryURL: URL? = nil
   ) throws -> SQLiteInspectorSession {
     do {
-      let metadata = try database.read { db in
+      let metadata:
         (
-          tableCount: try Int.fetchOne(
-            db,
-            sql:
-              "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
-          ) ?? 0,
-          journalMode: try String.fetchOne(db, sql: "PRAGMA journal_mode") ?? "",
-          encoding: try String.fetchOne(db, sql: "PRAGMA encoding") ?? "",
-          pageSize: try Int.fetchOne(db, sql: "PRAGMA page_size") ?? 0,
-          pageCount: try Int.fetchOne(db, sql: "PRAGMA page_count") ?? 0,
-          freelistCount: try Int.fetchOne(db, sql: "PRAGMA freelist_count") ?? 0,
-          userVersion: try Int.fetchOne(db, sql: "PRAGMA user_version") ?? 0
-        )
-      }
+          tableCount: Int, journalMode: String, encoding: String, pageSize: Int, pageCount: Int,
+          freelistCount: Int, userVersion: Int
+        ) = try database.read { db in
+          let tableCount =
+            try Int.fetchOne(
+              db,
+              sql:
+                "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+            ) ?? 0
+          let journalMode = try String.fetchOne(db, sql: "PRAGMA journal_mode") ?? ""
+          let encoding = try String.fetchOne(db, sql: "PRAGMA encoding") ?? ""
+          let pageSize = try Int.fetchOne(db, sql: "PRAGMA page_size") ?? 0
+          let pageCount = try Int.fetchOne(db, sql: "PRAGMA page_count") ?? 0
+          let freelistCount = try Int.fetchOne(db, sql: "PRAGMA freelist_count") ?? 0
+          let userVersion = try Int.fetchOne(db, sql: "PRAGMA user_version") ?? 0
+          return (
+            tableCount, journalMode, encoding, pageSize, pageCount, freelistCount, userVersion
+          )
+        }
       let hasWAL =
         sourceHasWAL ?? (metadata.journalMode.caseInsensitiveCompare("wal") == .orderedSame)
       let fileSize =
