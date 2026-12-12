@@ -19,6 +19,7 @@ jobs:
     runs-on: macos-15
     outputs:
       version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
 
     steps:
       - uses: actions/checkout@v7
@@ -37,8 +38,19 @@ jobs:
           else
             version="0.0.0-dev.${GITHUB_SHA::7}"
           fi
+          prerelease="false"
+          if [[ "${version}" == *-* ]]; then
+            prerelease="true"
+          fi
           echo "version=${version}" >> "${GITHUB_OUTPUT}"
-          echo "Building version ${version}"
+          echo "prerelease=${prerelease}" >> "${GITHUB_OUTPUT}"
+          echo "Building version ${version} (prerelease=${prerelease})"
+
+      - name: Lint, secret scan, and test
+        run: |
+          Scripts/swift.sh lint
+          Scripts/secret-scan.sh
+          swift test
 
       - name: Build Biu DMG
         run: |
@@ -80,13 +92,14 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           files: artifacts/*.dmg
+          prerelease: ${{ needs.build.outputs.prerelease == 'true' }}
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   homebrew:
     name: Update Homebrew Tap
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' && needs.build.outputs.prerelease != 'true'
     needs: [build, release]
     runs-on: ubuntu-latest
 
@@ -139,10 +152,11 @@ jobs:
 
             url "https://github.com/magalab/biu/releases/download/v#{version}/Biu_#{version}_arm64.dmg"
             name "Biu"
-            desc "Native, local-first REST client"
+            desc "Native, local-first API client for HTTP, GraphQL, gRPC, WebSocket, SSE, and MQTT"
             homepage "https://github.com/magalab/biu"
 
             depends_on macos: :sequoia
+            depends_on arch: :arm64
 
             app "Biu.app"
           end

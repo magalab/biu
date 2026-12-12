@@ -378,4 +378,10 @@ final class DeveloperToolsTests: XCTestCase {
         .unsupported("The HAR file exceeds the 50 MiB limit."))
     }
   }
+
+  func testTimeInspectionRejectsNonFiniteAndOutOfRangeValues() {
+    XCTAssertThrowsError(try TimeAndIDDeveloperTools.inspect("inf"))
+    XCTAssertThrowsError(try TimeAndIDDeveloperTools.inspect("nan"))
+    XCTAssertThrowsError(try TimeAndIDDeveloperTools.inspect("1e25"))
+  }
 }

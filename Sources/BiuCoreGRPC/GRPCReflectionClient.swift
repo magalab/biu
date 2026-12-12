@@ -252,26 +252,7 @@ public struct GRPCReflectionClient: Sendable {
   }
 
   private func makeMetadata(_ fields: [GRPCMetadataField]) throws -> Metadata {
-    var metadata = Metadata()
-    for field in fields where field.enabled {
-      do {
-        try GRPCRequestConfiguration.validateMetadataName(field.name, isBinary: field.isBinary)
-      } catch {
-        throw GRPCClientError.invalidMetadata(error.localizedDescription)
-      }
-      if field.isBinary {
-        guard let data = Data(base64Encoded: field.value) else {
-          throw GRPCClientError.invalidMetadata("Binary metadata value must be base64")
-        }
-        metadata.addBinary(Array(data), forKey: field.name)
-      } else {
-        guard !field.value.contains("\r"), !field.value.contains("\n") else {
-          throw GRPCClientError.invalidMetadata("Metadata values cannot contain newlines")
-        }
-        metadata.addString(field.value, forKey: field.name)
-      }
-    }
-    return metadata
+    try GRPCMetadataBuilder.makeMetadata(fields)
   }
 }
 

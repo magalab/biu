@@ -22,16 +22,20 @@ public actor WorkspaceFileWatcher {
     self.root = root.standardizedFileURL
   }
 
+  deinit {
+    task?.cancel()
+  }
+
   public func start(
     intervalNanoseconds: UInt64 = 500_000_000,
     onChange: @escaping @Sendable (WorkspaceChange) -> Void
   ) {
     task?.cancel()
     fingerprints = snapshot()
-    let root = self
-    task = Task {
+    task = Task { [weak self] in
       while !Task.isCancelled {
-        let changes = await root.poll()
+        guard let self else { return }
+        let changes = await self.poll()
         for change in changes { onChange(change) }
         do {
           try await Task.sleep(nanoseconds: intervalNanoseconds)

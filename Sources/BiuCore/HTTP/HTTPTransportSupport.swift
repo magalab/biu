@@ -1,11 +1,29 @@
 import Foundation
 
+final class ManagedURLSession: Sendable {
+  let session: URLSession
+  private let ownsSession: Bool
+
+  init(session: URLSession, ownsSession: Bool) {
+    self.session = session
+    self.ownsSession = ownsSession
+  }
+
+  deinit {
+    if ownsSession {
+      session.finishTasksAndInvalidate()
+    }
+  }
+}
+
 enum HTTPTransportSupport {
-  static func makeSession(
+  static func makeManagedSession(
     session: URLSession?, configuration: URLSessionConfiguration?, cookieJar: CookieJar?,
     proxy: HTTPProxyConfiguration?, delegate: URLSessionDelegate? = nil
-  ) -> URLSession {
-    if let session { return session }
+  ) -> ManagedURLSession {
+    if let session {
+      return ManagedURLSession(session: session, ownsSession: false)
+    }
     let configuration = configuration ?? URLSessionConfiguration.ephemeral
     if let cookieJar {
       let storage = HTTPCookieStorage()
@@ -20,9 +38,10 @@ enum HTTPTransportSupport {
         "HTTPSEnable": 1, "HTTPSProxy": proxy.host, "HTTPSPort": proxy.port,
       ]
     }
-    return URLSession(
+    let created = URLSession(
       configuration: configuration, delegate: delegate ?? SensitiveRedirectDelegate(),
       delegateQueue: nil)
+    return ManagedURLSession(session: created, ownsSession: true)
   }
 
   static func makeURLRequest(
@@ -100,11 +119,7 @@ enum HTTPTransportSupport {
   }
 
   private static func isSensitiveResponseHeader(_ name: String) -> Bool {
-    let normalized = name.lowercased()
-    return [
-      "authorization", "proxy-authorization", "cookie", "set-cookie", "www-authenticate",
-      "x-api-key", "api-key", "last-event-id", "sec-websocket-protocol",
-    ].contains(normalized) || normalized.hasPrefix("x-secret-")
+    Redactor.isSensitiveHeader(name)
   }
 
   static func category(for code: URLError.Code, proxyConfigured: Bool) -> BiuErrorCategory {
@@ -156,11 +171,7 @@ class SensitiveRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Se
   }
 
   private static func isSensitiveHeader(_ name: String) -> Bool {
-    let normalized = name.lowercased()
-    return normalized == "authorization" || normalized == "cookie"
-      || normalized == "proxy-authorization" || normalized == "x-api-key"
-      || normalized == "api-key" || normalized.hasPrefix("x-secret-")
-      || normalized == "last-event-id" || normalized == "sec-websocket-protocol"
+    Redactor.isSensitiveHeader(name)
   }
 
 }

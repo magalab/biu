@@ -104,14 +104,14 @@ final class RequestEditorPersistenceCoordinator {
     let requestURL = navigation.navigation.selectedRequest!
     let request = currentRequest
     cancelPendingSave()
-    requestSaveTask = Task { @MainActor in
+    requestSaveTask = Task { @MainActor [weak self] in
       do {
         try await Task.sleep(for: .milliseconds(450))
       } catch {
         return
       }
-      guard !Task.isCancelled else { return }
-      persist(request, to: requestURL, signature: newSignature)
+      guard !Task.isCancelled, let self else { return }
+      self.persist(request, to: requestURL, signature: newSignature)
     }
   }
 

@@ -441,7 +441,35 @@ public enum HashDeveloperTools {
   }
 
   public static func digestFile(at url: URL, algorithm: HashAlgorithm) throws -> String {
-    digest(try Data(contentsOf: url), algorithm: algorithm)
+    let handle = try FileHandle(forReadingFrom: url)
+    defer { try? handle.close() }
+    let chunkSize = 64 * 1024
+    switch algorithm {
+    case .sha256:
+      var hasher = SHA256()
+      while let chunk = try handle.read(upToCount: chunkSize), !chunk.isEmpty {
+        hasher.update(data: chunk)
+      }
+      return hex(hasher.finalize())
+    case .sha512:
+      var hasher = SHA512()
+      while let chunk = try handle.read(upToCount: chunkSize), !chunk.isEmpty {
+        hasher.update(data: chunk)
+      }
+      return hex(hasher.finalize())
+    case .sha1:
+      var hasher = Insecure.SHA1()
+      while let chunk = try handle.read(upToCount: chunkSize), !chunk.isEmpty {
+        hasher.update(data: chunk)
+      }
+      return hex(hasher.finalize())
+    case .md5:
+      var hasher = Insecure.MD5()
+      while let chunk = try handle.read(upToCount: chunkSize), !chunk.isEmpty {
+        hasher.update(data: chunk)
+      }
+      return hex(hasher.finalize())
+    }
   }
 
   private static func hex<H: Sequence>(_ bytes: H) -> String where H.Element == UInt8 {
@@ -507,9 +535,19 @@ public enum JWTDeveloperTools {
     case "HS512": algorithm = .sha512
     default: throw DeveloperToolError.unsupported(inspection.algorithm)
     }
-    let expected = HashDeveloperTools.hmacData(
-      Data(inspection.signingInput.utf8), key: Data(key.utf8), algorithm: algorithm)
-    return expected == inspection.signature
+    let signingInputData = Data(inspection.signingInput.utf8)
+    let symmetricKey = SymmetricKey(data: Data(key.utf8))
+    switch algorithm {
+    case .sha256:
+      return HMAC<SHA256>.isValidAuthenticationCode(
+        inspection.signature, authenticating: signingInputData, using: symmetricKey)
+    case .sha384:
+      return HMAC<SHA384>.isValidAuthenticationCode(
+        inspection.signature, authenticating: signingInputData, using: symmetricKey)
+    case .sha512:
+      return HMAC<SHA512>.isValidAuthenticationCode(
+        inspection.signature, authenticating: signingInputData, using: symmetricKey)
+    }
   }
 
   public static func encodeHMAC(
@@ -596,8 +634,11 @@ public enum TimeAndIDDeveloperTools {
   private static func parseDate(_ input: String) throws -> Date {
     let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !value.isEmpty else { throw DeveloperToolError.invalidTime("Input is empty.") }
-    if let number = Double(value) {
+    if let number = Double(value), number.isFinite {
       let seconds = abs(number) >= 10_000_000_000 ? number / 1000 : number
+      guard abs(seconds) <= 253_402_300_799 else {
+        throw DeveloperToolError.invalidTime("Timestamp is out of supported range.")
+      }
       return Date(timeIntervalSince1970: seconds)
     }
     let formatter = ISO8601DateFormatter()
@@ -621,7 +662,13 @@ public enum TimeAndIDDeveloperTools {
   }
 
   private static func formatNumber(_ value: Double) -> String {
-    if value.rounded() == value { return String(Int64(value)) }
+    guard value.isFinite else { return "0" }
+    if value.rounded() == value,
+      value >= Double(Int64.min),
+      value < Double(Int64.max)
+    {
+      return String(Int64(value))
+    }
     return String(format: "%.3f", value)
   }
 }

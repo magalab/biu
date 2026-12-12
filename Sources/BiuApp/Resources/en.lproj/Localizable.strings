@@ -370,8 +370,6 @@
 "Connect to start exchanging messages" = "Connect to start exchanging messages";
 "Incoming and outgoing WebSocket frames will appear here." = "Incoming and outgoing WebSocket frames will appear here.";
 "Message format" = "Message format";
-"Message" = "Message";
-"Binary" = "Binary";
 "Binary source" = "Binary source";
 "File" = "File";
 "Base64" = "Base64";
@@ -384,7 +382,6 @@
 "UTF-8 text frame" = "UTF-8 text frame";
 "Sent as a text frame" = "Sent as a text frame";
 "Binary frame" = "Binary frame";
-"Invalid JSON" = "Invalid JSON";
 "Enter valid Base64 data" = "Enter valid Base64 data";
 "Enter complete hexadecimal byte pairs" = "Enter complete hexadecimal byte pairs";
 "Preparing SSE…" = "Preparing SSE…";
@@ -451,7 +448,6 @@
 "Protocol" = "Protocol";
 "Version" = "Version";
 "Automatic (MQTT 5.0 for QUIC)" = "Automatic (MQTT 5.0 for QUIC)";
-"Session" = "Session";
 "Client ID" = "Client ID";
 "Keep-alive" = "Keep-alive";
 "Clean session" = "Clean session";
@@ -471,7 +467,6 @@
 "Client identity secret (Base64 PKCS#12)" = "Client identity secret (Base64 PKCS#12)";
 "Client identity password secret (optional)" = "Client identity password secret (optional)";
 "Certificate and identity values must be stored in Keychain secrets." = "Certificate and identity values must be stored in Keychain secrets.";
-"Reconnect" = "Reconnect";
 "Automatically reconnect after a disconnect" = "Automatically reconnect after a disconnect";
 "Maximum attempts" = "Maximum attempts";
 "Initial delay" = "Initial delay";
@@ -850,7 +845,6 @@
 "Send GraphQL mutation to production?" = "Send GraphQL mutation to production?";
 "This GraphQL mutation may modify data in the Production environment." = "This GraphQL mutation may modify data in the Production environment.";
 "GraphQL Schema" = "GraphQL Schema";
-"Schema source" = "Schema source";
 "Local SDL file" = "Local SDL file";
 "Endpoint introspection" = "Endpoint introspection";
 "No SDL file selected" = "No SDL file selected";
@@ -898,12 +892,8 @@
 "No HAR file selected" = "No HAR file selected";
 "Choose a HAR file to preview captured browser requests." = "Choose a HAR file to preview captured browser requests.";
 "Captured requests" = "Captured requests";
-"No matching requests" = "No matching requests";
 "Turn off the API filter to inspect all captured entries." = "Turn off the API filter to inspect all captured entries.";
-"Request preview" = "Request preview";
-"Import request" = "Import request";
 "Resource type" = "Resource type";
-"Response" = "Response";
 "Response type" = "Response type";
 "Sensitive headers, credentials, and obvious form fields will be removed or disabled." = "Sensitive headers, credentials, and obvious form fields will be removed or disabled.";
 "This request contains captured credentials or other sensitive fields." = "This request contains captured credentials or other sensitive fields.";
@@ -911,3 +901,4 @@
 "No request selected" = "No request selected";
 "Select a captured request to inspect it." = "Select a captured request to inspect it.";
 "Contains sensitive fields" = "Contains sensitive fields";
+"anonymous" = "anonymous";

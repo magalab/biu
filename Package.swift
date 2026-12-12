@@ -41,8 +41,18 @@ let package = Package(
         .product(name: "MQTT", package: "swift-mqtt")
       ]),
     .executableTarget(
-      name: "BiuApp", dependencies: ["BiuCore", "BiuCoreGRPC", "BiuCoreMQTT"],
-      resources: [.process("Resources")]),
+      name: "BiuApp",
+      dependencies: ["BiuCore", "BiuCoreGRPC", "BiuCoreMQTT"],
+      exclude: [
+        "Resources/AppIcon.icns",
+        "Resources/Biu-Info.plist",
+        "Resources/README.txt"
+      ],
+      // Debug and test builds resolve localizations from Bundle.module; release
+      // packaging copies them into the signed app's main bundle.
+      swiftSettings: [
+        .define("BIU_USE_PACKAGE_RESOURCES", .when(configuration: .debug))
+      ]),
     .testTarget(
       name: "BiuCoreTests",
       dependencies: [

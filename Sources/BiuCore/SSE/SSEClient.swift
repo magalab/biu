@@ -1,8 +1,10 @@
 import Foundation
+import os
 
 public struct SSEClient: Sendable {
   public let timeout: TimeInterval
-  private let session: URLSession
+  private let managedSession: ManagedURLSession
+  private var session: URLSession { managedSession.session }
   private let cookieJar: CookieJar?
   private let proxyConfigured: Bool
 
@@ -15,14 +17,14 @@ public struct SSEClient: Sendable {
     self.cookieJar = cookieJar
     self.proxyConfigured = proxy != nil
     if let session {
-      self.session = session
+      self.managedSession = ManagedURLSession(session: session, ownsSession: false)
     } else {
       let configuration = configuration ?? URLSessionConfiguration.ephemeral
       if timeout > 0 {
         configuration.timeoutIntervalForRequest = timeout
         configuration.timeoutIntervalForResource = .infinity
       }
-      self.session = HTTPTransportSupport.makeSession(
+      self.managedSession = HTTPTransportSupport.makeManagedSession(
         session: nil, configuration: configuration, cookieJar: cookieJar, proxy: proxy)
     }
   }
@@ -39,9 +41,10 @@ public struct SSEClient: Sendable {
     let urlRequest = try HTTPTransportSupport.makeURLRequest(
       from: request, timeout: .infinity, cookieJar: cookieJar, lastEventID: lastEventID)
     let logger = BiuLogger(category: .http)
+    let managedSession = self.managedSession
     do {
       let (bytes, response) = try await HTTPTransportSupport.withTimeout(timeout) {
-        try await session.bytes(for: urlRequest)
+        try await managedSession.session.bytes(for: urlRequest)
       }
       guard let http = response as? HTTPURLResponse else {
         throw BiuError.transport("SSE response was not HTTP")
@@ -62,14 +65,12 @@ public struct SSEClient: Sendable {
       let metadata = SSEResponseMetadata(
         statusCode: http.statusCode, headers: headers, url: http.url ?? request.url,
         contentType: contentType)
-      let taskBox = SSETaskBox()
-      let retryState = SSERetryState()
-      let dropState = SSEStreamDropState()
-      let eventIDState = SSELastEventIDState(initialValue: lastEventID)
+      let state = OSAllocatedUnfairLock(initialState: SSEStreamState(lastEventID: lastEventID))
       let stream = AsyncThrowingStream<SSEEvent, Error>(
         bufferingPolicy: .bufferingOldest(1)
       ) { continuation in
         let task = Task {
+          _ = managedSession
           var parser = SSEParser()
           do {
             for try await byte in bytes {
@@ -77,25 +78,30 @@ public struct SSEClient: Sendable {
               for item in output {
                 switch item {
                 case .event(let parsed):
-                  if let id = parsed.id { eventIDState.set(id) }
+                  if let id = parsed.id {
+                    state.withLock { $0.lastEventID = id }
+                  }
                   let result = continuation.yield(
                     SSEEvent(
                       event: parsed.event, data: parsed.data, id: parsed.id,
                       receivedAt: parsed.receivedAt, connectionGeneration: connectionGeneration))
-                  if case .dropped = result { dropState.increment() }
+                  if case .dropped = result {
+                    state.withLock { $0.droppedEvents += 1 }
+                  }
                 case .lastEventID(let id):
-                  eventIDState.set(id)
+                  state.withLock { $0.lastEventID = id }
                 case .retry(let milliseconds):
-                  retryState.set(milliseconds: milliseconds)
+                  state.withLock { $0.retryMilliseconds = milliseconds }
                 }
               }
             }
             let output = try parser.finish()
             for item in output {
               switch item {
-              case .lastEventID(let id): eventIDState.set(id)
+              case .lastEventID(let id):
+                state.withLock { $0.lastEventID = id }
               case .retry(let milliseconds):
-                retryState.set(milliseconds: milliseconds)
+                state.withLock { $0.retryMilliseconds = milliseconds }
               case .event: break
               }
             }
@@ -113,17 +119,27 @@ public struct SSEClient: Sendable {
             continuation.finish(throwing: error)
           }
         }
-        taskBox.set(task)
-        continuation.onTermination = { @Sendable _ in taskBox.cancel() }
+        state.withLock { $0.task = task }
+        continuation.onTermination = { @Sendable _ in
+          state.withLock { $0.task }?.cancel()
+        }
       }
       logger.info("SSE connected: \(http.statusCode)")
       return SSEConnection(
         metadata: metadata,
         events: stream,
-        retryDelay: { retryState.duration() },
-        droppedEventCount: { dropState.value },
-        lastEventID: { eventIDState.value },
-        cancel: { taskBox.cancel() })
+        retryDelay: {
+          state.withLock { $0.retryMilliseconds }.map { .milliseconds($0) }
+        },
+        droppedEventCount: {
+          state.withLock { $0.droppedEvents }
+        },
+        lastEventID: {
+          state.withLock { $0.lastEventID }
+        },
+        cancel: {
+          state.withLock { $0.task }?.cancel()
+        })
     } catch is CancellationError {
       throw CancellationError()
     } catch let error as URLError where error.code == .cancelled {
@@ -147,77 +163,9 @@ public struct SSEClient: Sendable {
   }
 }
 
-private final class SSETaskBox: @unchecked Sendable {
-  private let lock = NSLock()
-  private var task: Task<Void, Never>?
-
-  func set(_ task: Task<Void, Never>) {
-    lock.lock()
-    self.task = task
-    lock.unlock()
-  }
-
-  func cancel() {
-    lock.lock()
-    let task = self.task
-    lock.unlock()
-    task?.cancel()
-  }
-}
-
-private final class SSERetryState: @unchecked Sendable {
-  private let lock = NSLock()
-  private var milliseconds: Int?
-
-  func set(milliseconds: Int) {
-    lock.lock()
-    self.milliseconds = milliseconds
-    lock.unlock()
-  }
-
-  func duration() -> Duration? {
-    lock.lock()
-    let milliseconds = self.milliseconds
-    lock.unlock()
-    guard let milliseconds else { return nil }
-    return .milliseconds(milliseconds)
-  }
-}
-
-private final class SSEStreamDropState: @unchecked Sendable {
-  private let lock = NSLock()
-  private var storedValue = 0
-
-  var value: Int {
-    lock.lock()
-    defer { lock.unlock() }
-    return storedValue
-  }
-
-  func increment() {
-    lock.lock()
-    storedValue += 1
-    lock.unlock()
-  }
-}
-
-private final class SSELastEventIDState: @unchecked Sendable {
-  private let lock = NSLock()
-  private var storedValue: String?
-
-  init(initialValue: String?) {
-    storedValue = initialValue
-  }
-
-  var value: String? {
-    lock.lock()
-    defer { lock.unlock() }
-    return storedValue
-  }
-
-  func set(_ value: String?) {
-    lock.lock()
-    storedValue = value
-    lock.unlock()
-  }
+private struct SSEStreamState: Sendable {
+  var task: Task<Void, Never>?
+  var retryMilliseconds: Int?
+  var droppedEvents = 0
+  var lastEventID: String?
 }

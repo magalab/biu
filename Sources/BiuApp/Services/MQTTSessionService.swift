@@ -3,13 +3,15 @@ import BiuCoreMQTT
 import Foundation
 import Observation
 
-typealias MQTTSessionTransportFactory = @Sendable (
-  _ prepared: PreparedMQTTRequest, _ timeout: TimeInterval
-) throws -> any MQTTSessionTransport
+typealias MQTTSessionTransportFactory =
+  @Sendable (
+    _ prepared: PreparedMQTTRequest, _ timeout: TimeInterval
+  ) throws -> any MQTTSessionTransport
 
-typealias MQTTKeychainSecretLookup = @Sendable (
-  _ workspaceID: UUID, _ environment: String, _ name: String
-) -> String?
+typealias MQTTKeychainSecretLookup =
+  @Sendable (
+    _ workspaceID: UUID, _ environment: String, _ name: String
+  ) -> String?
 
 enum MQTTSessionStatus: Equatable {
   case ready
@@ -708,12 +710,18 @@ final class MQTTSessionService {
     }
     messages.append(message)
     messageBytes += message.payload.count
-    while messages.count > maxMessages || messageBytes > maxBytes {
-      guard let removed = messages.first else { break }
-      messages.removeFirst()
-      messageBytes -= removed.payload.count
-      droppedCount += 1
-      historyState?.incrementDropped()
+    var dropCount = 0
+    while (messages.count - dropCount) > maxMessages || messageBytes > maxBytes {
+      guard dropCount < messages.count else { break }
+      messageBytes -= messages[dropCount].payload.count
+      dropCount += 1
+    }
+    if dropCount > 0 {
+      messages.removeFirst(dropCount)
+      droppedCount += dropCount
+      for _ in 0..<dropCount {
+        historyState?.incrementDropped()
+      }
     }
   }
 

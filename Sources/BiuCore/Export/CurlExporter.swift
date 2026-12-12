@@ -159,7 +159,8 @@ public struct CurlExporter: Sendable {
       for part in parts where part.enabled && !part.name.isEmpty {
         let value: String
         if let filePath = part.filePath {
-          value = "@\(filePath)"
+          value =
+            "@\(sanitizeValue(filePath, includeSecrets: includeSecrets, secretValues: secretValues))"
         } else {
           value = sanitizeValue(
             part.value ?? "", includeSecrets: includeSecrets, secretValues: secretValues)

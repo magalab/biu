@@ -651,4 +651,57 @@ final class DomainTests: XCTestCase {
     XCTAssertFalse(
       guardrail.requiresConfirmation(environmentName: "production", request: subscribeRequest))
   }
+
+  func testRedactorReplacesLongerSecretBeforeSubstring() {
+    let redactor = Redactor()
+    let redacted = redactor.redact("token=abcdef", secrets: ["abc", "abcdef"])
+    XCTAssertEqual(redacted, "token=<redacted>")
+  }
+
+  func testHTTPHeaderValidationRejectsControlCharacters() {
+    XCTAssertTrue(HTTPHeaderValidation.isValidValue("application/json; charset=utf-8"))
+    XCTAssertTrue(HTTPHeaderValidation.isValidValue("tab\tallowed"))
+    XCTAssertFalse(HTTPHeaderValidation.isValidValue("bad\0null"))
+    XCTAssertFalse(HTTPHeaderValidation.isValidValue("bad\r\nheader"))
+    XCTAssertFalse(HTTPHeaderValidation.isValidValue("bad\u{7F}del"))
+  }
+
+  func testEnvironmentSafetyMatchesProductionVariants() {
+    let guardrail = EnvironmentSafety()
+    XCTAssertTrue(guardrail.isProduction("prod1"))
+    XCTAssertTrue(guardrail.isProduction("生产环境"))
+    XCTAssertTrue(guardrail.isProduction("线上环境"))
+    XCTAssertFalse(guardrail.isProduction("product"))
+    XCTAssertFalse(guardrail.isProduction("staging"))
+  }
+
+  func testRequestPreparerRejectsMultipartPathEscapingWorkspace() {
+    let workspace = FileManager.default.temporaryDirectory
+      .appendingPathComponent("biu-multipart-\(UUID().uuidString)", isDirectory: true)
+    let request = RequestDocument(
+      name: "Upload",
+      method: .post,
+      url: "https://example.com/upload",
+      body: .multipart([MultipartPart(name: "file", filePath: "../../etc/passwd")]))
+    XCTAssertThrowsError(
+      try RequestPreparer().prepare(request, fileBaseURL: workspace)
+    ) { error in
+      XCTAssertTrue(error.localizedDescription.contains("escapes the workspace"))
+    }
+  }
+
+  func testRequestPreparerRedactsSecretsInInvalidURLError() {
+    let request = RequestDocument(
+      name: "Invalid",
+      method: .get,
+      url: "not-a-valid-url/{{secret:api_key}}")
+    XCTAssertThrowsError(
+      try RequestPreparer().prepare(
+        request,
+        secretLookup: { name in name == "api_key" ? "super-secret-token" : nil })
+    ) { error in
+      XCTAssertFalse(error.localizedDescription.contains("super-secret-token"))
+      XCTAssertTrue(error.localizedDescription.contains("<redacted>"))
+    }
+  }
 }

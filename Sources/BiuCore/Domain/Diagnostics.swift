@@ -19,15 +19,15 @@ public struct BiuLogger: Sendable {
   }
 
   public func debug(_ message: String, secrets: [String] = []) {
-    logger.debug("\(Self.sanitize(message, secrets: secrets), privacy: .public)")
+    logger.debug("\(Self.sanitize(message, secrets: secrets), privacy: .private)")
   }
 
   public func info(_ message: String, secrets: [String] = []) {
-    logger.info("\(Self.sanitize(message, secrets: secrets), privacy: .public)")
+    logger.info("\(Self.sanitize(message, secrets: secrets), privacy: .private)")
   }
 
   public func error(_ message: String, secrets: [String] = []) {
-    logger.error("\(Self.sanitize(message, secrets: secrets), privacy: .public)")
+    logger.error("\(Self.sanitize(message, secrets: secrets), privacy: .private)")
   }
 
   public static func sanitize(_ message: String, secrets: [String] = []) -> String {

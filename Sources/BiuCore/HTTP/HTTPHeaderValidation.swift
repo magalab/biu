@@ -14,6 +14,9 @@ public enum HTTPHeaderValidation {
   }
 
   public static func isValidValue(_ value: String) -> Bool {
-    !value.contains("\r") && !value.contains("\n")
+    value.unicodeScalars.allSatisfy { scalar in
+      let code = scalar.value
+      return code == 0x09 || (code >= 0x20 && code != 0x7F)
+    }
   }
 }

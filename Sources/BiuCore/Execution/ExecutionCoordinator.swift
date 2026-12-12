@@ -18,8 +18,7 @@ public struct ExecutionCoordinator: Sendable {
         runID: snapshot.runID, requestID: snapshot.requestID, status: "running",
         startedAt: snapshot.startedAt, environment: snapshot.environment, snapshot: snapshot)
     } catch {
-      BiuLogger(category: .execution).error(
-        "history start record failed: \(error.localizedDescription)")
+      BiuLogger(category: .execution).error("history start record failed")
     }
   }
 
@@ -31,8 +30,7 @@ public struct ExecutionCoordinator: Sendable {
         startedAt: snapshot.startedAt, finishedAt: .now, environment: snapshot.environment,
         summary: summary, snapshot: snapshot)
     } catch {
-      BiuLogger(category: .execution).error(
-        "history finish record failed: \(error.localizedDescription)")
+      BiuLogger(category: .execution).error("history finish record failed")
     }
   }
 

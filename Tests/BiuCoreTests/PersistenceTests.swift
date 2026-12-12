@@ -121,4 +121,26 @@ final class PersistenceTests: XCTestCase {
     XCTAssertTrue(text.contains("safe-hash"))
     XCTAssertFalse(text.contains("Authorization"))
   }
+
+  func testRecordRunPreservesStoredResponseBody() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let database = try LocalDatabase(path: directory.appendingPathComponent("local.sqlite"))
+    let runID = UUID()
+    let requestID = UUID()
+    let startedAt = Date.now
+
+    try database.recordRun(
+      runID: runID, requestID: requestID, status: "running", startedAt: startedAt)
+    try database.storeResponse(
+      runID: runID, body: #"{"ok":true}"#, contentType: "application/json")
+    try database.recordRun(
+      runID: runID, requestID: requestID, status: "completed", startedAt: startedAt,
+      finishedAt: .now, summary: "200")
+
+    let run = try XCTUnwrap(database.recentRuns(for: requestID).first)
+    XCTAssertEqual(run.status, "completed")
+    XCTAssertEqual(run.responseBody, #"{"ok":true}"#)
+    XCTAssertEqual(run.responseContentType, "application/json")
+  }
 }

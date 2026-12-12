@@ -53,11 +53,14 @@ struct CodeTextEditor: NSViewRepresentable {
   }
 
   func updateNSView(_ scrollView: NSScrollView, context: Context) {
+    context.coordinator.text = $text
     guard let textView = scrollView.documentView as? NSTextView else { return }
     if textView.string != text {
       textView.string = text
     }
-    textView.font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
+    if textView.font?.pointSize != fontSize {
+      textView.font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
+    }
   }
 
   final class Coordinator: NSObject, NSTextViewDelegate {

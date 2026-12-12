@@ -130,7 +130,8 @@ public struct HTTPClient: Sendable {
   public var maxResponseBytes: Int
   public var fullResponseURL: URL?
   public var mediaResponseDirectory: URL?
-  private let session: URLSession
+  private let managedSession: ManagedURLSession
+  private var session: URLSession { managedSession.session }
   private let cookieJar: CookieJar?
   private let proxyConfigured: Bool
 
@@ -146,7 +147,7 @@ public struct HTTPClient: Sendable {
     self.mediaResponseDirectory = mediaResponseDirectory
     self.cookieJar = cookieJar
     self.proxyConfigured = proxy != nil
-    self.session = HTTPTransportSupport.makeSession(
+    self.managedSession = HTTPTransportSupport.makeManagedSession(
       session: session, configuration: configuration, cookieJar: cookieJar, proxy: proxy)
   }
 

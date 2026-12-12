@@ -370,8 +370,6 @@
 "Connect to start exchanging messages" = "连接后开始交换消息";
 "Incoming and outgoing WebSocket frames will appear here." = "WebSocket 收发消息会显示在这里。";
 "Message format" = "消息格式";
-"Message" = "消息";
-"Binary" = "二进制";
 "Binary source" = "二进制来源";
 "File" = "文件";
 "Base64" = "Base64";
@@ -384,7 +382,6 @@
 "UTF-8 text frame" = "UTF-8 文本帧";
 "Sent as a text frame" = "按文本帧发送";
 "Binary frame" = "二进制帧";
-"Invalid JSON" = "JSON 无效";
 "Enter valid Base64 data" = "请输入有效的 Base64 数据";
 "Enter complete hexadecimal byte pairs" = "请输入完整的十六进制字节对";
 "Preparing SSE…" = "准备 SSE…";
@@ -451,7 +448,6 @@
 "Protocol" = "协议";
 "Version" = "版本";
 "Automatic (MQTT 5.0 for QUIC)" = "自动（QUIC 使用 MQTT 5.0）";
-"Session" = "会话";
 "Client ID" = "客户端 ID";
 "Keep-alive" = "保活";
 "Clean session" = "清理会话";
@@ -471,7 +467,6 @@
 "Client identity secret (Base64 PKCS#12)" = "客户端身份密钥（Base64 PKCS#12）";
 "Client identity password secret (optional)" = "客户端身份密码密钥（可选）";
 "Certificate and identity values must be stored in Keychain secrets." = "证书和身份信息必须存储在钥匙串密钥中。";
-"Reconnect" = "重连";
 "Automatically reconnect after a disconnect" = "断开后自动重连";
 "Maximum attempts" = "最大尝试次数";
 "Initial delay" = "初始延迟";
@@ -850,7 +845,6 @@
 "Send GraphQL mutation to production?" = "发送 GraphQL mutation 到生产环境？";
 "This GraphQL mutation may modify data in the Production environment." = "此 GraphQL mutation 可能会修改生产环境中的数据。";
 "GraphQL Schema" = "GraphQL Schema";
-"Schema source" = "Schema 来源";
 "Local SDL file" = "本地 SDL 文件";
 "Endpoint introspection" = "端点 Introspection";
 "No SDL file selected" = "未选择 SDL 文件";
@@ -898,12 +892,8 @@
 "No HAR file selected" = "尚未选择 HAR 文件";
 "Choose a HAR file to preview captured browser requests." = "选择 HAR 文件以预览浏览器抓取的请求。";
 "Captured requests" = "抓取的请求";
-"No matching requests" = "没有匹配的请求";
 "Turn off the API filter to inspect all captured entries." = "关闭 API 过滤器以查看全部抓取条目。";
-"Request preview" = "请求预览";
-"Import request" = "导入请求";
 "Resource type" = "资源类型";
-"Response" = "响应";
 "Response type" = "响应类型";
 "Sensitive headers, credentials, and obvious form fields will be removed or disabled." = "敏感 Header、凭证和明显的表单字段将被移除或禁用。";
 "This request contains captured credentials or other sensitive fields." = "此请求包含抓取到的凭证或其他敏感字段。";
@@ -911,3 +901,4 @@
 "No request selected" = "尚未选择请求";
 "Select a captured request to inspect it." = "选择一个抓取的请求以查看详情。";
 "Contains sensitive fields" = "包含敏感字段";
+"anonymous" = "匿名";

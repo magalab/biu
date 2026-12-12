@@ -100,7 +100,7 @@ final class UITests: XCTestCase {
 
   func testGraphQLSchemaSessionKeepsPreviousSchemaWhenReloadFails() async throws {
     let root = FileManager.default.temporaryDirectory
-      .appendingPathComponent("biu-graphql-schema-reload-(UUID().uuidString)", isDirectory: true)
+      .appendingPathComponent("biu-graphql-schema-reload-\(UUID().uuidString)", isDirectory: true)
     defer { try? FileManager.default.removeItem(at: root) }
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     let schemaURL = root.appendingPathComponent("schema.graphql")

@@ -116,6 +116,11 @@ public struct GraphQLSchemaTypeDefinition: Codable, Hashable, Sendable, Identifi
   public let enumValues: [GraphQLSchemaEnumValue]
   public let interfaces: [String]
   public let possibleTypes: [String]
+  private let fieldIndices: [String: Int]
+
+  private enum CodingKeys: String, CodingKey {
+    case name, kind, description, fields, inputFields, enumValues, interfaces, possibleTypes
+  }
 
   public init(
     name: String, kind: GraphQLSchemaTypeKind, description: String? = nil,
@@ -132,10 +137,34 @@ public struct GraphQLSchemaTypeDefinition: Codable, Hashable, Sendable, Identifi
     self.enumValues = enumValues
     self.interfaces = interfaces
     self.possibleTypes = possibleTypes
+    self.fieldIndices = Self.buildFieldIndices(fields)
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.name = try container.decode(String.self, forKey: .name)
+    self.kind = try container.decode(GraphQLSchemaTypeKind.self, forKey: .kind)
+    self.description = try container.decodeIfPresent(String.self, forKey: .description)
+    self.fields = try container.decode([GraphQLSchemaFieldDefinition].self, forKey: .fields)
+    self.inputFields = try container.decode(
+      [GraphQLSchemaArgumentDefinition].self, forKey: .inputFields)
+    self.enumValues = try container.decode([GraphQLSchemaEnumValue].self, forKey: .enumValues)
+    self.interfaces = try container.decode([String].self, forKey: .interfaces)
+    self.possibleTypes = try container.decode([String].self, forKey: .possibleTypes)
+    self.fieldIndices = Self.buildFieldIndices(self.fields)
   }
 
   public func field(named name: String) -> GraphQLSchemaFieldDefinition? {
-    fields.first { $0.name == name }
+    fieldIndices[name].map { fields[$0] }
+  }
+
+  private static func buildFieldIndices(_ fields: [GraphQLSchemaFieldDefinition]) -> [String: Int] {
+    var indices: [String: Int] = [:]
+    indices.reserveCapacity(fields.count)
+    for (index, field) in fields.enumerated() where indices[field.name] == nil {
+      indices[field.name] = index
+    }
+    return indices
   }
 }
 
@@ -169,6 +198,13 @@ public struct GraphQLSchema: Codable, Hashable, Sendable {
   public let kind: GraphQLSchemaKind
   public let fingerprint: String
   public let sourceByteCount: Int
+  private let typeIndices: [String: Int]
+  private let directiveIndices: [String: Int]
+
+  private enum CodingKeys: String, CodingKey {
+    case queryTypeName, mutationTypeName, subscriptionTypeName, types, directives, kind,
+      fingerprint, sourceByteCount
+  }
 
   public init(
     queryTypeName: String?, mutationTypeName: String?, subscriptionTypeName: String?,
@@ -183,14 +219,52 @@ public struct GraphQLSchema: Codable, Hashable, Sendable {
     self.kind = kind
     self.fingerprint = fingerprint
     self.sourceByteCount = max(0, sourceByteCount)
+    self.typeIndices = Self.buildTypeIndices(types)
+    self.directiveIndices = Self.buildDirectiveIndices(directives)
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.queryTypeName = try container.decodeIfPresent(String.self, forKey: .queryTypeName)
+    self.mutationTypeName = try container.decodeIfPresent(String.self, forKey: .mutationTypeName)
+    self.subscriptionTypeName = try container.decodeIfPresent(
+      String.self, forKey: .subscriptionTypeName)
+    self.types = try container.decode([GraphQLSchemaTypeDefinition].self, forKey: .types)
+    self.directives = try container.decode(
+      [GraphQLSchemaDirectiveDefinition].self, forKey: .directives)
+    self.kind = try container.decode(GraphQLSchemaKind.self, forKey: .kind)
+    self.fingerprint = try container.decode(String.self, forKey: .fingerprint)
+    self.sourceByteCount = max(0, try container.decode(Int.self, forKey: .sourceByteCount))
+    self.typeIndices = Self.buildTypeIndices(self.types)
+    self.directiveIndices = Self.buildDirectiveIndices(self.directives)
   }
 
   public func type(named name: String) -> GraphQLSchemaTypeDefinition? {
-    types.first { $0.name == name }
+    typeIndices[name].map { types[$0] }
   }
 
   public func directive(named name: String) -> GraphQLSchemaDirectiveDefinition? {
-    directives.first { $0.name == name }
+    directiveIndices[name].map { directives[$0] }
+  }
+
+  private static func buildTypeIndices(_ types: [GraphQLSchemaTypeDefinition]) -> [String: Int] {
+    var indices: [String: Int] = [:]
+    indices.reserveCapacity(types.count)
+    for (index, type) in types.enumerated() where indices[type.name] == nil {
+      indices[type.name] = index
+    }
+    return indices
+  }
+
+  private static func buildDirectiveIndices(
+    _ directives: [GraphQLSchemaDirectiveDefinition]
+  ) -> [String: Int] {
+    var indices: [String: Int] = [:]
+    indices.reserveCapacity(directives.count)
+    for (index, directive) in directives.enumerated() where indices[directive.name] == nil {
+      indices[directive.name] = index
+    }
+    return indices
   }
 
   public func rootType(for operation: GraphQLOperationKind) -> GraphQLSchemaTypeDefinition? {

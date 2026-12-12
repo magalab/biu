@@ -198,33 +198,35 @@ final class GraphQLSchemaSessionService {
     configuration.operationName = "IntrospectionQuery"
     var introspectionRequest = request
     introspectionRequest.graphql = configuration
-    let keychain = KeychainSecretStore()
-    let secretCollector = SecretValueCollector()
-    let secretLookup: VariableResolver.SecretLookup = { name in
-      guard let manifest, !environmentName.isEmpty else { return nil }
-      return secretCollector.lookup(name) {
-        keychain.get(workspaceID: manifest.id, environment: environmentName, name: $0)
+    let secretLookup = WorkspaceSecretLookup.make(
+      manifest: manifest, environmentName: environmentName)
+    let secretCollector = secretLookup.collector
+    do {
+      let prepared = try GraphQLRequestPreparer().prepare(
+        introspectionRequest, environment: environment, secretLookup: secretLookup.lookup,
+        fileBaseURL: workspaceRoot)
+      let response = try await HTTPClient(
+        timeout: timeout, maxResponseBytes: maxResponseBytes, cookieJar: cookieJar, proxy: proxy
+      ).send(prepared.request)
+      guard (200..<400).contains(response.statusCode) else {
+        throw BiuError.classified(
+          .http, "GraphQL schema introspection failed with HTTP \(response.statusCode)")
       }
+      if let analysis = GraphQLResponseAnalyzer.analyze(response.body), !analysis.errors.isEmpty,
+        !analysis.hasData
+      {
+        throw BiuError.validation(
+          Redactor().redact(
+            analysis.errors.map(\.message).joined(separator: "; "),
+            secrets: secretCollector.values))
+      }
+      return IntrospectionResult(response: response, endpoint: prepared.request.url)
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch {
+      throw BiuError.transport(
+        Redactor().redact(error.localizedDescription, secrets: secretCollector.values))
     }
-    let prepared = try GraphQLRequestPreparer().prepare(
-      introspectionRequest, environment: environment, secretLookup: secretLookup,
-      fileBaseURL: workspaceRoot)
-    let response = try await HTTPClient(
-      timeout: timeout, maxResponseBytes: maxResponseBytes, cookieJar: cookieJar, proxy: proxy
-    ).send(prepared.request)
-    guard (200..<400).contains(response.statusCode) else {
-      throw BiuError.classified(
-        .http, "GraphQL schema introspection failed with HTTP \(response.statusCode)")
-    }
-    if let analysis = GraphQLResponseAnalyzer.analyze(response.body), !analysis.errors.isEmpty,
-      !analysis.hasData
-    {
-      throw BiuError.validation(
-        Redactor().redact(
-          analysis.errors.map(\.message).joined(separator: "; "),
-          secrets: secretCollector.values))
-    }
-    return IntrospectionResult(response: response, endpoint: prepared.request.url)
   }
 
   private static func redactedMessage(_ value: String) -> String {

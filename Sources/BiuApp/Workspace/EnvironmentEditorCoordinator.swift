@@ -49,14 +49,14 @@ final class EnvironmentEditorCoordinator {
     let signature = state.signature(for: newRows)
     guard signature != state.persistedSignatures[name] else { return }
     state.saveTask?.cancel()
-    state.saveTask = Task { @MainActor in
+    state.saveTask = Task { @MainActor [weak self] in
       do {
         try await Task.sleep(for: .milliseconds(450))
       } catch {
         return
       }
-      guard !Task.isCancelled else { return }
-      _ = save(named: name, rows: newRows, updateStatus: false)
+      guard !Task.isCancelled, let self else { return }
+      _ = self.save(named: name, rows: newRows, updateStatus: false)
     }
   }
 
@@ -93,8 +93,17 @@ final class EnvironmentEditorCoordinator {
       isDeleteEnvironmentPresented = false
       return
     }
+    let deletedSecretNames =
+      (workspace.environments.first { $0.name == deletedName }?.secretNames ?? [])
+      + state.rows.filter(\.isSecret).map(\.name)
+    let workspaceID = workspace.manifest?.id
     do {
       try state.delete(using: workspace)
+      if let workspaceID, !deletedSecretNames.isEmpty {
+        try? KeychainSecretStore().deleteAll(
+          workspaceID: workspaceID, environment: deletedName,
+          names: Array(Set(deletedSecretNames)))
+      }
       navigation.navigation.selection =
         state.name.isEmpty
         ? .workspace(workspaceRoot.standardizedFileURL)

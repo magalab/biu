@@ -43,24 +43,26 @@ struct RequestExecutionService {
       throw BiuError.unsupported(
         "\(requestProtocol.displayName) requests must be started as a session")
     }
-    let keychain = KeychainSecretStore()
-    let secretValues = SecretValueCollector()
-    let secretLookup: VariableResolver.SecretLookup = { name in
-      guard let manifest, !environmentName.isEmpty else { return nil }
-      return secretValues.lookup(name) {
-        keychain.get(workspaceID: manifest.id, environment: environmentName, name: $0)
-      }
-    }
+    let secretLookup = WorkspaceSecretLookup.make(
+      manifest: manifest, environmentName: environmentName)
+    let secretValues = secretLookup.collector
     let prepared: PreparedRequest
-    if requestProtocol == .graphql {
-      prepared = try GraphQLRequestPreparer().prepare(
-        request, environment: environment, secretLookup: secretLookup,
-        fileBaseURL: workspaceRoot
-      ).request
-    } else {
-      prepared = try RequestPreparer().prepare(
-        request, environment: environment, secretLookup: secretLookup,
-        fileBaseURL: workspaceRoot)
+    do {
+      if requestProtocol == .graphql {
+        prepared = try GraphQLRequestPreparer().prepare(
+          request, environment: environment, secretLookup: secretLookup.lookup,
+          fileBaseURL: workspaceRoot
+        ).request
+      } else {
+        prepared = try RequestPreparer().prepare(
+          request, environment: environment, secretLookup: secretLookup.lookup,
+          fileBaseURL: workspaceRoot)
+      }
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch {
+      throw BiuError.validation(
+        Redactor().redact(error.localizedDescription, secrets: secretValues.values))
     }
 
     let snapshot = try SnapshotFactory().make(
@@ -233,11 +235,7 @@ struct RequestExecutionService {
   private static func responseHeaderValue(
     _ name: String, value: String, redactor: Redactor, secretValues: [String]
   ) -> String {
-    let sensitiveNames: Set<String> = [
-      "authorization", "proxy-authorization", "cookie", "set-cookie", "www-authenticate",
-      "x-api-key", "api-key",
-    ]
-    guard !sensitiveNames.contains(name.lowercased()) else { return "<redacted>" }
+    guard !Redactor.isSensitiveHeader(name) else { return "<redacted>" }
     return redactor.redact(value, secrets: secretValues)
   }
 }

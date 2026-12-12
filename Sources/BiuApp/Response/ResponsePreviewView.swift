@@ -18,68 +18,90 @@ struct ResponsePreviewView: View {
   let bodyMode: ResponseBodyMode
   let searchText: String
 
-  private var previewImage: NSImage? {
-    if let mediaPreviewURL, let image = NSImage(contentsOf: mediaPreviewURL) {
-      return image
-    }
-    if !responseIsTruncated, let bodyData { return NSImage(data: bodyData) }
-    return nil
+  @State private var decodedImage: NSImage?
+
+  private var imageLoadKey: String {
+    guard isImage, !responseIsTruncated else { return "" }
+    if let mediaPreviewURL { return "url:\(mediaPreviewURL.path)" }
+    if let bodyData { return "data:\(bodyData.count):\(bodyData.hashValue)" }
+    return ""
   }
 
   var body: some View {
-    if responseIsTruncated && (isImage || isAudio || isVideo) {
-      emptyState(
-        title: "Media preview unavailable",
-        message: "The response is truncated. Enable Capture full and send again to preview it.",
-        systemImage: "exclamationmark.triangle")
-    } else if isImage, let image = previewImage {
-      ScrollView {
-        Image(nsImage: image)
-          .resizable()
-          .scaledToFit()
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
-          .padding(24)
-      }
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-    } else if isAudio, let mediaPreviewURL, !responseIsTruncated {
-      AudioResponsePreviewView(url: mediaPreviewURL)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(16)
-    } else if isVideo, let mediaPreviewURL, !responseIsTruncated {
-      VideoResponsePreviewView(url: mediaPreviewURL)
-        .frame(minWidth: 240, minHeight: 180)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(16)
-    } else if bodyMode == .tree && !responseTree.isEmpty {
-      ScrollView {
-        JSONResponseTree(nodes: responseTree)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(16)
-      }
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-    } else {
-      let displayedContent =
-        bodyMode == .pretty && !prettyResponse.isEmpty
-        ? prettyResponse
-        : response
-      ScrollView {
-        if response.isEmpty && !(bodyMode == .pretty && !prettyResponse.isEmpty) {
-          Text("Response will appear here")
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .foregroundStyle(.secondary)
-        } else if isJSON && bodyMode == .pretty && searchText.isEmpty {
-          JSONSyntaxText(text: displayedContent, accent: accent)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-          Text(ResponseTextSearch().filter(displayedContent, query: searchText))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .foregroundStyle(response.isEmpty ? .secondary : .primary)
+    Group {
+      if responseIsTruncated && (isImage || isAudio || isVideo) {
+        emptyState(
+          title: "Media preview unavailable",
+          message: "The response is truncated. Enable Capture full and send again to preview it.",
+          systemImage: "exclamationmark.triangle")
+      } else if isImage, let image = decodedImage {
+        ScrollView {
+          Image(nsImage: image)
+            .resizable()
+            .scaledToFit()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(24)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else if isAudio, let mediaPreviewURL, !responseIsTruncated {
+        AudioResponsePreviewView(url: mediaPreviewURL)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .padding(16)
+      } else if isVideo, let mediaPreviewURL, !responseIsTruncated {
+        VideoResponsePreviewView(url: mediaPreviewURL)
+          .frame(minWidth: 240, minHeight: 180)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .padding(16)
+      } else if bodyMode == .tree && !responseTree.isEmpty {
+        ScrollView {
+          JSONResponseTree(nodes: responseTree)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else {
+        let displayedContent =
+          bodyMode == .pretty && !prettyResponse.isEmpty
+          ? prettyResponse
+          : response
+        ScrollView {
+          if response.isEmpty && !(bodyMode == .pretty && !prettyResponse.isEmpty) {
+            Text("Response will appear here")
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .foregroundStyle(.secondary)
+          } else if isJSON && bodyMode == .pretty && searchText.isEmpty {
+            JSONSyntaxText(text: displayedContent, accent: accent)
+              .frame(maxWidth: .infinity, alignment: .leading)
+          } else {
+            Text(ResponseTextSearch().filter(displayedContent, query: searchText))
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .foregroundStyle(response.isEmpty ? .secondary : .primary)
+          }
+        }
+        .font(.system(.body, design: .monospaced))
+        .textSelection(.enabled)
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
-      .font(.system(.body, design: .monospaced))
-      .textSelection(.enabled)
-      .padding(16)
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+    .task(id: imageLoadKey) {
+      guard isImage, !responseIsTruncated else {
+        decodedImage = nil
+        return
+      }
+      let url = mediaPreviewURL
+      let data = bodyData
+      let image = await Task.detached(priority: .userInitiated) { () -> NSImage? in
+        if let url, let loaded = NSImage(contentsOf: url) {
+          return loaded
+        }
+        if let data {
+          return NSImage(data: data)
+        }
+        return nil
+      }.value
+      guard !Task.isCancelled else { return }
+      decodedImage = image
     }
   }
 

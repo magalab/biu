@@ -79,11 +79,20 @@ public final class LocalDatabase: @unchecked Sendable {
     do {
       database = try Self.openDatabase(at: path)
     } catch {
+      guard Self.shouldAttemptCorruptRecovery(for: error) else {
+        throw BiuError.storage("Unable to open local database: \(error.localizedDescription)")
+      }
       let recoveryURL = path.deletingLastPathComponent().appendingPathComponent(
         "\(path.lastPathComponent).corrupt-\(Int(Date().timeIntervalSince1970)).sqlite")
       if FileManager.default.fileExists(atPath: path.path) {
         try? FileManager.default.copyItem(at: path, to: recoveryURL)
         try? FileManager.default.removeItem(at: path)
+      }
+      for sidecarSuffix in ["-wal", "-shm"] {
+        let sidecarURL = URL(fileURLWithPath: path.path + sidecarSuffix)
+        if FileManager.default.fileExists(atPath: sidecarURL.path) {
+          try? FileManager.default.removeItem(at: sidecarURL)
+        }
       }
       do {
         database = try Self.openDatabase(at: path)
@@ -101,8 +110,23 @@ public final class LocalDatabase: @unchecked Sendable {
     }
   }
 
+  private static func shouldAttemptCorruptRecovery(for error: Error) -> Bool {
+    guard let databaseError = error as? DatabaseError else {
+      return false
+    }
+    switch databaseError.resultCode {
+    case .SQLITE_BUSY, .SQLITE_LOCKED, .SQLITE_PERM, .SQLITE_READONLY, .SQLITE_CANTOPEN,
+      .SQLITE_FULL, .SQLITE_NOMEM:
+      return false
+    default:
+      return true
+    }
+  }
+
   private static func openDatabase(at path: URL) throws -> DatabaseQueue {
-    let database = try DatabaseQueue(path: path.path)
+    var configuration = Configuration()
+    configuration.busyMode = .timeout(5.0)
+    let database = try DatabaseQueue(path: path.path, configuration: configuration)
     var migrator = DatabaseMigrator()
     migrator.registerMigration("v1") { db in
       try db.create(table: "runs") { table in
@@ -131,6 +155,14 @@ public final class LocalDatabase: @unchecked Sendable {
         table.add(column: "response_content_type", .text)
       }
     }
+    migrator.registerMigration("v5") { db in
+      try db.execute(
+        sql:
+          "CREATE INDEX IF NOT EXISTS idx_runs_request_started ON runs (request_id, started_at DESC)"
+      )
+      try db.execute(
+        sql: "CREATE INDEX IF NOT EXISTS idx_runs_started ON runs (started_at DESC)")
+    }
     try migrator.migrate(database)
     return database
   }
@@ -146,8 +178,18 @@ public final class LocalDatabase: @unchecked Sendable {
     }
     try database.write { db in
       try db.execute(
-        sql:
-          "INSERT OR REPLACE INTO runs (run_id, request_id, status, started_at, finished_at, environment, summary, snapshot_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        sql: """
+          INSERT INTO runs (run_id, request_id, status, started_at, finished_at, environment, summary, snapshot_json)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(run_id) DO UPDATE SET
+            request_id = excluded.request_id,
+            status = excluded.status,
+            started_at = excluded.started_at,
+            finished_at = excluded.finished_at,
+            environment = excluded.environment,
+            summary = excluded.summary,
+            snapshot_json = COALESCE(excluded.snapshot_json, runs.snapshot_json)
+          """,
         arguments: [
           runID.uuidString, requestID.uuidString, status, startedAt, finishedAt, environment,
           summary, snapshotJSON,

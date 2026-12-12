@@ -26,7 +26,6 @@ struct TOMLReader: Sendable {
     for rawLine in text.components(separatedBy: .newlines) {
       let line = rawLine.trimmingCharacters(in: .whitespaces)
       if line.isEmpty {
-        flushArray()
         continue
       }
       if line.hasPrefix("#") { continue }
@@ -39,11 +38,14 @@ struct TOMLReader: Sendable {
       if line.hasPrefix("[") && line.hasSuffix("]") {
         flushArray()
         currentArray = nil
-        currentSection = String(line.dropFirst().dropLast())
-        sections[currentSection!, default: [:]] = [:]
+        let sectionName = String(line.dropFirst().dropLast())
+        currentSection = sectionName
+        if sections[sectionName] == nil {
+          sections[sectionName] = [:]
+        }
         continue
       }
-      guard let equal = line.firstIndex(of: "=") else { continue }
+      guard let equal = Self.findKeyValueSeparator(in: line) else { continue }
       let key = Self.parseKey(String(line[..<equal]))
       let rawValue = line[line.index(after: equal)...].trimmingCharacters(in: .whitespaces)
       let value = Self.parseScalar(String(rawValue))
@@ -112,8 +114,32 @@ struct TOMLReader: Sendable {
       if isEscaped { result.append("\\") }
       return result
     }
-    if trimmed.hasPrefix("[") { return String(trimmed.dropFirst().dropLast()) }
+    if trimmed.hasPrefix("[") && trimmed.hasSuffix("]") {
+      return String(trimmed.dropFirst().dropLast())
+    }
     return trimmed
+  }
+
+  private static func findKeyValueSeparator(in line: String) -> String.Index? {
+    var inQuotes = false
+    var isEscaped = false
+    for index in line.indices {
+      let character = line[index]
+      if inQuotes {
+        if isEscaped {
+          isEscaped = false
+        } else if character == "\\" {
+          isEscaped = true
+        } else if character == "\"" {
+          inQuotes = false
+        }
+      } else if character == "\"" {
+        inQuotes = true
+      } else if character == "=" {
+        return index
+      }
+    }
+    return nil
   }
 
   private static func parseKey(_ raw: String) -> String {

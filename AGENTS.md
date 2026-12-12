@@ -4,16 +4,21 @@ This file describes the repository conventions for coding agents and maintainers
 
 ## Project boundaries
 
-- `Sources/BiuCore/Domain`: request models, validation, variables, JSON bodies, assertions,
-  and snapshots.
+- `Sources/BiuCore/Domain`: request models, validation, variables, JSON bodies, GraphQL AST/schema/validation,
+  gRPC/MQTT models, assertions, diagnostics, and snapshots.
 - `Sources/BiuCore/Workspace`: workspace TOML, migrations, atomic writes, file watching, and
   collection/request mutations.
-- `Sources/BiuCore/HTTP`: URLSession transport, cookies, headers, limits, redirects, and
-  response capture.
-- `Sources/BiuCore/Persistence`: disposable local execution history backed by GRDB.
-- `Sources/BiuApp`: macOS SwiftUI views, request editing, response presentation, settings, and
-  window/workspace coordination.
-- `Tests`: Core, integration, and App-level tests.
+- `Sources/BiuCore/HTTP`, `SSE`, `WebSocket`, `Execution`: URLSession transport, cookies, headers,
+  limits, redirects, SSE/WebSocket clients, execution coordination, and response capture.
+- `Sources/BiuCore/Persistence`: disposable local execution history (`LocalDatabase`) and SQLite Lab
+  inspection/query/export (`SQLiteInspector`, `SQLiteStatementPolicy`, `SQLiteResultExporter`) backed by GRDB.
+- `Sources/BiuCore/Import`, `Export`, `Secrets`, `Tools`: cURL/HAR import, cURL/MQTT export, Keychain
+  secret storage, and local developer tools.
+- `Sources/BiuCoreGRPC`: dynamic gRPC client, server reflection, schema cache/watcher, and protobuf codec.
+- `Sources/BiuCoreMQTT`: MQTT v3.1.1/v5 client session and TCP/TLS/WebSocket/QUIC transport.
+- `Sources/BiuApp`: macOS SwiftUI views, request editing, response presentation, protocol session
+  services, Developer Tools, SQLite Lab, settings, and window/workspace coordination.
+- `Tests`: Core, gRPC, MQTT, integration, and App-level tests.
 - `Scripts`: formatting, secret scanning, packaging, icon generation, and DMG verification.
 
 Keep storage, HTTP, validation, and redaction logic in `BiuCore`. Keep presentation and AppKit

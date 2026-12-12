@@ -253,28 +253,36 @@ public struct RequestPreparer: Sendable {
     if includeAuthentication {
       try request.auth.validate()
     }
+    let collector = SecretValueCollector()
+    let trackedSecretLookup: VariableResolver.SecretLookup = { name in
+      collector.lookup(name) { secretLookup($0) }
+    }
     let resolver = VariableResolver()
     let scopes = [
       runtimeOverrides, request.variables, environment?.values ?? [:], workspaceDefaults,
     ]
-    let urlString = try resolver.resolve(request.url, scopes: scopes, secretLookup: secretLookup)
+    let urlString = try resolver.resolve(
+      request.url, scopes: scopes, secretLookup: trackedSecretLookup)
     guard let url = URL(string: urlString), url.scheme != nil, url.host != nil else {
-      throw BiuError.invalidURL(urlString)
+      throw BiuError.invalidURL(Redactor().redactURL(urlString, secrets: collector.values))
     }
     var preparedURL = url
     if !request.queryParameters.isEmpty {
       guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
-        throw BiuError.invalidURL(urlString)
+        throw BiuError.invalidURL(Redactor().redactURL(urlString, secrets: collector.values))
       }
       let queryItems = try request.queryParameters.filter(\.enabled).map { parameter in
-        let name = try resolver.resolve(parameter.name, scopes: scopes, secretLookup: secretLookup)
+        let name = try resolver.resolve(
+          parameter.name, scopes: scopes, secretLookup: trackedSecretLookup)
         guard !name.isEmpty else { throw BiuError.validation("Query parameter name is empty") }
         let value = try resolver.resolve(
-          parameter.value, scopes: scopes, secretLookup: secretLookup)
+          parameter.value, scopes: scopes, secretLookup: trackedSecretLookup)
         return URLQueryItem(name: name, value: value)
       }
       components.queryItems = queryItems
-      guard let updatedURL = components.url else { throw BiuError.invalidURL(urlString) }
+      guard let updatedURL = components.url else {
+        throw BiuError.invalidURL(Redactor().redactURL(urlString, secrets: collector.values))
+      }
       preparedURL = updatedURL
     }
     var headers: [String: String] = [:]
@@ -332,11 +340,20 @@ public struct RequestPreparer: Sendable {
             filePath, scopes: scopes, secretLookup: secretLookup)
           let fileURL: URL
           if resolvedPath.hasPrefix("/") {
-            fileURL = URL(fileURLWithPath: resolvedPath)
+            fileURL = URL(fileURLWithPath: resolvedPath).standardizedFileURL
+              .resolvingSymlinksInPath()
           } else if let fileBaseURL {
-            fileURL = fileBaseURL.appendingPathComponent(resolvedPath)
+            let base = fileBaseURL.standardizedFileURL.resolvingSymlinksInPath()
+            let candidate = base.appendingPathComponent(resolvedPath).standardizedFileURL
+              .resolvingSymlinksInPath()
+            let basePrefix = base.path.hasSuffix("/") ? base.path : base.path + "/"
+            guard candidate.path == base.path || candidate.path.hasPrefix(basePrefix) else {
+              throw BiuError.validation("Multipart file path escapes the workspace")
+            }
+            fileURL = candidate
           } else {
-            fileURL = URL(fileURLWithPath: resolvedPath)
+            fileURL = URL(fileURLWithPath: resolvedPath).standardizedFileURL
+              .resolvingSymlinksInPath()
           }
           let filename = fileURL.lastPathComponent
           guard Self.isValidMultipartHeaderValue(filename)
@@ -405,7 +422,9 @@ public struct RequestPreparer: Sendable {
           var items = components?.queryItems ?? []
           items.append(URLQueryItem(name: key, value: resolvedValue))
           components?.queryItems = items
-          guard let updated = components?.url else { throw BiuError.invalidURL(urlString) }
+          guard let updated = components?.url else {
+            throw BiuError.invalidURL(Redactor().redactURL(urlString, secrets: collector.values))
+          }
           preparedURL = updated
         } else {
           guard HTTPHeaderValidation.isValidValue(resolvedValue) else {

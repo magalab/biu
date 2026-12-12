@@ -30,11 +30,15 @@ public struct KeychainSecretStore: Sendable {
       kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "Biu",
       kSecAttrAccount as String: account,
     ]
-    let attributes: [String: Any] = [kSecValueData as String: data]
+    let attributes: [String: Any] = [
+      kSecValueData as String: data,
+      kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+    ]
     let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
     if status == errSecItemNotFound {
       var add = query
       add[kSecValueData as String] = data
+      add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
       guard SecItemAdd(add as CFDictionary, nil) == errSecSuccess else {
         throw BiuError.storage("Unable to store Keychain secret")
       }
@@ -52,6 +56,12 @@ public struct KeychainSecretStore: Sendable {
     let status = SecItemDelete(query as CFDictionary)
     guard status == errSecSuccess || status == errSecItemNotFound else {
       throw BiuError.storage("Unable to delete Keychain secret")
+    }
+  }
+
+  public func deleteAll(workspaceID: UUID, environment: String, names: [String]) throws {
+    for name in names {
+      try delete(workspaceID: workspaceID, environment: environment, name: name)
     }
   }
 }

@@ -1,5 +1,6 @@
 import BiuCore
 import Foundation
+import os
 
 enum GRPCCertificateLoaderError: Error, LocalizedError, Sendable, Equatable {
   case workspaceRequired
@@ -42,6 +43,11 @@ struct GRPCCertificateLoader: Sendable {
     let url = try resolveURL(path, workspaceRoot: workspaceRoot)
     guard FileManager.default.fileExists(atPath: url.path) else {
       throw GRPCCertificateLoaderError.missingFile
+    }
+    if let fileSize = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+      fileSize > maximumCertificateBytes
+    {
+      throw GRPCCertificateLoaderError.tooLarge
     }
     guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else {
       throw GRPCCertificateLoaderError.unreadable
@@ -121,7 +127,18 @@ struct GRPCCertificateLoader: Sendable {
 final class GRPCSecurityScopedResourceAccess {
   // The original picker URL owns the security scope. The symlink-resolved path is only a stable
   // reconciliation key and must not be used to start or stop that scope.
-  private var resources: [String: URL] = [:]
+  private let resources = OSAllocatedUnfairLock<[String: URL]>(initialState: [:])
+
+  deinit {
+    let urls = resources.withLock { state -> [URL] in
+      let values = Array(state.values)
+      state.removeAll()
+      return values
+    }
+    for url in urls {
+      url.stopAccessingSecurityScopedResource()
+    }
+  }
 
   @discardableResult
   func retain(_ urls: [URL]) -> [URL] {
@@ -129,12 +146,13 @@ final class GRPCSecurityScopedResourceAccess {
     for url in urls {
       let accessURL = url.standardizedFileURL
       let resolvedPath = accessURL.resolvingSymlinksInPath().path
-      guard resources[resolvedPath] == nil else { continue }
+      let alreadyRetained = resources.withLock { $0[resolvedPath] != nil }
+      guard !alreadyRetained else { continue }
       guard accessURL.startAccessingSecurityScopedResource() else {
         failedURLs.append(url)
         continue
       }
-      resources[resolvedPath] = accessURL
+      resources.withLock { $0[resolvedPath] = accessURL }
     }
     return failedURLs
   }
@@ -144,17 +162,23 @@ final class GRPCSecurityScopedResourceAccess {
       paths.filter { $0.hasPrefix("/") }.map {
         URL(fileURLWithPath: $0).standardizedFileURL.resolvingSymlinksInPath().path
       })
-    let pathsToRelease = resources.keys.filter { !retainedPaths.contains($0) }
-    for path in pathsToRelease {
-      resources[path]?.stopAccessingSecurityScopedResource()
-      resources.removeValue(forKey: path)
+    let urlsToRelease = resources.withLock { state -> [URL] in
+      let pathsToRelease = state.keys.filter { !retainedPaths.contains($0) }
+      return pathsToRelease.compactMap { state.removeValue(forKey: $0) }
+    }
+    for url in urlsToRelease {
+      url.stopAccessingSecurityScopedResource()
     }
   }
 
   func releaseAll() {
-    for url in resources.values {
+    let urls = resources.withLock { state -> [URL] in
+      let values = Array(state.values)
+      state.removeAll()
+      return values
+    }
+    for url in urls {
       url.stopAccessingSecurityScopedResource()
     }
-    resources.removeAll()
   }
 }

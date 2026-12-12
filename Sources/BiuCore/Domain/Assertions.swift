@@ -135,16 +135,28 @@ public struct Redactor: Sendable {
     "token", "key", "password", "secret", "api_key", "api-key", "access_token",
     "refresh_token",
   ]
+  private static let sensitiveHeaderNames: Set<String> = [
+    "authorization", "proxy-authorization", "cookie", "set-cookie", "www-authenticate",
+    "x-api-key", "api-key", "x-auth-token", "x-access-token", "x-csrf-token",
+    "last-event-id", "sec-websocket-protocol",
+  ]
+  private static let secretPlaceholderRegex = try? NSRegularExpression(
+    pattern: #"\{\{secret:[^{}]+\}\}"#)
 
   public init() {}
 
+  public static func isSensitiveHeader(_ name: String) -> Bool {
+    let normalized = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    return sensitiveHeaderNames.contains(normalized) || normalized.hasPrefix("x-secret-")
+  }
+
   public func redact(_ value: String, secrets: [String] = []) -> String {
     var result = value
-    for secret in secrets where !secret.isEmpty {
+    let orderedSecrets = secrets.filter { !$0.isEmpty }.sorted { $0.count > $1.count }
+    for secret in orderedSecrets {
       result = result.replacingOccurrences(of: secret, with: "<redacted>")
     }
-    let pattern = #"\{\{secret:[^{}]+\}\}"#
-    if let regex = try? NSRegularExpression(pattern: pattern) {
+    if let regex = Self.secretPlaceholderRegex {
       let range = NSRange(result.startIndex..<result.endIndex, in: result)
       result = regex.stringByReplacingMatches(
         in: result, range: range, withTemplate: "<redacted>")
@@ -184,11 +196,7 @@ public struct Redactor: Sendable {
   }
 
   private func redactURLComponent(_ value: String, secrets: [String]) -> String {
-    let redacted = redact(value, secrets: secrets)
-    let pattern = #"\{\{secret:[^{}]+\}\}"#
-    guard let regex = try? NSRegularExpression(pattern: pattern) else { return redacted }
-    let range = NSRange(redacted.startIndex..<redacted.endIndex, in: redacted)
-    return regex.stringByReplacingMatches(in: redacted, range: range, withTemplate: "<redacted>")
+    redact(value, secrets: secrets)
   }
 
   private func redactURLHost(_ value: String, secrets: [String]) -> String {

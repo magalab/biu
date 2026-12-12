@@ -39,36 +39,36 @@ final class RequestArtifactCoordinator {
 
   func copyAsCurl() {
     do {
-      let keychain = KeychainSecretStore()
-      let secretValues = SecretValueCollector()
       let selectedManifest = workspace.manifest
       let selectedEnvironmentName = environment.name
       let request = draft.currentRequest()
       let activeEnvironment = try activeEnvironment()
-      let secretLookup: VariableResolver.SecretLookup = { name in
-        guard let selectedManifest, !selectedEnvironmentName.isEmpty else { return nil }
-        return secretValues.lookup(name) {
-          keychain.get(
-            workspaceID: selectedManifest.id, environment: selectedEnvironmentName, name: $0)
-        }
-      }
+      let secretLookup = WorkspaceSecretLookup.make(
+        manifest: selectedManifest, environmentName: selectedEnvironmentName)
+      let secretValues = secretLookup.collector
       let curl: String
-      if request.requestProtocol == .graphql {
-        let prepared = try GraphQLRequestPreparer().prepare(
-          request, environment: activeEnvironment, secretLookup: secretLookup,
-          fileBaseURL: workspace.workspaceRoot)
-        curl = CurlExporter().export(prepared.request, secretValues: secretValues.values)
-      } else {
-        let prepared = try RequestPreparer().prepare(
-          request, environment: activeEnvironment, secretLookup: secretLookup,
-          fileBaseURL: workspace.workspaceRoot)
-        curl = CurlExporter().export(prepared, secretValues: secretValues.values)
+      do {
+        if request.requestProtocol == .graphql {
+          let prepared = try GraphQLRequestPreparer().prepare(
+            request, environment: activeEnvironment, secretLookup: secretLookup.lookup,
+            fileBaseURL: workspace.workspaceRoot)
+          curl = CurlExporter().export(prepared.request, secretValues: secretValues.values)
+        } else {
+          let prepared = try RequestPreparer().prepare(
+            request, environment: activeEnvironment, secretLookup: secretLookup.lookup,
+            fileBaseURL: workspace.workspaceRoot)
+          curl = CurlExporter().export(prepared, secretValues: secretValues.values)
+        }
+      } catch {
+        throw BiuError.validation(
+          Redactor().redact(error.localizedDescription, secrets: secretValues.values))
       }
       NSPasteboard.general.clearContents()
       NSPasteboard.general.setString(curl, forType: .string)
       navigation.reportStatus("Copied cURL command")
     } catch {
-      navigation.reportStatus("Copy cURL failed: \(error.localizedDescription)")
+      navigation.reportStatus(
+        "Copy cURL failed: \(Redactor().redact(error.localizedDescription))")
     }
   }
 

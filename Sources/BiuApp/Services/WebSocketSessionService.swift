@@ -39,6 +39,7 @@ final class WebSocketSessionService {
   @ObservationIgnored var runToken = UUID()
   @ObservationIgnored private var heartbeatTask: Task<Void, Never>?
   @ObservationIgnored private var pingTask: Task<Void, Never>?
+  @ObservationIgnored private var sendTasks: [UUID: Task<Void, Never>] = [:]
   @ObservationIgnored private var isPingInFlight = false
 
   private struct Configuration: Sendable {
@@ -69,16 +70,18 @@ final class WebSocketSessionService {
     statusMessage = "Preparing WebSocket…"
 
     do {
-      let keychain = KeychainSecretStore()
-      let secretCollector = SecretValueCollector()
-      let prepared = try RequestPreparer().prepareWebSocket(
-        request, environment: environment,
-        secretLookup: { name in
-          guard let manifest, !environmentName.isEmpty else { return nil }
-          return secretCollector.lookup(name) {
-            keychain.get(workspaceID: manifest.id, environment: environmentName, name: $0)
-          }
-        }, fileBaseURL: workspaceRoot)
+      let secretLookup = WorkspaceSecretLookup.make(
+        manifest: manifest, environmentName: environmentName)
+      let secretCollector = secretLookup.collector
+      let prepared: PreparedRequest
+      do {
+        prepared = try RequestPreparer().prepareWebSocket(
+          request, environment: environment, secretLookup: secretLookup.lookup,
+          fileBaseURL: workspaceRoot)
+      } catch {
+        throw BiuError.validation(
+          Redactor().redact(error.localizedDescription, secrets: secretCollector.values))
+      }
       let snapshot = try SnapshotFactory().make(
         for: request, preparedRequest: prepared, environment: environment,
         environmentName: environmentName.isEmpty ? nil : environmentName,
@@ -99,10 +102,11 @@ final class WebSocketSessionService {
       self.historyState = historyState
       launch(configuration!, token: token)
     } catch {
+      let message = Redactor().redact(error.localizedDescription, secrets: secretValues)
       state = .failed
       metadata.state = .failed
-      metadata.endReason = error.localizedDescription
-      statusMessage = error.localizedDescription
+      metadata.endReason = message
+      statusMessage = message
       configuration = nil
     }
   }
@@ -113,7 +117,9 @@ final class WebSocketSessionService {
     guard !text.isEmpty, let connection, canSend else { return false }
     let token = runToken
     let stats = sessionStats
-    Task { [weak self] in
+    let taskID = UUID()
+    sendTasks[taskID] = Task { [weak self] in
+      defer { self?.sendTasks.removeValue(forKey: taskID) }
       do {
         try await connection.send(.text(text))
         guard let self, self.runToken == token else { return }
@@ -126,7 +132,8 @@ final class WebSocketSessionService {
       } catch is CancellationError {
       } catch {
         guard let self, self.runToken == token else { return }
-        self.statusMessage = "Send failed: \(error.localizedDescription)"
+        let message = Redactor().redact(error.localizedDescription, secrets: self.secretValues)
+        self.statusMessage = "Send failed: \(message)"
       }
     }
     return true
@@ -137,7 +144,9 @@ final class WebSocketSessionService {
     guard !value.isEmpty, let connection, canSend else { return false }
     let token = runToken
     let stats = sessionStats
-    Task { [weak self] in
+    let taskID = UUID()
+    sendTasks[taskID] = Task { [weak self] in
+      defer { self?.sendTasks.removeValue(forKey: taskID) }
       do {
         try await connection.send(.binary(value))
         guard let self, self.runToken == token else { return }
@@ -148,7 +157,8 @@ final class WebSocketSessionService {
       } catch is CancellationError {
       } catch {
         guard let self, self.runToken == token else { return }
-        self.statusMessage = "Send failed: \(error.localizedDescription)"
+        let message = Redactor().redact(error.localizedDescription, secrets: self.secretValues)
+        self.statusMessage = "Send failed: \(message)"
       }
     }
     return true
@@ -178,6 +188,8 @@ final class WebSocketSessionService {
     statusMessage = "Stopped"
     historyState?.update(metadata)
     connection?.close(1000, "user stopped")
+    for task in sendTasks.values { task.cancel() }
+    sendTasks.removeAll()
     cancelCurrentTask()
     connection = nil
   }
@@ -193,7 +205,8 @@ final class WebSocketSessionService {
             let connection = try await WebSocketClient(
               timeout: configuration.timeout, cookieJar: configuration.cookieJar,
               proxy: configuration.proxy
-            ).connect(configuration.preparedRequest)
+            ).connect(
+              configuration.preparedRequest, secretValues: configuration.secretValues)
             await relay.connected(connection)
             var receivedCount = 0
             do {

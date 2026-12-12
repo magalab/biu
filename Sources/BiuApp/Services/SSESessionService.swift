@@ -59,16 +59,18 @@ final class SSESessionService {
     statusMessage = "Preparing SSE…"
 
     do {
-      let keychain = KeychainSecretStore()
-      let secretValues = SecretValueCollector()
-      let prepared = try RequestPreparer().prepareSSE(
-        request, environment: environment,
-        secretLookup: { name in
-          guard let manifest, !environmentName.isEmpty else { return nil }
-          return secretValues.lookup(name) {
-            keychain.get(workspaceID: manifest.id, environment: environmentName, name: $0)
-          }
-        }, fileBaseURL: workspaceRoot)
+      let secretLookup = WorkspaceSecretLookup.make(
+        manifest: manifest, environmentName: environmentName)
+      let secretValues = secretLookup.collector
+      let prepared: PreparedRequest
+      do {
+        prepared = try RequestPreparer().prepareSSE(
+          request, environment: environment, secretLookup: secretLookup.lookup,
+          fileBaseURL: workspaceRoot)
+      } catch {
+        throw BiuError.validation(
+          Redactor().redact(error.localizedDescription, secrets: secretValues.values))
+      }
       let snapshot = try SnapshotFactory().make(
         for: request, preparedRequest: prepared, environment: environment,
         environmentName: environmentName.isEmpty ? nil : environmentName,
@@ -86,10 +88,11 @@ final class SSESessionService {
       self.historyState = historyState
       launch(configuration!, token: token, lastEventID: nil, initialGeneration: 1)
     } catch {
+      let message = Redactor().redact(error.localizedDescription)
       state = .failed
       metadata.state = .failed
-      metadata.endReason = error.localizedDescription
-      statusMessage = error.localizedDescription
+      metadata.endReason = message
+      statusMessage = message
       configuration = nil
     }
   }

@@ -107,17 +107,17 @@ struct ResponsePanelHeader: View {
   private func tabTitle(_ tab: ResponseTab) -> some View {
     switch tab {
     case .preview:
-      Text("Preview", bundle: .module)
+      Text("Preview", bundle: BiuLocalization.bundle)
     case .headers:
       if protocolName.caseInsensitiveCompare("gRPC") == .orderedSame {
-        Text("Metadata", bundle: .module)
+        Text("Metadata", bundle: BiuLocalization.bundle)
       } else {
-        Text("Headers", bundle: .module)
+        Text("Headers", bundle: BiuLocalization.bundle)
       }
     case .cookies:
-      Text("Cookies", bundle: .module)
+      Text("Cookies", bundle: BiuLocalization.bundle)
     case .tests:
-      Text("Tests", bundle: .module)
+      Text("Tests", bundle: BiuLocalization.bundle)
     }
   }
 

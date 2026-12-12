@@ -41,6 +41,15 @@ public struct HARImportedRequest: Identifiable, Hashable, Sendable {
   /// explicit import choice in the preview UI.
   public func sanitizedRequest() -> RequestDocument {
     var sanitized = request
+    if var components = URLComponents(string: sanitized.url),
+      components.user != nil || components.password != nil
+    {
+      components.user = nil
+      components.password = nil
+      if let stripped = components.string {
+        sanitized.url = stripped
+      }
+    }
     sanitized.headers.removeAll {
       sensitiveHeaderIDs.contains($0.id) || HARImporter.isSensitiveHeaderName($0.name)
     }
@@ -57,6 +66,7 @@ public struct HARImportedRequest: Identifiable, Hashable, Sendable {
       for index in fields.indices {
         if HARImporter.isSensitiveParameterName(fields[index].name) {
           fields[index].enabled = false
+          fields[index].value = ""
         }
       }
       sanitized.body = .form(fields)
@@ -64,6 +74,8 @@ public struct HARImportedRequest: Identifiable, Hashable, Sendable {
       for index in parts.indices {
         if HARImporter.isSensitiveParameterName(parts[index].name) {
           parts[index].enabled = false
+          parts[index].value = ""
+          parts[index].filePath = nil
         }
       }
       sanitized.body = .multipart(parts)

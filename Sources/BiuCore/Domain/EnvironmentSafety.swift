@@ -10,8 +10,18 @@ public struct EnvironmentSafety: Sendable {
       .trimmingCharacters(in: .whitespacesAndNewlines)
       .lowercased()
     let tokens = normalized.split { $0 == "-" || $0 == "_" || $0 == "." || $0 == " " }
-    let productionTokens = ["production", "prod", "live", "线上", "生产", "正式"]
-    return tokens.contains { productionTokens.contains(String($0)) }
+    let productionTokens: Set<String> = ["production", "prod", "live", "线上", "生产", "正式"]
+    let chineseProductionSubstrings = ["线上", "生产", "正式"]
+    return tokens.contains { rawToken in
+      let token = String(rawToken)
+      if productionTokens.contains(token) {
+        return true
+      }
+      if token.hasPrefix("prod"), token.dropFirst(4).allSatisfy(\.isNumber) {
+        return true
+      }
+      return chineseProductionSubstrings.contains { token.contains($0) }
+    }
   }
 
   public func requiresConfirmation(

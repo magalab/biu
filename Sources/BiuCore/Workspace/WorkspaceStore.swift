@@ -179,13 +179,15 @@ public struct WorkspaceStore: Sendable {
 
   public func createCollection(in root: URL, name: String, parent: URL? = nil) throws -> URL {
     let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty, !trimmed.contains("/"), !trimmed.contains("\\") else {
+    guard !trimmed.isEmpty, trimmed != ".", trimmed != "..", !trimmed.contains("/"),
+      !trimmed.contains("\\")
+    else {
       throw BiuError.validation("Collection name is invalid")
     }
     let collections = root.appendingPathComponent("collections", isDirectory: true)
-      .standardizedFileURL
+      .standardizedFileURL.resolvingSymlinksInPath()
     try FileManager.default.createDirectory(at: collections, withIntermediateDirectories: true)
-    let parentURL = (parent ?? collections).standardizedFileURL
+    let parentURL = (parent ?? collections).standardizedFileURL.resolvingSymlinksInPath()
     let collectionsPath = collections.path
     guard parentURL.path == collectionsPath || parentURL.path.hasPrefix(collectionsPath + "/")
     else {
@@ -207,7 +209,9 @@ public struct WorkspaceStore: Sendable {
 
   public func renameCollection(at url: URL, to name: String) throws -> URL {
     let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty, !trimmed.contains("/"), !trimmed.contains("\\") else {
+    guard !trimmed.isEmpty, trimmed != ".", trimmed != "..", !trimmed.contains("/"),
+      !trimmed.contains("\\")
+    else {
       throw BiuError.validation("Collection name is invalid")
     }
     guard collectionRoot(containing: url) != nil else {
@@ -223,8 +227,8 @@ public struct WorkspaceStore: Sendable {
   }
 
   public func moveCollection(at url: URL, to parent: URL) throws -> URL {
-    let source = url.standardizedFileURL
-    let targetParent = parent.standardizedFileURL
+    let source = url.standardizedFileURL.resolvingSymlinksInPath()
+    let targetParent = parent.standardizedFileURL.resolvingSymlinksInPath()
     guard let collectionsRoot = collectionRoot(containing: source) else {
       throw BiuError.validation("Collection must be inside a workspace collections folder")
     }
@@ -265,13 +269,13 @@ public struct WorkspaceStore: Sendable {
       throw BiuError.validation("Collection must be inside a workspace collections folder")
     }
     guard FileManager.default.fileExists(atPath: url.path) else {
-      throw BiuError.storage("Collection does not exist at (url.path)")
+      throw BiuError.storage("Collection does not exist at \(url.path)")
     }
     try FileManager.default.removeItem(at: url)
   }
 
   private func collectionRoot(containing url: URL) -> URL? {
-    let standardized = url.standardizedFileURL
+    let standardized = url.standardizedFileURL.resolvingSymlinksInPath()
     let components = standardized.pathComponents
     guard let collectionsIndex = components.lastIndex(of: "collections"),
       collectionsIndex < components.count - 1
@@ -1106,12 +1110,12 @@ public struct WorkspaceStore: Sendable {
   }
 
   private static func isSensitiveFieldName(_ name: String) -> Bool {
+    if Redactor.isSensitiveHeader(name) { return true }
     let normalized = name.lowercased()
     return [
-      "authorization", "cookie", "set-cookie", "proxy-authorization", "x-api-key", "api-key",
       "token", "key", "password", "secret", "api_key", "access_token", "refresh_token",
     ].contains(normalized)
-      || normalized.contains("password") || normalized.hasPrefix("x-secret-")
+      || normalized.contains("password")
   }
 
   public func writeRecoveryCopy(content: String, for url: URL) throws -> URL {
@@ -1129,7 +1133,7 @@ public struct WorkspaceStore: Sendable {
     let temporary = url.deletingLastPathComponent().appendingPathComponent(
       ".\(url.lastPathComponent).\(UUID().uuidString).tmp")
     defer { try? FileManager.default.removeItem(at: temporary) }
-    try text.data(using: .utf8)!.write(to: temporary, options: .atomic)
+    try Data(text.utf8).write(to: temporary, options: .atomic)
     _ = try FileManager.default.replaceItemAt(
       url, withItemAt: temporary, backupItemName: nil, options: .usingNewMetadataOnly)
   }

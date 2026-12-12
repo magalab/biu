@@ -108,6 +108,6 @@ a future enhancement.
 ## Code boundaries
 
 The SwiftUI entry point and individual tool views live under `Sources/BiuApp/Tools/`. Shared
-presentation components and localized status labels are in `DeveloperToolSupport.swift`. Parsing
+presentation components and localized status labels are in `Sources/BiuApp/Tools/Shared/ToolSupport.swift`. Parsing
 and cryptographic or data-processing logic lives in `Sources/BiuCore/Tools/`; cURL and HAR parsing
 lives in `Sources/BiuCore/Import/`, so tool views do not own networking tasks.

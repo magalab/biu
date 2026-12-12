@@ -6,13 +6,14 @@ struct AudioResponsePreviewView: View {
   let url: URL
   @State private var player: AVAudioPlayer?
   @State private var loadError: String?
+  @State private var isPlaying = false
 
   var body: some View {
     Group {
       if let loadError {
         MediaPlaybackErrorView(title: "Audio preview unavailable", message: loadError)
       } else if let player {
-        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+        TimelineView(.animation(minimumInterval: 0.25, paused: !isPlaying)) { _ in
           VStack(spacing: 16) {
             Image(systemName: "waveform.circle.fill")
               .font(.system(size: 54))
@@ -45,8 +46,9 @@ struct AudioResponsePreviewView: View {
               Button {
                 if player.isPlaying {
                   player.pause()
+                  isPlaying = false
                 } else {
-                  player.play()
+                  isPlaying = player.play()
                 }
               } label: {
                 Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
@@ -57,6 +59,7 @@ struct AudioResponsePreviewView: View {
               Button {
                 player.currentTime = player.duration
                 player.pause()
+                isPlaying = false
               } label: {
                 Image(systemName: "forward.end.fill")
               }

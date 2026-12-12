@@ -432,6 +432,16 @@ public final class SQLiteInspectorSession: @unchecked Sendable {
     let identifier = Self.quoteIdentifier(object.name)
     return try database.read { db in
       let indexRows = try Row.fetchAll(db, sql: "PRAGMA index_list(\"\(identifier)\")")
+      let sqlRows = try Row.fetchAll(
+        db,
+        sql: "SELECT name, sql FROM sqlite_schema WHERE type = 'index' AND tbl_name = ?",
+        arguments: [object.name])
+      var sqlByName: [String: String] = [:]
+      for sqlRow in sqlRows {
+        if let name: String = sqlRow["name"], let sql: String = sqlRow["sql"] {
+          sqlByName[name] = sql
+        }
+      }
       return try indexRows.compactMap { row -> SQLiteIndexInfo? in
         guard let name: String = row["name"] else { return nil }
         let indexIdentifier = Self.quoteIdentifier(name)
@@ -441,16 +451,12 @@ public final class SQLiteInspectorSession: @unchecked Sendable {
         ).compactMap { indexRow in
           indexRow["name"] as String?
         }
-        let sql: String? = try String.fetchOne(
-          db,
-          sql: "SELECT sql FROM sqlite_schema WHERE type = 'index' AND name = ?",
-          arguments: [name])
         return SQLiteIndexInfo(
           name: name,
           isUnique: ((row["unique"] as Int?) ?? 0) != 0,
           origin: row["origin"],
           columns: columns,
-          sql: sql)
+          sql: sqlByName[name])
       }
     }
   }
@@ -974,21 +980,13 @@ public enum SQLiteInspectorService {
     stagingDirectoryURL: URL? = nil
   ) throws -> SQLiteInspectorSession {
     do {
-      let hasWAL =
-        try sourceHasWAL
-        ?? database.read { db in
-          let journalMode: String = try String.fetchOne(db, sql: "PRAGMA journal_mode") ?? ""
-          return journalMode.caseInsensitiveCompare("wal") == .orderedSame
-        }
-      let tableCount = try database.read { db in
-        try Int.fetchOne(
-          db,
-          sql:
-            "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
-          ?? 0
-      }
-      let pragmaInfo = try database.read { db in
+      let metadata = try database.read { db in
         (
+          tableCount: try Int.fetchOne(
+            db,
+            sql:
+              "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+          ) ?? 0,
           journalMode: try String.fetchOne(db, sql: "PRAGMA journal_mode") ?? "",
           encoding: try String.fetchOne(db, sql: "PRAGMA encoding") ?? "",
           pageSize: try Int.fetchOne(db, sql: "PRAGMA page_size") ?? 0,
@@ -997,6 +995,8 @@ public enum SQLiteInspectorService {
           userVersion: try Int.fetchOne(db, sql: "PRAGMA user_version") ?? 0
         )
       }
+      let hasWAL =
+        sourceHasWAL ?? (metadata.journalMode.caseInsensitiveCompare("wal") == .orderedSame)
       let fileSize =
         try FileManager.default.attributesOfItem(atPath: sourceURL.path)[.size] as? Int64
       let info = SQLiteDatabaseInfo(
@@ -1004,14 +1004,14 @@ public enum SQLiteInspectorService {
         mode: mode,
         isBiuInternalDatabase: Self.isBiuInternalDatabase(sourceURL),
         hasWAL: hasWAL,
-        tableCount: tableCount,
+        tableCount: metadata.tableCount,
         fileSize: fileSize,
-        journalMode: pragmaInfo.journalMode,
-        encoding: pragmaInfo.encoding,
-        pageSize: pragmaInfo.pageSize,
-        pageCount: pragmaInfo.pageCount,
-        freelistCount: pragmaInfo.freelistCount,
-        userVersion: pragmaInfo.userVersion)
+        journalMode: metadata.journalMode,
+        encoding: metadata.encoding,
+        pageSize: metadata.pageSize,
+        pageCount: metadata.pageCount,
+        freelistCount: metadata.freelistCount,
+        userVersion: metadata.userVersion)
       return SQLiteInspectorSession(
         database: database,
         databaseInfo: info,
@@ -1089,7 +1089,7 @@ public enum SQLiteInspectorService {
   }
 
   private static func isBiuInternalDatabase(_ url: URL) -> Bool {
-    let normalizedURL = url.standardizedFileURL
+    let normalizedURL = url.standardizedFileURL.resolvingSymlinksInPath()
     guard normalizedURL.lastPathComponent == "local.sqlite" else { return false }
     let biuDirectory = normalizedURL.deletingLastPathComponent()
     guard biuDirectory.lastPathComponent == ".biu" else { return false }
@@ -1097,201 +1097,5 @@ public enum SQLiteInspectorService {
     let workspaceManifest = biuDirectory.deletingLastPathComponent()
       .appendingPathComponent("workspace.toml")
     return FileManager.default.fileExists(atPath: workspaceManifest.path)
-  }
-}
-
-private enum SQLStatementPolicy {
-  static func validateReadOnly(statement: Statement, sql: String) throws {
-    guard statement.columnCount > 0 else {
-      throw SQLiteInspectorError.statementMustBeReadOnly
-    }
-    guard statement.isReadonly else {
-      throw SQLiteInspectorError.statementMustBeReadOnly
-    }
-    let tokens = SQLTokenScanner.tokens(in: sql)
-    if tokens.contains("LOAD_EXTENSION") || tokens.contains("ATTACH") || tokens.contains("DETACH") {
-      throw SQLiteInspectorError.unsupportedStatement("external database or extension access")
-    }
-    if tokens.first == "PRAGMA" && !isAllowedReadOnlyPragma(tokens) {
-      throw SQLiteInspectorError.unsupportedStatement("this PRAGMA")
-    }
-  }
-
-  static func validateMutation(statement: Statement, sql: String) throws {
-    guard !statement.isReadonly else {
-      throw SQLiteInspectorError.unsupportedStatement("read-only SQL in direct edit mode")
-    }
-    try validateMutation(sql: sql)
-  }
-
-  static func validateMutation(sql: String) throws {
-    let tokens = SQLTokenScanner.tokens(in: sql)
-    let blocked: Set<String> = [
-      "ATTACH", "DETACH", "LOAD_EXTENSION", "VACUUM", "BEGIN", "COMMIT", "ROLLBACK",
-      "SAVEPOINT", "RELEASE", "PRAGMA",
-    ]
-    if let token = tokens.first(where: blocked.contains) {
-      throw SQLiteInspectorError.unsupportedStatement(token)
-    }
-  }
-
-  private static func isAllowedReadOnlyPragma(_ tokens: [String]) -> Bool {
-    guard tokens.count >= 2 else { return false }
-    let allowed: Set<String> = [
-      "TABLE_INFO", "TABLE_XINFO", "INDEX_LIST", "INDEX_INFO", "INDEX_XINFO",
-      "FOREIGN_KEY_LIST", "SCHEMA_VERSION", "USER_VERSION", "PAGE_COUNT", "FREELIST_COUNT",
-      "INTEGRITY_CHECK", "QUICK_CHECK",
-    ]
-    return allowed.contains(tokens[1])
-  }
-}
-
-private enum SQLTokenScanner {
-  static func tokens(in sql: String) -> [String] {
-    let characters = Array(sql.utf8)
-    var tokens: [String] = []
-    var index = 0
-
-    while index < characters.count {
-      let byte = characters[index]
-      if byte == 45, index + 1 < characters.count, characters[index + 1] == 45 {
-        index += 2
-        while index < characters.count && characters[index] != 10 { index += 1 }
-        continue
-      }
-      if byte == 47, index + 1 < characters.count, characters[index + 1] == 42 {
-        index += 2
-        while index + 1 < characters.count {
-          if characters[index] == 42 && characters[index + 1] == 47 {
-            index += 2
-            break
-          }
-          index += 1
-        }
-        continue
-      }
-      if byte == 39 || byte == 34 || byte == 96 {
-        let quote = byte
-        index += 1
-        while index < characters.count {
-          if characters[index] == quote {
-            if index + 1 < characters.count && characters[index + 1] == quote {
-              index += 2
-            } else {
-              index += 1
-              break
-            }
-          } else {
-            index += 1
-          }
-        }
-        continue
-      }
-      if byte == 91 {
-        index += 1
-        while index < characters.count && characters[index] != 93 { index += 1 }
-        if index < characters.count { index += 1 }
-        continue
-      }
-      if isWordByte(byte) {
-        let start = index
-        index += 1
-        while index < characters.count && isWordByte(characters[index]) { index += 1 }
-        tokens.append(String(decoding: characters[start..<index], as: UTF8.self).uppercased())
-      } else {
-        index += 1
-      }
-    }
-    return tokens
-  }
-
-  private static func isWordByte(_ byte: UInt8) -> Bool {
-    (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57)
-      || byte == 95
-  }
-}
-
-public enum SQLiteResultExporter {
-  public static func csv(_ result: SQLiteQueryResult) -> String {
-    let rows = [result.columns] + result.rows.map(\.values).map { $0.map(Self.csvValue) }
-    return rows.map { $0.map(Self.csvField).joined(separator: ",") }.joined(separator: "\n") + "\n"
-  }
-
-  public static func json(_ result: SQLiteQueryResult) throws -> Data {
-    let columns = uniqueColumnNames(result.columns)
-    let values = result.rows.map { row in
-      Dictionary(uniqueKeysWithValues: zip(columns, row.values.map(Self.jsonValue)))
-    }
-    return try JSONEncoder.prettySorted.encode(values)
-  }
-
-  private static func csvValue(_ value: SQLiteValue) -> String {
-    switch value {
-    case .blob(let data):
-      return data.base64EncodedString()
-    default:
-      return value.copyString
-    }
-  }
-
-  private static func csvField(_ value: String) -> String {
-    guard
-      value.contains(",") || value.contains("\n") || value.contains("\r") || value.contains("\"")
-    else { return value }
-    return "\"\(value.replacingOccurrences(of: "\"", with: "\"\""))\""
-  }
-
-  private static func jsonValue(_ value: SQLiteValue) -> JSONValue {
-    switch value {
-    case .null:
-      return .null
-    case .integer(let value):
-      return .integer(value)
-    case .real(let value):
-      return value.isFinite ? .real(value) : .text(String(value))
-    case .text(let value):
-      return .text(value)
-    case .blob(let value):
-      return .text(value.base64EncodedString())
-    }
-  }
-
-  private static func uniqueColumnNames(_ columns: [String]) -> [String] {
-    var counts: [String: Int] = [:]
-    return columns.map { column in
-      let base = column.isEmpty ? "column" : column
-      let count = (counts[base] ?? 0) + 1
-      counts[base] = count
-      return count == 1 ? base : "\(base)_\(count)"
-    }
-  }
-
-  private enum JSONValue: Encodable {
-    case null
-    case integer(Int64)
-    case real(Double)
-    case text(String)
-
-    func encode(to encoder: Encoder) throws {
-      var container = encoder.singleValueContainer()
-      switch self {
-      case .null:
-        try container.encodeNil()
-      case .integer(let value):
-        try container.encode(value)
-      case .real(let value):
-        try container.encode(value)
-      case .text(let value):
-        try container.encode(value)
-      }
-    }
-  }
-}
-
-extension JSONEncoder {
-  fileprivate static var prettySorted: JSONEncoder {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-    return encoder
   }
 }

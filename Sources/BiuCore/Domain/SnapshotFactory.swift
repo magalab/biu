@@ -131,10 +131,7 @@ public struct SnapshotFactory: Sendable {
   }
 
   private static func isSensitiveHeader(_ name: String) -> Bool {
-    let normalized = name.lowercased()
-    return normalized == "authorization" || normalized == "cookie"
-      || normalized == "proxy-authorization" || normalized == "x-api-key"
-      || normalized == "api-key" || normalized.hasPrefix("x-secret-")
+    Redactor.isSensitiveHeader(name)
   }
 
   private static func sanitizeURL(_ value: String, secretValues: [String]) -> String {

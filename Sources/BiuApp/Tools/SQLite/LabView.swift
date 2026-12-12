@@ -543,6 +543,7 @@ struct SQLiteLabView: View {
     tableData = nil
     actionTask?.cancel()
     isBusy = true
+    actionTask?.cancel()
     actionTask = Task {
       do {
         let data = try await Task.detached(priority: .userInitiated) {
@@ -769,6 +770,7 @@ struct SQLiteLabView: View {
     guard session != nil else { return }
     actionTask?.cancel()
     isBusy = true
+    actionTask?.cancel()
     actionTask = Task {
       do {
         let mutation = try await Task.detached(priority: .userInitiated) {
@@ -795,6 +797,7 @@ struct SQLiteLabView: View {
 
   private func refreshSchema() {
     guard let session else { return }
+    actionTask?.cancel()
     actionTask = Task {
       do {
         let objects = try await Task.detached(priority: .userInitiated) {
@@ -851,6 +854,7 @@ struct SQLiteLabView: View {
     guard panel.runModal() == .OK, let url = panel.url else { return }
 
     isBusy = true
+    actionTask?.cancel()
     actionTask = Task {
       do {
         try await Task.detached(priority: .userInitiated) {

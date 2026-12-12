@@ -175,6 +175,7 @@ public final class MQTTClientSession: MQTTSessionTransport, @unchecked Sendable 
   }
 
   deinit {
+    client.delegate = nil
     eventStream.finish()
   }
 
@@ -185,14 +186,16 @@ public final class MQTTClientSession: MQTTSessionTransport, @unchecked Sendable 
     var options = TLSOptions()
     options.serverName = configuration.serverName
     if let caCertificate = configuration.caCertificate {
-      guard SecCertificateCreateWithData(nil, caCertificate as CFData) != nil else {
+      guard let anchorCertificate = SecCertificateCreateWithData(nil, caCertificate as CFData)
+      else {
         throw BiuError.validation("MQTT CA certificate is not a valid DER certificate")
       }
+      struct SendableCertificate: @unchecked Sendable {
+        let value: SecCertificate
+      }
+      let anchor = SendableCertificate(value: anchorCertificate)
       options.trust = .trustBlock { trust in
-        guard let certificate = SecCertificateCreateWithData(nil, caCertificate as CFData) else {
-          return false
-        }
-        SecTrustSetAnchorCertificates(trust, [certificate] as CFArray)
+        SecTrustSetAnchorCertificates(trust, [anchor.value] as CFArray)
         SecTrustSetAnchorCertificatesOnly(trust, true)
         var error: CFError?
         return SecTrustEvaluateWithError(trust, &error)
@@ -244,7 +247,8 @@ public final class MQTTClientSession: MQTTSessionTransport, @unchecked Sendable 
             will: prepared.will.map {
               (topic: $0.topic, payload: $0.payload, retain: $0.retain)
             },
-            cleanStart: prepared.cleanSession))
+            cleanStart: prepared.cleanSession),
+          abortOnCancel: true)
         // swift-mqtt's MQTT 3.1.1 API returns only sessionPresent. A successful open means the
         // broker accepted the connection, so 0 is the only available CONNACK code.
         connectionDetails = MQTTConnectionDetails(
@@ -261,7 +265,8 @@ public final class MQTTClientSession: MQTTSessionTransport, @unchecked Sendable 
               (topic: $0.topic, payload: $0.payload, retain: $0.retain, properties: [])
             },
             cleanStart: prepared.cleanSession,
-            properties: connectProperties))
+            properties: connectProperties),
+          abortOnCancel: true)
         connectionDetails = MQTTConnectionDetails(
           reasonCode: response.code.rawValue, sessionPresent: response.sessionPresent,
           properties: Self.propertyDetails(response.properties))
@@ -350,23 +355,7 @@ public final class MQTTClientSession: MQTTSessionTransport, @unchecked Sendable 
   }
 
   public func disconnect() async {
-    let shouldDisconnect = stateLock.withLock { state in
-      guard state.connectStarted, state.phase != .closing, state.phase != .closed else {
-        return false
-      }
-      state.phase = .closing
-      return true
-    }
-    guard shouldDisconnect else { return }
-
-    eventStream.send(.status(.closing))
-    do {
-      try await waitForPromise(closeUnderlying())
-    } catch {
-      eventStream.send(.error(String(describing: error)))
-    }
-    stateLock.withLock { $0.phase = .closed }
-    eventStream.send(.status(.closed))
+    await disconnect(publishWill: false)
   }
 
   private func ensureCanOperate() throws {
@@ -393,7 +382,9 @@ public final class MQTTClientSession: MQTTSessionTransport, @unchecked Sendable 
     _ = closeUnderlying()
   }
 
-  private func waitForPromise<Value: Sendable>(_ promise: Promise<Value>) async throws -> Value {
+  private func waitForPromise<Value: Sendable>(
+    _ promise: Promise<Value>, abortOnCancel: Bool = false
+  ) async throws -> Value {
     let waiter = PromiseWaiter<Value>()
     return try await withTaskCancellationHandler(
       operation: {
@@ -407,8 +398,20 @@ public final class MQTTClientSession: MQTTSessionTransport, @unchecked Sendable 
       },
       onCancel: {
         waiter.resolve(.failure(CancellationError()))
-        self.abortConnection()
+        if abortOnCancel {
+          self.abortConnection()
+        }
       })
+  }
+
+  private func waitForDisconnectPromise(_ promise: Promise<Void>) async throws {
+    let waiter = PromiseWaiter<Void>()
+    try await withCheckedThrowingContinuation { continuation in
+      waiter.install(continuation)
+      promise.finally { result in
+        waiter.resolve(result)
+      }
+    }
   }
 
   private func closeUnderlying() -> Promise<Void> {
@@ -440,7 +443,7 @@ public final class MQTTClientSession: MQTTSessionTransport, @unchecked Sendable 
 
     eventStream.send(.status(.closing))
     do {
-      try await waitForPromise(closeUnderlying(publishWill: publishWill))
+      try await waitForDisconnectPromise(closeUnderlying(publishWill: publishWill))
     } catch {
       eventStream.send(.error(String(describing: error)))
     }
@@ -604,6 +607,7 @@ private final class MQTTEventBuffer: @unchecked Sendable {
   private let maximumEvents: Int
   private let maximumBytes: Int
   private var queuedEvents: [MQTTTransportEvent] = []
+  private var queuedHead = 0
   private var queuedBytes = 0
   private var waitingContinuation: CheckedContinuation<MQTTTransportEvent?, Never>?
   private var isFinished = false
@@ -613,6 +617,23 @@ private final class MQTTEventBuffer: @unchecked Sendable {
   init(maximumEvents: Int, maximumBytes: Int) {
     self.maximumEvents = maximumEvents
     self.maximumBytes = maximumBytes
+  }
+
+  private var queuedCount: Int {
+    queuedEvents.count - queuedHead
+  }
+
+  private func popFirstLocked() -> MQTTTransportEvent {
+    let event = queuedEvents[queuedHead]
+    queuedHead += 1
+    if queuedHead == queuedEvents.count {
+      queuedEvents.removeAll(keepingCapacity: true)
+      queuedHead = 0
+    } else if queuedHead >= 64 && queuedHead * 2 >= queuedEvents.count {
+      queuedEvents.removeFirst(queuedHead)
+      queuedHead = 0
+    }
+    return event
   }
 
   var droppedCount: Int {
@@ -642,8 +663,8 @@ private final class MQTTEventBuffer: @unchecked Sendable {
 
     queuedEvents.append(event)
     queuedBytes += eventBytes
-    while queuedEvents.count > maximumEvents || queuedBytes > maximumBytes {
-      let removed = queuedEvents.removeFirst()
+    while queuedCount > maximumEvents || queuedBytes > maximumBytes {
+      let removed = popFirstLocked()
       queuedBytes -= removed.payloadByteCount
       droppedEvents += 1
     }
@@ -658,8 +679,8 @@ private final class MQTTEventBuffer: @unchecked Sendable {
           if isCancelled {
             lock.unlock()
             continuation.resume(returning: nil)
-          } else if !queuedEvents.isEmpty {
-            let event = queuedEvents.removeFirst()
+          } else if queuedCount > 0 {
+            let event = popFirstLocked()
             queuedBytes -= event.payloadByteCount
             lock.unlock()
             continuation.resume(returning: event)
@@ -692,6 +713,7 @@ private final class MQTTEventBuffer: @unchecked Sendable {
     lock.lock()
     isCancelled = true
     queuedEvents.removeAll(keepingCapacity: false)
+    queuedHead = 0
     queuedBytes = 0
     let continuation = waitingContinuation
     waitingContinuation = nil

@@ -27,6 +27,26 @@ fi
   echo "Error: app is missing its icon resource: $APP_PATH/Contents/Resources/AppIcon.icns" >&2
   exit 1
 }
+LOCALIZATIONS=()
+for localization_dir in "$PROJECT_DIR"/Sources/BiuApp/Resources/*.lproj; do
+  [[ -d "$localization_dir" ]] && LOCALIZATIONS+=("$(basename "$localization_dir")")
+done
+if [[ "${#LOCALIZATIONS[@]}" -eq 0 ]]; then
+  LOCALIZATIONS=(en.lproj zh-Hans.lproj)
+fi
+
+for localization in "${LOCALIZATIONS[@]}"; do
+  [[ -f "$APP_PATH/Contents/Resources/$localization/Localizable.strings" ]] || {
+    echo "Error: app is missing its localization resource: Contents/Resources/$localization/Localizable.strings" >&2
+    exit 1
+  }
+done
+
+echo "Verifying binary architecture: $APP_PATH/Contents/MacOS/biu"
+lipo -archs "$APP_PATH/Contents/MacOS/biu" | grep -qw "arm64" || {
+  echo "Error: app binary does not contain arm64 slice" >&2
+  exit 1
+}
 
 echo "Verifying app signature: $APP_PATH"
 codesign --verify --deep --strict --verbose=2 "$APP_PATH"
@@ -48,6 +68,12 @@ hdiutil attach -readonly -nobrowse -mountpoint "$MOUNT_DIR" "$DMG_PATH" >/dev/nu
   echo "Error: DMG app is missing its icon resource: Contents/Resources/AppIcon.icns" >&2
   exit 1
 }
+for localization in "${LOCALIZATIONS[@]}"; do
+  [[ -f "$MOUNT_DIR/Biu.app/Contents/Resources/$localization/Localizable.strings" ]] || {
+    echo "Error: DMG app is missing its localization resource: Contents/Resources/$localization/Localizable.strings" >&2
+    exit 1
+  }
+done
 
 while IFS= read -r entry; do
   case "$(basename "$entry")" in

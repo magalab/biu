@@ -121,12 +121,14 @@ private struct WindowAccessor: NSViewRepresentable {
   }
 
   func updateNSView(_ nsView: WindowResolvingView, context: Context) {
-    if let window = nsView.window { onResolve(window) }
+    nsView.onResolve = onResolve
+    nsView.notifyWindowIfNeeded()
   }
 }
 
 private final class WindowResolvingView: NSView {
-  private let onResolve: (NSWindow) -> Void
+  var onResolve: (NSWindow) -> Void
+  private var lastNotifiedWindowNumber: Int?
 
   init(onResolve: @escaping (NSWindow) -> Void) {
     self.onResolve = onResolve
@@ -140,6 +142,15 @@ private final class WindowResolvingView: NSView {
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    if let window { onResolve(window) }
+    notifyWindowIfNeeded()
+  }
+
+  func notifyWindowIfNeeded() {
+    guard let window, lastNotifiedWindowNumber != window.windowNumber else { return }
+    lastNotifiedWindowNumber = window.windowNumber
+    Task { @MainActor [weak self, weak window] in
+      guard let self, let window else { return }
+      self.onResolve(window)
+    }
   }
 }

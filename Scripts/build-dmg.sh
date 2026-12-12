@@ -84,10 +84,6 @@ done
 rm -rf "$APP_DIR"
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 cp "$PROJECT_DIR/Sources/BiuApp/Resources/Biu-Info.plist" "$APP_DIR/Contents/Info.plist"
-if [[ ! -f "$ICON_PATH" ]]; then
-  echo "Error: app icon not found at $ICON_PATH" >&2
-  exit 1
-fi
 cp "$ICON_PATH" "$APP_DIR/Contents/Resources/AppIcon.icns"
 for localization_directory in "$PROJECT_DIR"/Sources/BiuApp/Resources/*.lproj; do
   if [[ -d "$localization_directory" ]]; then
@@ -104,8 +100,13 @@ chmod 755 "$APP_DIR/Contents/MacOS/biu"
 strip -x "$APP_DIR/Contents/MacOS/biu" || echo "Warning: unable to strip biu"
 
 echo "Signing app bundle with identity: $SIGN_IDENTITY"
-codesign --force --sign "$SIGN_IDENTITY" "$APP_DIR/Contents/MacOS/biu"
-codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_DIR"
+if [[ "$SIGN_IDENTITY" == "-" ]]; then
+  codesign --force --sign "$SIGN_IDENTITY" "$APP_DIR/Contents/MacOS/biu"
+  codesign --force --sign "$SIGN_IDENTITY" "$APP_DIR"
+else
+  codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP_DIR/Contents/MacOS/biu"
+  codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP_DIR"
+fi
 codesign --verify --deep --strict "$APP_DIR"
 
 rm -f "$DMG_PATH"

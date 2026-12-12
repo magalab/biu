@@ -3,7 +3,8 @@ import Foundation
 public struct WebSocketClient: Sendable {
   public let timeout: TimeInterval
   public let pingTimeout: TimeInterval
-  private let session: URLSession
+  private let managedSession: ManagedURLSession
+  private var session: URLSession { managedSession.session }
   private let cookieJar: CookieJar?
   private let webSocketDelegate: WebSocketSessionDelegate?
 
@@ -16,7 +17,7 @@ public struct WebSocketClient: Sendable {
     self.pingTimeout = max(0.001, pingTimeout)
     self.cookieJar = cookieJar
     if let session {
-      self.session = session
+      self.managedSession = ManagedURLSession(session: session, ownsSession: false)
       self.webSocketDelegate = nil
     } else {
       let configuration = configuration ?? URLSessionConfiguration.ephemeral
@@ -26,13 +27,15 @@ public struct WebSocketClient: Sendable {
       }
       let delegate = WebSocketSessionDelegate(cookieJar: cookieJar)
       self.webSocketDelegate = delegate
-      self.session = HTTPTransportSupport.makeSession(
+      self.managedSession = HTTPTransportSupport.makeManagedSession(
         session: nil, configuration: configuration, cookieJar: cookieJar, proxy: proxy,
         delegate: delegate)
     }
   }
 
-  public func connect(_ request: PreparedRequest) async throws -> WebSocketConnection {
+  public func connect(
+    _ request: PreparedRequest, secretValues: [String] = []
+  ) async throws -> WebSocketConnection {
     guard request.method == .get else {
       throw BiuError.validation("WebSocket requests must use GET")
     }
@@ -51,15 +54,20 @@ public struct WebSocketClient: Sendable {
         throw BiuError.validation(
           "Configure WebSocket subprotocols in the WebSocket request settings")
       }
+      let subprotocolHeader = request.webSocketSubprotocols.joined(separator: ", ")
+      guard HTTPHeaderValidation.isValidValue(subprotocolHeader) else {
+        throw BiuError.validation("Invalid WebSocket subprotocol")
+      }
       handshakeRequest.setValue(
-        request.webSocketSubprotocols.joined(separator: ", "),
+        subprotocolHeader,
         forHTTPHeaderField: "Sec-WebSocket-Protocol")
     }
-    let task = session.webSocketTask(with: handshakeRequest)
-    let taskBox = WebSocketTaskBox(task: task)
+    let managedSession = self.managedSession
+    let task = managedSession.session.webSocketTask(with: handshakeRequest)
+    let taskBox = WebSocketTaskBox(task: task, managedSession: managedSession)
     let pingTimeout = self.pingTimeout
     let delegate = webSocketDelegate
-    delegate?.register(taskID: task.taskIdentifier)
+    delegate?.register(taskID: task.taskIdentifier, secretValues: secretValues)
     task.resume()
     let openResult: WebSocketOpenResult
     if let delegate {
@@ -100,7 +108,8 @@ public struct WebSocketClient: Sendable {
           return WebSocketOpenResult(
             handshake: WebSocketHandshake(
               statusCode: response.statusCode,
-              headers: HTTPTransportSupport.redactedHeaderFields(from: headers)))
+              headers: HTTPTransportSupport.redactedHeaderFields(
+                from: headers, secretValues: secretValues)))
         }
       } catch {
         taskBox.cancel()
@@ -148,6 +157,7 @@ private final class WebSocketSessionDelegate:
   private let lock = NSLock()
   private let cookieJar: CookieJar?
   private var states: [Int: OpenState] = [:]
+  private var secretValuesByTask: [Int: [String]] = [:]
   private var closeMetadataByTask: [Int: WebSocketCloseMetadata] = [:]
 
   init(cookieJar: CookieJar?) {
@@ -155,9 +165,10 @@ private final class WebSocketSessionDelegate:
     super.init()
   }
 
-  func register(taskID: Int) {
+  func register(taskID: Int, secretValues: [String] = []) {
     lock.lock()
     states[taskID] = .waiting
+    secretValuesByTask[taskID] = secretValues
     lock.unlock()
   }
 
@@ -196,6 +207,11 @@ private final class WebSocketSessionDelegate:
     _ session: URLSession, webSocketTask: URLSessionWebSocketTask,
     didOpenWithProtocol protocolName: String?
   ) {
+    let secretValues: [String] = {
+      lock.lock()
+      defer { lock.unlock() }
+      return secretValuesByTask.removeValue(forKey: webSocketTask.taskIdentifier) ?? []
+    }()
     let handshake = (webSocketTask.response as? HTTPURLResponse).map { response in
       let headers = HTTPTransportSupport.headerFields(from: response)
       if let url = response.url ?? webSocketTask.currentRequest?.url {
@@ -203,7 +219,8 @@ private final class WebSocketSessionDelegate:
       }
       return WebSocketHandshake(
         statusCode: response.statusCode,
-        headers: HTTPTransportSupport.redactedHeaderFields(from: headers))
+        headers: HTTPTransportSupport.redactedHeaderFields(
+          from: headers, secretValues: secretValues))
     }
     resolve(
       .opened(
@@ -231,6 +248,7 @@ private final class WebSocketSessionDelegate:
 
   private func cancelWait(taskID: Int) {
     lock.lock()
+    secretValuesByTask.removeValue(forKey: taskID)
     guard let state = states.removeValue(forKey: taskID) else {
       lock.unlock()
       return
@@ -244,6 +262,9 @@ private final class WebSocketSessionDelegate:
   func urlSession(
     _ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?
   ) {
+    lock.lock()
+    secretValuesByTask.removeValue(forKey: task.taskIdentifier)
+    lock.unlock()
     resolve(
       .failed(
         error ?? BiuError.transport("WebSocket closed before the handshake completed")),
@@ -277,9 +298,11 @@ private final class WebSocketSessionDelegate:
 
 private final class WebSocketTaskBox: @unchecked Sendable {
   private let task: URLSessionWebSocketTask
+  private let managedSession: ManagedURLSession
 
-  init(task: URLSessionWebSocketTask) {
+  init(task: URLSessionWebSocketTask, managedSession: ManagedURLSession) {
     self.task = task
+    self.managedSession = managedSession
   }
 
   func send(_ frame: WebSocketFrame) async throws {

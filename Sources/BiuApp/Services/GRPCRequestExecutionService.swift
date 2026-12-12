@@ -480,11 +480,7 @@ struct GRPCRequestExecutionService {
   }
 
   private static func isSensitiveMetadataName(_ name: String) -> Bool {
-    let normalized = name.lowercased()
-    return [
-      "authorization", "proxy-authorization", "cookie", "set-cookie", "www-authenticate",
-      "x-api-key", "api-key", "last-event-id", "sec-websocket-protocol",
-    ].contains(normalized) || normalized.hasPrefix("x-secret-")
+    Redactor.isSensitiveHeader(name)
   }
 
   static func withTimeout<T: Sendable>(
