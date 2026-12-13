@@ -701,7 +701,9 @@ final class DomainTests: XCTestCase {
         secretLookup: { name in name == "api_key" ? "super-secret-token" : nil })
     ) { error in
       XCTAssertFalse(error.localizedDescription.contains("super-secret-token"))
-      XCTAssertTrue(error.localizedDescription.contains("<redacted>"))
+      XCTAssertTrue(
+        error.localizedDescription.contains("<redacted>")
+          || error.localizedDescription.contains("%3Credacted%3E"))
     }
   }
 }

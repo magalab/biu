@@ -26,6 +26,7 @@ struct TOMLReader: Sendable {
     for rawLine in text.components(separatedBy: .newlines) {
       let line = rawLine.trimmingCharacters(in: .whitespaces)
       if line.isEmpty {
+        flushArray()
         continue
       }
       if line.hasPrefix("#") { continue }
