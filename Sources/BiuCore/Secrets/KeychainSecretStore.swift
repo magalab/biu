@@ -64,4 +64,32 @@ public struct KeychainSecretStore: Sendable {
       try delete(workspaceID: workspaceID, environment: environment, name: name)
     }
   }
+
+  public func deleteEnvironment(workspaceID: UUID, environment: String) throws {
+    let prefix = "\(workspaceID.uuidString.lowercased())/\(environment)/"
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: "Biu",
+      kSecReturnAttributes as String: true,
+      kSecMatchLimit as String: kSecMatchLimitAll,
+    ]
+    var result: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &result)
+    if status == errSecItemNotFound { return }
+    guard status == errSecSuccess, let items = result as? [[String: Any]] else { return }
+    for item in items {
+      guard let account = item[kSecAttrAccount as String] as? String,
+        account.hasPrefix(prefix)
+      else { continue }
+      let deleteQuery: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: "Biu",
+        kSecAttrAccount as String: account,
+      ]
+      let deleteStatus = SecItemDelete(deleteQuery as CFDictionary)
+      guard deleteStatus == errSecSuccess || deleteStatus == errSecItemNotFound else {
+        throw BiuError.storage("Unable to delete Keychain secret")
+      }
+    }
+  }
 }

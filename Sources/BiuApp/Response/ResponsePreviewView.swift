@@ -91,17 +91,16 @@ struct ResponsePreviewView: View {
       }
       let url = mediaPreviewURL
       let data = bodyData
-      let image = await Task.detached(priority: .userInitiated) { () -> NSImage? in
-        if let url, let loaded = NSImage(contentsOf: url) {
-          return loaded
-        }
-        if let data {
-          return NSImage(data: data)
-        }
-        return nil
-      }.value
+      let loadedData: Data?
+      if let url {
+        loadedData = await Task.detached(priority: .userInitiated) {
+          try? Data(contentsOf: url)
+        }.value
+      } else {
+        loadedData = data
+      }
       guard !Task.isCancelled else { return }
-      decodedImage = image
+      decodedImage = loadedData.flatMap(NSImage.init(data:))
     }
   }
 

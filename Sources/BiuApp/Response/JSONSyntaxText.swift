@@ -7,7 +7,7 @@ struct JSONSyntaxText: View {
 
   @State private var highlightedText: AttributedString?
 
-  private static let tokenRegex = try? NSRegularExpression(
+  nonisolated private static let tokenRegex = try? NSRegularExpression(
     pattern:
       #""(?:\\.|[^"\\])*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|\b(?:true|false|null)\b"#
   )
@@ -31,7 +31,7 @@ struct JSONSyntaxText: View {
     }
   }
 
-  private static func highlight(_ text: String, accent: Color) -> AttributedString {
+  nonisolated private static func highlight(_ text: String, accent: Color) -> AttributedString {
     var result = AttributedString()
     let source = text as NSString
     let length = source.length
@@ -61,7 +61,9 @@ struct JSONSyntaxText: View {
     return result
   }
 
-  private static func nextNonWhitespaceIsColon(in source: NSString, from index: Int) -> Bool {
+  nonisolated private static func nextNonWhitespaceIsColon(
+    in source: NSString, from index: Int
+  ) -> Bool {
     var cursor = index
     let length = source.length
     while cursor < length {
@@ -76,7 +78,9 @@ struct JSONSyntaxText: View {
     return false
   }
 
-  private static func tokenColor(_ token: String, isKey: Bool, accent: Color) -> Color {
+  nonisolated private static func tokenColor(
+    _ token: String, isKey: Bool, accent: Color
+  ) -> Color {
     if token.hasPrefix("\"") {
       return isKey ? accent : .green
     }

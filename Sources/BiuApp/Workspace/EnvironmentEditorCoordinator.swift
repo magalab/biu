@@ -93,16 +93,12 @@ final class EnvironmentEditorCoordinator {
       isDeleteEnvironmentPresented = false
       return
     }
-    let deletedSecretNames =
-      (workspace.environments.first { $0.name == deletedName }?.secretNames ?? [])
-      + state.rows.filter(\.isSecret).map(\.name)
     let workspaceID = workspace.manifest?.id
     do {
       try state.delete(using: workspace)
-      if let workspaceID, !deletedSecretNames.isEmpty {
-        try? KeychainSecretStore().deleteAll(
-          workspaceID: workspaceID, environment: deletedName,
-          names: Array(Set(deletedSecretNames)))
+      if let workspaceID {
+        try? KeychainSecretStore().deleteEnvironment(
+          workspaceID: workspaceID, environment: deletedName)
       }
       navigation.navigation.selection =
         state.name.isEmpty
