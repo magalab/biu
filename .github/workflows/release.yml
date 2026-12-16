@@ -155,8 +155,8 @@ jobs:
             desc "Native, local-first API client for HTTP, GraphQL, gRPC, WebSocket, SSE, and MQTT"
             homepage "https://github.com/magalab/biu"
 
-            depends_on macos: :sequoia
             depends_on arch: :arm64
+            depends_on macos: :sequoia
 
             app "Biu.app"
           end

@@ -53,6 +53,46 @@ enum BiuWindowLaunchBehavior: String, CaseIterable, Identifiable {
   var id: String { rawValue }
 }
 
+enum BiuSettingsSection: String, CaseIterable, Identifiable, Hashable {
+  case general
+  case requests
+  case workspace
+  case shortcuts
+  case about
+
+  var id: String { rawValue }
+
+  var systemImage: String {
+    switch self {
+    case .general: return "gearshape.fill"
+    case .requests: return "arrow.up.right.circle.fill"
+    case .workspace: return "folder.fill"
+    case .shortcuts: return "command"
+    case .about: return "info.circle.fill"
+    }
+  }
+
+  var badgeColor: Color {
+    switch self {
+    case .general: return .blue
+    case .requests: return .indigo
+    case .workspace: return .orange
+    case .shortcuts: return .purple
+    case .about: return .gray
+    }
+  }
+
+  func title(_ copy: BiuSettingsCopy) -> String {
+    switch self {
+    case .general: return copy.text("General", "通用")
+    case .requests: return copy.text("Requests", "请求")
+    case .workspace: return copy.text("Workspace", "工作区")
+    case .shortcuts: return copy.text("Shortcuts", "快捷键")
+    case .about: return copy.text("About", "关于")
+    }
+  }
+}
+
 struct BiuAppearanceToggle: View {
   @Binding var appearanceRaw: String
   @SwiftUI.Environment(\.colorScheme) private var colorScheme
@@ -86,6 +126,7 @@ struct BiuSettingsView: View {
   let onClearCookies: () -> Void
 
   @SwiftUI.Environment(\.locale) private var locale
+  @State private var selectedSection: BiuSettingsSection? = .general
 
   private var copy: BiuSettingsCopy {
     let preference = BiuLanguagePreference(rawValue: languageRaw) ?? .system
@@ -101,8 +142,32 @@ struct BiuSettingsView: View {
     return BiuSettingsCopy(isChinese: isChinese)
   }
 
+  private var activeSection: BiuSettingsSection {
+    selectedSection ?? .general
+  }
+
   var body: some View {
-    TabView {
+    NavigationSplitView(columnVisibility: .constant(.all)) {
+      List(BiuSettingsSection.allCases, selection: $selectedSection) { section in
+        BiuSettingsSidebarRow(section: section, copy: copy)
+          .tag(section)
+      }
+      .listStyle(.sidebar)
+      .navigationSplitViewColumnWidth(min: 176, ideal: 192, max: 210)
+      .toolbar(removing: .sidebarToggle)
+    } detail: {
+      detailView
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .navigationTitle(activeSection.title(copy))
+    }
+    .navigationSplitViewStyle(.balanced)
+    .frame(width: 720, height: 520)
+  }
+
+  @ViewBuilder
+  private var detailView: some View {
+    switch activeSection {
+    case .general:
       BiuSettingsGeneralTab(
         languageRaw: $languageRaw,
         appearanceRaw: $appearanceRaw,
@@ -112,14 +177,14 @@ struct BiuSettingsView: View {
         copy: copy,
         onRestoreDefaults: restoreDefaults
       )
-      .tabItem { Label(copy.text("General", "通用"), systemImage: "gearshape") }
+    case .requests:
       BiuSettingsRequestTab(
         requestTimeout: $requestTimeout,
         maxResponseBytes: $maxResponseBytes,
         defaultUserAgent: $defaultUserAgent,
         copy: copy
       )
-      .tabItem { Label(copy.text("Requests", "请求"), systemImage: "arrow.up.right.circle") }
+    case .workspace:
       BiuSettingsWorkspaceTab(
         workspacePath: workspacePath,
         recentWorkspaceCount: recentWorkspaceCount,
@@ -127,15 +192,11 @@ struct BiuSettingsView: View {
         onClearRecentWorkspaces: onClearRecentWorkspaces,
         onClearCookies: onClearCookies
       )
-      .tabItem { Label(copy.text("Workspace", "工作区"), systemImage: "folder") }
+    case .shortcuts:
       BiuSettingsShortcutsTab(copy: copy)
-        .tabItem { Label(copy.text("Shortcuts", "快捷键"), systemImage: "command") }
+    case .about:
       BiuSettingsAboutTab(copy: copy)
-        .tabItem { Label(copy.text("About", "关于"), systemImage: "info.circle") }
     }
-    .padding(20)
-    .frame(width: 650, height: 510)
-    .navigationTitle(copy.text("Settings", "设置"))
   }
 
   private func restoreDefaults() {
@@ -147,6 +208,28 @@ struct BiuSettingsView: View {
     defaultUserAgent = BiuProductInfo.defaultUserAgent
     confirmProductionRequests = true
     captureFullResponseByDefault = false
+  }
+}
+
+private struct BiuSettingsSidebarRow: View {
+  let section: BiuSettingsSection
+  let copy: BiuSettingsCopy
+
+  var body: some View {
+    HStack(spacing: 10) {
+      ZStack {
+        RoundedRectangle(cornerRadius: 6, style: .continuous)
+          .fill(section.badgeColor.gradient)
+        Image(systemName: section.systemImage)
+          .font(.system(size: 11, weight: .semibold))
+          .foregroundStyle(.white)
+      }
+      .frame(width: 22, height: 22)
+
+      Text(section.title(copy))
+        .font(.body)
+    }
+    .padding(.vertical, 2)
   }
 }
 
@@ -166,19 +249,13 @@ struct BiuSettingsSceneView: View {
   @State private var recentWorkspaceCount = 0
 
   private var locale: Locale {
-    switch BiuLanguagePreference(rawValue: languageRaw) ?? .system {
-    case .system: return .current
-    case .english: return Locale(identifier: "en")
-    case .chinese: return Locale(identifier: "zh-Hans")
-    }
+    BiuAppEnvironment.locale(
+      for: BiuLanguagePreference(rawValue: languageRaw) ?? .system)
   }
 
   private var colorScheme: ColorScheme? {
-    switch BiuAppearancePreference(rawValue: appearanceRaw) ?? .system {
-    case .system: return nil
-    case .light: return .light
-    case .dark: return .dark
-    }
+    BiuAppEnvironment.colorScheme(
+      for: BiuAppearancePreference(rawValue: appearanceRaw) ?? .system)
   }
 
   var body: some View {
