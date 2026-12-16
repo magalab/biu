@@ -17,7 +17,7 @@ struct WelcomeView: View {
         .padding(.bottom, 4)
       Text("Welcome to Biu")
         .font(.system(size: 30, weight: .bold, design: .rounded))
-      Text("A native, local-first REST client for your Git-tracked workspaces.")
+      Text("A native, local-first API client for your Git-tracked workspaces.")
         .foregroundStyle(.secondary)
       HStack(spacing: 10) {
         Button("Open Workspace", action: onOpenWorkspace).buttonStyle(.borderedProminent)

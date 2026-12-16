@@ -290,7 +290,8 @@ struct SidebarRequestRow: View {
         Color.clear
           .frame(width: indent, height: 28)
           .allowsHitTesting(false)
-        SidebarMethodBadge(method: method, requestProtocol: requestProtocol)
+        SidebarMethodBadge(
+          method: method, requestProtocol: requestProtocol, isSelected: isSelected)
         Text(title)
           .lineLimit(1)
           .truncationMode(.tail)
@@ -378,14 +379,29 @@ struct SidebarRequestRow: View {
 struct SidebarMethodBadge: View {
   let method: HTTPMethod
   var requestProtocol: RequestProtocol = .http
+  var isSelected: Bool = false
+
+  @SwiftUI.Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
     Text(protocolLabel)
-      .font(.system(size: 9, weight: .bold, design: .monospaced))
-      .foregroundStyle(.white)
-      .frame(width: 38, height: 18)
-      .background(protocolColor.opacity(0.82))
-      .clipShape(.rect(cornerRadius: 3))
+      .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+      .foregroundStyle(isSelected ? Color.white : protocolColor)
+      .frame(width: 40, height: 19)
+      .background(
+        isSelected
+          ? Color.white.opacity(0.20)
+          : protocolColor.opacity(colorScheme == .dark ? 0.16 : 0.11)
+      )
+      .overlay {
+        RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+          .stroke(
+            isSelected
+              ? Color.white.opacity(0.28)
+              : protocolColor.opacity(colorScheme == .dark ? 0.28 : 0.20),
+            lineWidth: 0.75)
+      }
+      .clipShape(.rect(cornerRadius: 4.5, style: .continuous))
       .accessibilityLabel(accessibilityText)
   }
 
@@ -403,11 +419,11 @@ struct SidebarMethodBadge: View {
   private var protocolColor: Color {
     switch requestProtocol {
     case .http: return method.presentationColor
-    case .sse: return Color(red: 0.86, green: 0.34, blue: 0.68)
-    case .websocket: return Color(red: 0.16, green: 0.64, blue: 0.58)
-    case .grpc: return Color(red: 0.20, green: 0.48, blue: 0.88)
-    case .mqtt: return Color(red: 0.90, green: 0.58, blue: 0.18)
-    case .graphql: return Color(red: 0.82, green: 0.26, blue: 0.50)
+    case .sse: return Color(red: 0.85, green: 0.32, blue: 0.65)
+    case .websocket: return Color(red: 0.08, green: 0.65, blue: 0.58)
+    case .grpc: return Color(red: 0.22, green: 0.50, blue: 0.92)
+    case .mqtt: return Color(red: 0.88, green: 0.54, blue: 0.12)
+    case .graphql: return Color(red: 0.86, green: 0.25, blue: 0.52)
     }
   }
 
@@ -434,12 +450,12 @@ extension HTTPMethod {
 
   var presentationColor: Color {
     switch self {
-    case .get: return Color(red: 0.56, green: 0.45, blue: 0.91)
-    case .post: return Color(red: 0.39, green: 0.72, blue: 0.20)
-    case .put: return Color(red: 1.00, green: 0.56, blue: 0.10)
-    case .patch: return Color(red: 0.95, green: 0.82, blue: 0.16)
-    case .delete: return Color(red: 0.94, green: 0.23, blue: 0.14)
-    case .head, .options: return Color(red: 0.20, green: 0.72, blue: 0.88)
+    case .get: return Color(red: 0.36, green: 0.42, blue: 0.92)
+    case .post: return Color(red: 0.12, green: 0.66, blue: 0.42)
+    case .put: return Color(red: 0.88, green: 0.53, blue: 0.10)
+    case .patch: return Color(red: 0.78, green: 0.60, blue: 0.10)
+    case .delete: return Color(red: 0.88, green: 0.26, blue: 0.24)
+    case .head, .options: return Color(red: 0.14, green: 0.60, blue: 0.78)
     }
   }
 }

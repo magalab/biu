@@ -35,6 +35,12 @@ final class RequestEditorPersistenceCoordinator {
     return draft.signature(for: currentRequest)
   }
 
+  var isDirty: Bool {
+    guard navigation.navigation.selectedRequest != nil else { return false }
+    let current = editorSignature
+    return !current.isEmpty && current != draft.persistedSignature
+  }
+
   func signature(for request: RequestDocument) -> String {
     draft.signature(for: request)
   }
@@ -86,7 +92,7 @@ final class RequestEditorPersistenceCoordinator {
       if url == navigation.navigation.selectedRequest {
         draft.persistedSignature = signature
       }
-      workspace.markLocalMutation()
+      workspace.markLocalWrite(at: url)
       if updateStatus { navigation.reportStatus("Saved \(request.name)") }
     } catch {
       navigation.reportStatus("Save failed: \(error.localizedDescription)")

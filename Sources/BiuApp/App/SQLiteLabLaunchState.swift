@@ -50,6 +50,13 @@ enum SQLiteDatabaseFileDialog {
   }
 }
 
+private struct SQLiteLabLaunchStateKey: EnvironmentKey {
+  static let defaultValue: SQLiteLabLaunchState? = nil
+}
+
 extension EnvironmentValues {
-  @Entry var sqliteLabLaunchState: SQLiteLabLaunchState?
+  var sqliteLabLaunchState: SQLiteLabLaunchState? {
+    get { self[SQLiteLabLaunchStateKey.self] }
+    set { self[SQLiteLabLaunchStateKey.self] = newValue }
+  }
 }

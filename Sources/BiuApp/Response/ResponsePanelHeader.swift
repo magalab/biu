@@ -27,39 +27,68 @@ struct ResponsePanelHeader: View {
 
   private var summary: some View {
     HStack(spacing: 10) {
-      Text("Response")
+      Text("Response", bundle: BiuLocalization.bundle)
         .font(.headline)
       Spacer()
       if let statusCode {
+        let tone = statusTone(statusCode)
         Text("\(protocolName) \(statusCode)")
-          .font(.headline.weight(.semibold))
-          .foregroundStyle(.white)
-          .padding(.horizontal, 12)
-          .padding(.vertical, 7)
-          .background(isSuccess(statusCode) ? .green : .red)
-          .clipShape(.rect(cornerRadius: 5))
+          .font(.system(.callout, design: .monospaced).weight(.semibold))
+          .foregroundStyle(tone)
+          .padding(.horizontal, 10)
+          .padding(.vertical, 5)
+          .background(tone.opacity(0.13))
+          .overlay {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+              .stroke(tone.opacity(0.26), lineWidth: 0.75)
+          }
+          .clipShape(.rect(cornerRadius: 6, style: .continuous))
         if !duration.isEmpty { metric(duration) }
-        metric("\(byteCount) B")
+        metric(formattedByteCount(byteCount))
       } else {
-        Text(isSending ? "Sending…" : status)
+        Text(LocalizedStringKey(isSending ? "Sending…" : status), bundle: BiuLocalization.bundle)
           .font(.callout)
           .foregroundStyle(.secondary)
           .lineLimit(1)
       }
     }
     .padding(.horizontal, 16)
-    .padding(.vertical, 12)
-    .background(surfaceRaised)
+    .frame(height: 56)
+    .background(surface)
+    .overlay(alignment: .bottom) {
+      Color.primary.opacity(0.06).frame(height: 1)
+    }
   }
 
   private func metric(_ value: String) -> some View {
     Text(value)
-      .font(.system(.callout, design: .monospaced))
+      .font(.system(.caption, design: .monospaced).weight(.medium))
       .foregroundStyle(.secondary)
-      .padding(.horizontal, 10)
-      .padding(.vertical, 7)
-      .background(surface)
-      .clipShape(.rect(cornerRadius: 5))
+      .padding(.horizontal, 9)
+      .padding(.vertical, 5)
+      .background(surfaceRaised)
+      .overlay {
+        RoundedRectangle(cornerRadius: 6, style: .continuous)
+          .stroke(Color.primary.opacity(0.08), lineWidth: 0.75)
+      }
+      .clipShape(.rect(cornerRadius: 6, style: .continuous))
+  }
+
+  private func statusTone(_ statusCode: Int) -> Color {
+    if isSuccess(statusCode) { return .green }
+    if protocolName.caseInsensitiveCompare("gRPC") != .orderedSame,
+      statusCode >= 400 && statusCode < 500
+    {
+      return .orange
+    }
+    return .red
+  }
+
+  private func formattedByteCount(_ bytes: Int) -> String {
+    if bytes < 1024 { return "\(bytes) B" }
+    let kb = Double(bytes) / 1024.0
+    if kb < 1024 { return String(format: "%.1f KB", kb) }
+    return String(format: "%.2f MB", kb / 1024.0)
   }
 
   private func isSuccess(_ statusCode: Int) -> Bool {
@@ -101,6 +130,9 @@ struct ResponsePanelHeader: View {
       Spacer()
     }
     .background(surface)
+    .overlay(alignment: .bottom) {
+      Color.primary.opacity(0.06).frame(height: 1)
+    }
   }
 
   @ViewBuilder

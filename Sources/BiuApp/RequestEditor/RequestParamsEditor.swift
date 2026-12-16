@@ -28,7 +28,9 @@ struct RequestParamsEditor: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 0) {
-        urlPreview
+        if !parameters.isEmpty {
+          urlPreview
+        }
         if showsWebSocketSubprotocols {
           webSocketSubprotocolSection
         }
@@ -76,10 +78,9 @@ struct RequestParamsEditor: View {
         .stroke(borderColor, lineWidth: 1)
     }
     .compositingGroup()
-    .clipShape(.rect(cornerRadius: 10))
-    .shadow(color: .black.opacity(0.16), radius: 12, y: 4)
-    .padding(.horizontal, 10)
-    .padding(.top, 18)
+    .clipShape(.rect(cornerRadius: 10, style: .continuous))
+    .padding(.horizontal, 12)
+    .padding(.top, 14)
     .fixedSize(horizontal: false, vertical: true)
   }
 

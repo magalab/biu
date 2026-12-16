@@ -59,23 +59,33 @@ struct ResponsePreviewView: View {
             .padding(16)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else if response.isEmpty && !(bodyMode == .pretty && !prettyResponse.isEmpty) {
+        VStack(spacing: 10) {
+          Image(systemName: "paperplane")
+            .font(.system(size: 28, weight: .light))
+            .foregroundStyle(.tertiary)
+          Text("Response will appear here", bundle: BiuLocalization.bundle)
+            .font(.callout.weight(.medium))
+            .foregroundStyle(.secondary)
+          Text("Press ⌘↩ to send the current request", bundle: BiuLocalization.bundle)
+            .font(.caption)
+            .foregroundStyle(.tertiary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(24)
       } else {
         let displayedContent =
           bodyMode == .pretty && !prettyResponse.isEmpty
           ? prettyResponse
           : response
         ScrollView {
-          if response.isEmpty && !(bodyMode == .pretty && !prettyResponse.isEmpty) {
-            Text("Response will appear here")
-              .frame(maxWidth: .infinity, alignment: .leading)
-              .foregroundStyle(.secondary)
-          } else if isJSON && bodyMode == .pretty && searchText.isEmpty {
+          if isJSON && bodyMode == .pretty && searchText.isEmpty {
             JSONSyntaxText(text: displayedContent, accent: accent)
               .frame(maxWidth: .infinity, alignment: .leading)
           } else {
             Text(ResponseTextSearch().filter(displayedContent, query: searchText))
               .frame(maxWidth: .infinity, alignment: .leading)
-              .foregroundStyle(response.isEmpty ? .secondary : .primary)
+              .foregroundStyle(.primary)
           }
         }
         .font(.system(.body, design: .monospaced))

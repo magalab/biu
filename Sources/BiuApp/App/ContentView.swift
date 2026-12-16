@@ -4,7 +4,6 @@ import Foundation
 import SwiftUI
 
 public struct ContentView: View {
-  private static let accent = Color(red: 0.48, green: 0.40, blue: 0.72)
   private static let sidebarWidth: CGFloat = 288
   private static let sidebarTreeIndent: CGFloat = 24
   private var appLanguage: BiuLanguagePreference {
@@ -34,49 +33,19 @@ public struct ContentView: View {
     }
   }
 
-  private var accentSoft: Color {
-    effectiveColorScheme == .dark
-      ? Color(red: 0.32, green: 0.28, blue: 0.48)
-      : Color(red: 0.82, green: 0.78, blue: 0.96)
+  private var theme: BiuTheme {
+    BiuTheme(colorScheme: effectiveColorScheme)
   }
 
-  private var editorBackground: Color {
-    effectiveColorScheme == .dark
-      ? Color(red: 0.08, green: 0.08, blue: 0.09)
-      : Color(red: 0.94, green: 0.945, blue: 0.96)
-  }
-
-  private var sidebarBackground: Color {
-    effectiveColorScheme == .dark
-      ? Color(red: 0.11, green: 0.11, blue: 0.12)
-      : Color(red: 0.965, green: 0.97, blue: 0.98)
-  }
-
-  private var surface: Color {
-    effectiveColorScheme == .dark
-      ? Color(red: 0.13, green: 0.13, blue: 0.14)
-      : Color(red: 0.91, green: 0.915, blue: 0.93)
-  }
-
-  private var surfaceRaised: Color {
-    effectiveColorScheme == .dark
-      ? Color(red: 0.17, green: 0.17, blue: 0.18)
-      : Color.white
-  }
-
-  private var inputSurface: Color {
-    effectiveColorScheme == .dark
-      ? Color(red: 0.105, green: 0.105, blue: 0.115)
-      : Color.white
-  }
-
-  private var borderColor: Color {
-    effectiveColorScheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.12)
-  }
-
-  private var dividerColor: Color {
-    effectiveColorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.08)
-  }
+  private var accent: Color { theme.accent }
+  private var accentSoft: Color { theme.accentSoft }
+  private var editorBackground: Color { theme.editorBackground }
+  private var sidebarBackground: Color { theme.sidebarBackground }
+  private var surface: Color { theme.surface }
+  private var surfaceRaised: Color { theme.surfaceRaised }
+  private var inputSurface: Color { theme.inputSurface }
+  private var borderColor: Color { theme.borderColor }
+  private var dividerColor: Color { theme.dividerColor }
 
   @State private var container = AppContainer()
   @State private var isCommandPalettePresented = false
@@ -187,7 +156,7 @@ public struct ContentView: View {
             shouldOpenSQLiteDatabaseAfterCommandPaletteDismissal = false
             openSQLiteDatabase()
           },
-          accent: Self.accent,
+          accent: accent,
           surfaceRaised: surfaceRaised,
           inputSurface: inputSurface,
           borderColor: borderColor,
@@ -195,7 +164,10 @@ public struct ContentView: View {
           onReloadConflict: reloadConflict,
           onCompareConflict: compareConflict,
           onKeepMineAfterConflict: keepMineAfterConflict,
-          onCancelConflict: { workspaceLifecycle.conflictURL = nil },
+          onCancelConflict: {
+            workspaceLifecycle.conflictURL = nil
+            workspaceLifecycle.isConflictAlertPresented = false
+          },
           onReloadEnvironmentConflict: { environmentEditor.resolveConflict(reload: true) },
           onKeepEnvironmentConflict: { environmentEditor.resolveConflict(reload: false) },
           onCancelEnvironmentConflict: environmentEditor.deferConflictResolution,
@@ -242,6 +214,7 @@ public struct ContentView: View {
           onShowCommandPalette: { showCommandPalette(.commands) },
           onShowRequestPicker: { showCommandPalette(.requests) }
         )
+        .tint(accent)
       },
       appLocale: appLocale,
       appColorScheme: appColorScheme,
@@ -281,7 +254,7 @@ public struct ContentView: View {
       surfaceRaised: surfaceRaised,
       inputSurface: inputSurface,
       dividerColor: dividerColor,
-      accent: Self.accent,
+      accent: accent,
       treeIndent: Self.sidebarTreeIndent,
       sidebarWidth: Self.sidebarWidth
     )
@@ -331,7 +304,7 @@ public struct ContentView: View {
       accentSoft: accentSoft,
       borderColor: borderColor,
       dividerColor: dividerColor,
-      accent: Self.accent)
+      accent: accent)
   }
 
   private var requestEditorActions: RequestEditorActions {
@@ -387,7 +360,7 @@ public struct ContentView: View {
       mode: commandPaletteMode,
       hasWorkspace: workspaceCoordinator.workspaceRoot != nil,
       hasSelectedRequest: navigationState.selectedRequest != nil,
-      accent: Self.accent,
+      accent: accent,
       onDismiss: { isCommandPalettePresented = false },
       onCreateWorkspace: workspaceLifecycle.createWorkspace,
       onOpenWorkspace: { isImporterPresented = true },

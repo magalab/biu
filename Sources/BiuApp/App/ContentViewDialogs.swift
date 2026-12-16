@@ -246,20 +246,61 @@ struct ContentViewDialogs<Content: View, CommandPalette: View>: View {
 
   private var conflictContent: some View {
     editDialogContent
+      .safeAreaInset(edge: .top, spacing: 0) {
+        if isConflictAlertPresented {
+          HStack(spacing: 12) {
+            Image(systemName: "exclamationmark.triangle.fill")
+              .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 2) {
+              Text("Request changed on disk", bundle: BiuLocalization.bundle)
+                .font(.callout.weight(.semibold))
+              Text(
+                "Another process changed this request while it was open.",
+                bundle: BiuLocalization.bundle
+              )
+              .font(.caption)
+              .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 12)
+            Button(action: onCompareConflict) {
+              Text("Compare", bundle: BiuLocalization.bundle)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            Button(action: onKeepMineAfterConflict) {
+              Text("Keep Mine", bundle: BiuLocalization.bundle)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            Button(action: onReloadConflict) {
+              Text("Reload", bundle: BiuLocalization.bundle)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            Button(action: onCancelConflict) {
+              Image(systemName: "xmark")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(Text("Dismiss", bundle: BiuLocalization.bundle))
+          }
+          .padding(.horizontal, 16)
+          .padding(.vertical, 10)
+          .background(.regularMaterial)
+          .overlay(alignment: .bottom) {
+            Color.orange.opacity(0.35).frame(height: 1)
+          }
+          .transition(.move(edge: .top).combined(with: .opacity))
+        }
+      }
+      .animation(.easeInOut(duration: 0.18), value: isConflictAlertPresented)
       .fileImporter(
         isPresented: $isImporterPresented,
         allowedContentTypes: [.folder],
         allowsMultipleSelection: false,
         onCompletion: onImportResult
       )
-      .alert("Request changed on disk", isPresented: $isConflictAlertPresented) {
-        Button("Reload", action: onReloadConflict)
-        Button("Compare", action: onCompareConflict)
-        Button("Keep Mine", action: onKeepMineAfterConflict)
-        Button("Cancel", role: .cancel, action: onCancelConflict)
-      } message: {
-        Text("Another process changed this request while it was open.")
-      }
       .alert("Environment changed on disk", isPresented: $isEnvironmentConflictAlertPresented) {
         Button("Reload", action: onReloadEnvironmentConflict)
         Button("Keep Mine", action: onKeepEnvironmentConflict)

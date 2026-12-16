@@ -213,6 +213,24 @@ final class WorkspaceLifecycleCoordinator {
 
   private func handleModifiedFile(_ changedURL: URL) {
     if changedURL == navigation.selectedRequest?.standardizedFileURL {
+      if let diskRequest = try? WorkspaceStore().loadRequest(from: changedURL) {
+        let diskSignature = draft.signature(for: diskRequest)
+        if diskSignature == draft.persistedSignature
+          || diskSignature == requestPersistence.editorSignature
+        {
+          conflictURL = nil
+          isConflictAlertPresented = false
+          return
+        }
+        if !requestPersistence.isDirty {
+          conflictURL = nil
+          isConflictAlertPresented = false
+          requestNavigation.loadRequest(at: changedURL)
+          requestNavigation.reportStatus(
+            String(localized: "Reloaded external changes", bundle: BiuLocalization.bundle))
+          return
+        }
+      }
       conflictURL = changedURL
       isConflictAlertPresented = true
     } else if environmentEditor.isEnvironmentURL(changedURL),

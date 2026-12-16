@@ -902,3 +902,10 @@
 "Select a captured request to inspect it." = "Select a captured request to inspect it.";
 "Contains sensitive fields" = "Contains sensitive fields";
 "anonymous" = "anonymous";
+"Request changed on disk" = "Request changed on disk";
+"Another process changed this request while it was open." = "Another process changed this request while it was open.";
+"Reload" = "Reload";
+"Reloaded external changes" = "Reloaded external changes";
+"Dismiss" = "Dismiss";
+"Press ⌘↩ to send the current request" = "Press ⌘↩ to send the current request";
+"A native, local-first API client for your Git-tracked workspaces." = "A native, local-first API client for your Git-tracked workspaces.";

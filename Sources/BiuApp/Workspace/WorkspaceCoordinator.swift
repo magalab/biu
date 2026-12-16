@@ -71,6 +71,11 @@ final class WorkspaceCoordinator {
     Task { await watcher.stop() }
   }
 
+  func markLocalWrite(at url: URL) {
+    guard let watcher else { return }
+    Task { await watcher.markLocalWrite(at: url) }
+  }
+
   func markLocalMutation() {
     guard let watcher else { return }
     Task { await watcher.markLocalMutation() }

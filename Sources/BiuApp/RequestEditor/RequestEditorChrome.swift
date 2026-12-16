@@ -41,21 +41,27 @@ struct RequestToolbarView: View {
 
   var body: some View {
     HStack(spacing: 10) {
-      methodButton
-
-      TemplateURLField(text: $endpointURL, onTextChanged: onURLChanged)
-        .autocorrectionDisabled(true)
-        .padding(.horizontal, 12)
-        .frame(height: 38)
-        .background(inputSurface)
-        .overlay {
-          RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .stroke(Color.primary.opacity(isURLHovered ? 0.18 : 0), lineWidth: 1)
-        }
-        .clipShape(.rect(cornerRadius: 8))
-        .frame(minWidth: 220, idealWidth: 420, maxWidth: .infinity)
-        .layoutPriority(1)
-        .onHover { isURLHovered = $0 }
+      HStack(spacing: 0) {
+        methodButton
+        Rectangle()
+          .fill(Color.primary.opacity(0.08))
+          .frame(width: 1, height: 22)
+        TemplateURLField(text: $endpointURL, onTextChanged: onURLChanged)
+          .autocorrectionDisabled(true)
+          .padding(.horizontal, 12)
+          .frame(height: 36)
+          .frame(minWidth: 200, idealWidth: 420, maxWidth: .infinity)
+          .layoutPriority(1)
+      }
+      .background(inputSurface)
+      .clipShape(.rect(cornerRadius: 9, style: .continuous))
+      .overlay {
+        RoundedRectangle(cornerRadius: 9, style: .continuous)
+          .stroke(
+            Color.primary.opacity(isURLHovered || isMethodHovered ? 0.18 : 0.10),
+            lineWidth: 1)
+      }
+      .onHover { isURLHovered = $0 }
 
       if EnvironmentSafety().isProduction(environmentName) {
         Label("PRODUCTION", systemImage: "exclamationmark.triangle.fill")
@@ -68,8 +74,11 @@ struct RequestToolbarView: View {
       sendButton
     }
     .padding(.horizontal, 16)
-    .padding(.vertical, 12)
+    .padding(.vertical, 10)
     .background(surface)
+    .overlay(alignment: .bottom) {
+      Color.primary.opacity(0.06).frame(height: 1)
+    }
   }
 
   @ViewBuilder
@@ -140,23 +149,20 @@ struct RequestToolbarView: View {
   }
 
   private func methodLabel(title: String, showChevron: Bool) -> some View {
-    HStack(spacing: 8) {
+    HStack(spacing: 6) {
       Text(verbatim: title)
-        .font(.system(.headline, design: .monospaced).weight(.semibold))
+        .font(.system(.callout, design: .monospaced).weight(.bold))
         .lineLimit(1)
       if showChevron {
-        Image(systemName: "chevron.down").font(.caption)
+        Image(systemName: "chevron.down")
+          .font(.system(size: 10, weight: .semibold))
+          .opacity(0.75)
       }
     }
-    .foregroundStyle(.white)
+    .foregroundStyle(method.presentationColor)
     .padding(.horizontal, 12)
-    .frame(width: isFixedProtocol ? 76 : 112, height: 38)
-    .background(method.presentationColor.opacity(0.72))
-    .overlay {
-      RoundedRectangle(cornerRadius: 8, style: .continuous)
-        .fill(Color.white.opacity(isMethodHovered ? 0.10 : 0))
-    }
-    .clipShape(.rect(cornerRadius: 8))
+    .frame(width: isFixedProtocol ? 72 : 98, height: 36)
+    .background(method.presentationColor.opacity(isMethodHovered ? 0.13 : 0.06))
   }
 
   private var keyboardShortcuts: some View {
@@ -180,13 +186,13 @@ struct RequestToolbarView: View {
             .font(.headline)
             .foregroundStyle(.white)
         }
-        .frame(width: 84, height: 38)
-        .background(Color(red: 0.48, green: 0.40, blue: 0.72))
+        .frame(width: 84, height: 36)
+        .background(isSending ? Color.red.opacity(0.86) : Color.accentColor)
         .overlay {
-          RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .fill(Color.white.opacity(isSendHovered ? 0.10 : 0))
+          RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .fill(Color.white.opacity(isSendHovered ? 0.12 : 0))
         }
-        .clipShape(.rect(cornerRadius: 8))
+        .clipShape(.rect(cornerRadius: 9, style: .continuous))
       }
       .keyboardShortcut(.return, modifiers: [.command])
       .buttonStyle(.plain)
@@ -210,13 +216,17 @@ struct RequestToolbarView: View {
             .font(.headline)
             .foregroundStyle(.white)
         }
-        .frame(width: 58, height: 38)
+        .frame(width: 58, height: 36)
       }
       .keyboardShortcut(.return, modifiers: [.command])
       .buttonStyle(.plain)
       .contentShape(Rectangle())
-      .background(Color.white.opacity(isSendHovered ? 0.10 : 0))
+      .background(Color.white.opacity(isSendHovered ? 0.12 : 0))
       .onHover { isSendHovered = $0 }
+
+      Rectangle()
+        .fill(Color.white.opacity(0.22))
+        .frame(width: 1, height: 18)
 
       Button {
         isSendMenuPresented.toggle()
@@ -224,10 +234,11 @@ struct RequestToolbarView: View {
         ZStack {
           Color.clear
           Image(systemName: "chevron.down")
+            .font(.system(size: 10, weight: .semibold))
             .foregroundStyle(.white)
         }
-        .frame(width: 22, height: 38)
-        .background(Color.white.opacity(isSendMenuHovered ? 0.10 : 0))
+        .frame(width: 24, height: 36)
+        .background(Color.white.opacity(isSendMenuHovered ? 0.12 : 0))
       }
       .buttonStyle(.plain)
       .contentShape(Rectangle())
@@ -245,8 +256,8 @@ struct RequestToolbarView: View {
         .frame(width: 210)
       }
     }
-    .background(Color(red: 0.48, green: 0.40, blue: 0.72))
-    .clipShape(.rect(cornerRadius: 8))
+    .background(isSending ? Color.red.opacity(0.86) : Color.accentColor)
+    .clipShape(.rect(cornerRadius: 9, style: .continuous))
   }
 
   private var primaryActionLabel: LocalizedStringKey {

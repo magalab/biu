@@ -902,3 +902,10 @@
 "Select a captured request to inspect it." = "选择一个抓取的请求以查看详情。";
 "Contains sensitive fields" = "包含敏感字段";
 "anonymous" = "匿名";
+"Request changed on disk" = "磁盘上的请求已变更";
+"Another process changed this request while it was open." = "当前请求打开期间已被其他进程修改。";
+"Reload" = "重新加载";
+"Reloaded external changes" = "已自动重新加载外部变更";
+"Dismiss" = "关闭";
+"Press ⌘↩ to send the current request" = "按 ⌘↩ 发送当前请求";
+"A native, local-first API client for your Git-tracked workspaces." = "为 Git 管理的本地工作区打造的原生 API 客户端。";
