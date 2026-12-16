@@ -225,7 +225,7 @@ final class WorkspaceLifecycleCoordinator {
         if !requestPersistence.isDirty {
           conflictURL = nil
           isConflictAlertPresented = false
-          requestNavigation.loadRequest(at: changedURL)
+          requestNavigation.load(changedURL)
           requestNavigation.reportStatus(
             String(localized: "Reloaded external changes", bundle: BiuLocalization.bundle))
           return
