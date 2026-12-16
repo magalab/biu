@@ -2,6 +2,8 @@ name: CI
 
 on:
   push:
+    tags-ignore:
+      - 'v*'
   pull_request:
 
 jobs:
@@ -22,9 +24,7 @@ jobs:
         run: Scripts/secret-scan.sh
       - name: Test
         run: swift test
-      - name: Release build
-        run: swift build -c release
-      - name: App packaging smoke
+      - name: Release build and DMG packaging
         run: Scripts/build-dmg.sh
       - name: Verify app and DMG
         run: Scripts/verify-macos.sh
