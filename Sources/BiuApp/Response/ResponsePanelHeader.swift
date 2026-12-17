@@ -53,11 +53,8 @@ struct ResponsePanelHeader: View {
       }
     }
     .padding(.horizontal, 16)
-    .frame(height: 56)
+    .frame(height: 50)
     .background(surface)
-    .overlay(alignment: .bottom) {
-      Color.primary.opacity(0.06).frame(height: 1)
-    }
   }
 
   private func metric(_ value: String) -> some View {
@@ -98,28 +95,26 @@ struct ResponsePanelHeader: View {
   }
 
   private var tabs: some View {
-    HStack(spacing: 0) {
+    HStack(spacing: 4) {
       ForEach(ResponseTab.visibleTabs(for: protocolName), id: \.self) { tab in
+        let isSelected = responseTab == tab
         Button {
           responseTab = tab
         } label: {
-          HStack(spacing: 7) {
+          HStack(spacing: 5) {
             tabTitle(tab)
             tabBadge(tab)
           }
-          .font(.callout.weight(responseTab == tab ? .semibold : .regular))
-          .foregroundStyle(responseTab == tab ? .primary : .secondary)
-          .padding(.horizontal, 16)
-          .padding(.vertical, 10)
+          .font(.callout.weight(isSelected ? .semibold : .regular))
+          .foregroundStyle(isSelected ? .primary : .secondary)
+          .padding(.horizontal, 10)
+          .padding(.vertical, 5)
           .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-              .fill(
-                Color.primary.opacity(
-                  hoveredResponseTab == tab && responseTab != tab ? 0.08 : 0))
+            isSelected
+              ? Color.primary.opacity(0.075)
+              : hoveredResponseTab == tab ? Color.primary.opacity(0.04) : .clear,
+            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
           )
-          .overlay(alignment: .bottom) {
-            if responseTab == tab { Rectangle().fill(accent).frame(height: 2) }
-          }
           .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -129,6 +124,8 @@ struct ResponsePanelHeader: View {
       }
       Spacer()
     }
+    .padding(.horizontal, 14)
+    .frame(height: 38)
     .background(surface)
     .overlay(alignment: .bottom) {
       Color.primary.opacity(0.06).frame(height: 1)

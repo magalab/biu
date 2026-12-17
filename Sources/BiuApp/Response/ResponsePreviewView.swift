@@ -60,16 +60,28 @@ struct ResponsePreviewView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else if response.isEmpty && !(bodyMode == .pretty && !prettyResponse.isEmpty) {
-        VStack(spacing: 10) {
-          Image(systemName: "paperplane")
-            .font(.system(size: 28, weight: .light))
-            .foregroundStyle(.tertiary)
-          Text("Response will appear here", bundle: BiuLocalization.bundle)
-            .font(.callout.weight(.medium))
-            .foregroundStyle(.secondary)
-          Text("Press ⌘↩ to send the current request", bundle: BiuLocalization.bundle)
-            .font(.caption)
-            .foregroundStyle(.tertiary)
+        VStack(spacing: 14) {
+          ZStack {
+            Circle()
+              .fill(Color.primary.opacity(0.035))
+              .frame(width: 52, height: 52)
+            Image(systemName: "paperplane")
+              .font(.system(size: 20, weight: .regular))
+              .foregroundStyle(.secondary.opacity(0.75))
+          }
+          VStack(spacing: 6) {
+            Text("Response will appear here", bundle: BiuLocalization.bundle)
+              .font(.callout.weight(.medium))
+              .foregroundStyle(.secondary)
+            HStack(spacing: 5) {
+              keycap("⌘")
+              keycap("↩")
+              Text("Send", bundle: BiuLocalization.bundle)
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .padding(.leading, 2)
+            }
+          }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(24)
@@ -131,5 +143,20 @@ struct ResponsePreviewView: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .padding(24)
+  }
+
+  private func keycap(_ symbol: String) -> some View {
+    Text(verbatim: symbol)
+      .font(.system(size: 10.5, weight: .medium, design: .rounded))
+      .foregroundStyle(.secondary)
+      .frame(minWidth: 20, minHeight: 20)
+      .padding(.horizontal, 4)
+      .background(
+        Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+      )
+      .overlay {
+        RoundedRectangle(cornerRadius: 5, style: .continuous)
+          .stroke(Color.primary.opacity(0.10), lineWidth: 0.75)
+      }
   }
 }

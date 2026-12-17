@@ -23,25 +23,33 @@ struct RequestAuthEditor: View {
         fields
       }
     }
-    .background(surfaceRaised)
+    .background(surface)
   }
 
   private var header: some View {
-    HStack(spacing: 14) {
+    HStack(spacing: 12) {
       Button {
         isTypeMenuPresented.toggle()
       } label: {
         HStack(spacing: 6) {
-          Text(authTypeTitle).lineLimit(1)
-          Image(systemName: "chevron.down").font(.caption.weight(.bold))
+          Text(authTypeTitle)
+            .font(.callout.weight(.medium))
+            .lineLimit(1)
+          Spacer(minLength: 4)
+          Image(systemName: "chevron.down")
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(.secondary)
         }
-        .frame(width: 132, height: 30)
-        .background(surface)
+        .padding(.horizontal, 10)
+        .frame(width: 136, height: 28)
+        .background(Color.primary.opacity(0.03))
         .overlay {
           RoundedRectangle(cornerRadius: 6, style: .continuous)
-            .fill(Color.primary.opacity(isTypeButtonHovered ? 0.08 : 0))
+            .stroke(
+              Color.primary.opacity(isTypeButtonHovered ? 0.18 : 0.10),
+              lineWidth: 1)
         }
-        .clipShape(.rect(cornerRadius: 6))
+        .clipShape(.rect(cornerRadius: 6, style: .continuous))
       }
       .buttonStyle(.plain)
       .contentShape(Rectangle())
@@ -52,8 +60,8 @@ struct RequestAuthEditor: View {
             authTypeOption(option.title, kind: option.kind)
           }
         }
-        .padding(8)
-        .frame(width: 154)
+        .padding(6)
+        .frame(width: 148)
       }
       if auth.kind != "none" {
         Toggle("Enabled", isOn: $auth.enabled)
@@ -62,9 +70,12 @@ struct RequestAuthEditor: View {
       }
       Spacer()
     }
-    .padding(.horizontal, 14)
-    .padding(.vertical, 12)
-    .background(surfaceRaised)
+    .padding(.horizontal, 16)
+    .padding(.vertical, 8)
+    .background(surface)
+    .overlay(alignment: .bottom) {
+      borderColor.opacity(0.7).frame(height: 1)
+    }
   }
 
   private var emptyState: some View {

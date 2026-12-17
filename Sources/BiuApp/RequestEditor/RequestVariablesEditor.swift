@@ -79,19 +79,19 @@ struct VariableRowsEditor: View {
           VStack(spacing: 8) {
             Image(systemName: "text.badge.plus")
               .font(.title2)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(.tertiary)
             Text("No variables")
-              .foregroundStyle(.secondary)
+              .font(.callout)
+              .foregroundStyle(.tertiary)
           }
-          .frame(maxWidth: .infinity, minHeight: 64)
-          .background(surfaceRaised)
+          .frame(maxWidth: .infinity, minHeight: 100)
         }
       }
       .frame(maxWidth: .infinity, alignment: .topLeading)
       .fixedSize(horizontal: false, vertical: true)
     }
     .scrollContentBackground(.hidden)
-    .background(surfaceRaised)
+    .background(surface)
   }
 
   private var columnHeader: some View {
@@ -105,8 +105,11 @@ struct VariableRowsEditor: View {
     .font(.caption.weight(.semibold))
     .foregroundStyle(.secondary)
     .padding(.horizontal, 16)
-    .padding(.vertical, 9)
-    .background(surfaceRaised)
+    .padding(.vertical, 8)
+    .background(Color.primary.opacity(0.025))
+    .overlay(alignment: .bottom) {
+      dividerColor.frame(height: 1)
+    }
   }
 
   private func variableRow(_ row: VariableRow) -> some View {

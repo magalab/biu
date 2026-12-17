@@ -664,7 +664,7 @@ final class UITests: XCTestCase {
   func testGRPCMessageJSONCanBeFormatted() {
     XCTAssertEqual(
       GRPCMessageEditorView.formatJSON("{\"z\":1,\"nested\":{\"a\":true}}"),
-      "{\n  \"nested\" : {\n    \"a\" : true\n  },\n  \"z\" : 1\n}")
+      "{\n  \"nested\": {\n    \"a\": true\n  },\n  \"z\": 1\n}")
     XCTAssertNil(GRPCMessageEditorView.formatJSON("{invalid"))
     XCTAssertNil(GRPCMessageEditorView.formatJSON("42"))
   }

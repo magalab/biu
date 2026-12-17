@@ -62,6 +62,9 @@ struct ResponsePanelView: View {
   let responseRunID: UUID?
   let responseHistory: [RunSummary]
   @State private var isBodyModeHovered = false
+  @State private var isCopyHovered = false
+  @State private var isResponseCopied = false
+  @State private var copyFeedbackToken = 0
   @State private var isSearchHovered = false
   @State private var isCaptureHovered = false
   @State private var diffRequest: ResponseDiffRequest?
@@ -100,6 +103,20 @@ struct ResponsePanelView: View {
     responseTab == .preview && isJSON && comparableHistory.count >= 2
   }
 
+  private var hasResponseContent: Bool {
+    statusCode != nil
+      || !response.isEmpty
+      || bodyData != nil
+      || !headerRows.isEmpty
+      || !cookieRows.isEmpty
+      || !assertionEvaluations.isEmpty
+      || !graphqlErrors.isEmpty
+  }
+
+  private var shouldShowToolbar: Bool {
+    hasResponseContent || captureFullResponse || isSearchPresented
+  }
+
   var body: some View {
     VStack(spacing: 0) {
       ResponsePanelHeader(
@@ -117,7 +134,9 @@ struct ResponsePanelView: View {
         assertionEvaluations: assertionEvaluations,
         responseTab: $responseTab
       )
-      toolbar
+      if shouldShowToolbar {
+        toolbar
+      }
       content
     }
     .background(surface)
@@ -133,6 +152,12 @@ struct ResponsePanelView: View {
     .sheet(item: $diffRequest) { request in
       ResponseDiffView(
         runs: request.runs, surface: surface, surfaceRaised: surfaceRaised, accent: accent)
+    }
+    .task(id: copyFeedbackToken) {
+      guard copyFeedbackToken > 0 else { return }
+      try? await Task.sleep(for: .milliseconds(1400))
+      guard !Task.isCancelled else { return }
+      isResponseCopied = false
     }
   }
 
@@ -177,6 +202,31 @@ struct ResponsePanelView: View {
         .buttonStyle(.bordered)
         .controlSize(.small)
         .help("Compare this response with a previous JSON response")
+      }
+      if responseTab == .preview && !isImage && !isAudio && !isVideo
+        && (!response.isEmpty || !prettyResponse.isEmpty)
+      {
+        Button {
+          let textToCopy =
+            effectiveBodyMode == .pretty && !prettyResponse.isEmpty ? prettyResponse : response
+          NSPasteboard.general.clearContents()
+          NSPasteboard.general.setString(textToCopy, forType: .string)
+          isResponseCopied = true
+          copyFeedbackToken += 1
+        } label: {
+          Image(systemName: isResponseCopied ? "checkmark" : "doc.on.doc")
+            .foregroundStyle(isResponseCopied ? .green : .secondary)
+            .frame(width: 22, height: 22)
+        }
+        .buttonStyle(.borderless)
+        .padding(3)
+        .background(
+          RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .fill(Color.primary.opacity(isCopyHovered ? 0.08 : 0))
+        )
+        .onHover { isCopyHovered = $0 }
+        .help(isResponseCopied ? "Copied" : "Copy response")
+        .accessibilityLabel(isResponseCopied ? "Copied" : "Copy response")
       }
       if responseTab != .tests {
         Button {

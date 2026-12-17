@@ -128,10 +128,8 @@ struct GRPCMessageEditorView: View {
 
   static func formatJSON(_ value: String) -> String? {
     guard let data = value.data(using: .utf8),
-      let object = try? JSONSerialization.jsonObject(with: data),
-      let formattedData = try? JSONSerialization.data(
-        withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
+      (try? JSONSerialization.jsonObject(with: data)) != nil
     else { return nil }
-    return String(data: formattedData, encoding: .utf8)
+    return try? JSONDeveloperTools.format(value, indentation: .twoSpaces)
   }
 }

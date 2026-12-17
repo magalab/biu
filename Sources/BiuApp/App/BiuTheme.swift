@@ -8,42 +8,42 @@ struct BiuTheme: Sendable {
 
   var accent: Color {
     isDark
-      ? Color(red: 0.486, green: 0.455, blue: 1.0)
-      : Color(red: 0.310, green: 0.275, blue: 0.900)
+      ? Color(red: 0.376, green: 0.647, blue: 0.980)
+      : Color(red: 0.145, green: 0.388, blue: 0.922)
   }
 
   var accentSoft: Color {
-    accent.opacity(isDark ? 0.18 : 0.11)
+    accent.opacity(isDark ? 0.18 : 0.10)
   }
 
   var editorBackground: Color {
     isDark
-      ? Color(red: 0.071, green: 0.075, blue: 0.086)
-      : Color(red: 0.969, green: 0.973, blue: 0.980)
+      ? Color(red: 0.075, green: 0.078, blue: 0.090)
+      : Color(red: 0.965, green: 0.969, blue: 0.976)
   }
 
   var sidebarBackground: Color {
     isDark
       ? Color(red: 0.086, green: 0.094, blue: 0.110)
-      : Color(red: 0.957, green: 0.961, blue: 0.973)
+      : Color(red: 0.957, green: 0.961, blue: 0.969)
   }
 
   var surface: Color {
     isDark
       ? Color(red: 0.094, green: 0.102, blue: 0.122)
-      : Color(red: 0.980, green: 0.982, blue: 0.988)
+      : Color.white
   }
 
   var surfaceRaised: Color {
     isDark
-      ? Color(red: 0.118, green: 0.125, blue: 0.153)
+      ? Color(red: 0.122, green: 0.129, blue: 0.153)
       : Color.white
   }
 
   var inputSurface: Color {
     isDark
       ? Color(red: 0.075, green: 0.082, blue: 0.098)
-      : Color.white
+      : Color(red: 0.984, green: 0.986, blue: 0.990)
   }
 
   var borderColor: Color {

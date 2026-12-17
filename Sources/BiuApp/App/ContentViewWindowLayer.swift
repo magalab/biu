@@ -60,6 +60,7 @@ struct ContentViewWindowLayer<Content: View>: View {
         guard window.windowNumber == mainWindowNumber else { return }
         windowWasMaximized = window.isZoomed
       }
+      .navigationTitle("")
       .toolbar {
         ToolbarItem(placement: .automatic) {
           Button("Developer Tools", systemImage: "wrench.and.screwdriver") {

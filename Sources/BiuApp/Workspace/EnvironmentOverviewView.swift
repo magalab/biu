@@ -120,7 +120,7 @@ struct EnvironmentSelector: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .frame(width: 220, height: 32, alignment: .leading)
+    .frame(width: 160, height: 28, alignment: .leading)
     .disabled(names.isEmpty)
     .opacity(names.isEmpty ? 0.7 : 1)
     .popover(isPresented: $isPresented, arrowEdge: .bottom) {
@@ -132,26 +132,28 @@ struct EnvironmentSelector: View {
           } label: {
             HStack(spacing: 8) {
               Text(name)
+                .font(.callout)
                 .lineLimit(1)
               Spacer(minLength: 8)
               if selection == name {
                 Image(systemName: "checkmark")
+                  .font(.caption.weight(.semibold))
                   .foregroundStyle(accent)
               }
             }
-            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
             .padding(.horizontal, 8)
             .contentShape(Rectangle())
             .background(
-              RoundedRectangle(cornerRadius: 6, style: .continuous)
+              RoundedRectangle(cornerRadius: 5, style: .continuous)
                 .fill(Color.primary.opacity(hoveredName == name ? 0.08 : 0)))
           }
           .buttonStyle(.plain)
           .onHover { hoveredName = $0 ? name : nil }
         }
       }
-      .padding(8)
-      .frame(width: 220)
+      .padding(6)
+      .frame(width: 150)
     }
   }
 }

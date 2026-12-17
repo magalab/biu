@@ -96,46 +96,149 @@ struct WorkspaceSidebarView: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      sidebarTopBar
+      sidebarHeader
       List(selection: sidebarSelectionBinding) {
-        if !workspaceListItems.isEmpty {
-          Section("Workspaces") {
-            ForEach(workspaceListItems) { item in
-              sidebarListItem(item)
-            }
-          }
+        ForEach(filteredContentItems) { item in
+          sidebarListItem(item)
         }
       }
       .listStyle(.sidebar)
       .scrollContentBackground(.hidden)
       .background(background)
-      .environment(\.defaultMinListRowHeight, 30)
+      .environment(\.defaultMinListRowHeight, 26)
       .focused(renameFocus, equals: .list)
       .onKeyPress(.return, action: handleRenameKey)
+
+      if workspaceRoot != nil {
+        Divider()
+          .opacity(0.6)
+        environmentRow
+          .padding(.horizontal, 10)
+          .padding(.vertical, 8)
+      }
     }
     .background(background)
   }
 
-  private var sidebarTopBar: some View {
-    HStack(spacing: 8) {
-      TextField("Filter", text: $requestFilter)
-        .textFieldStyle(.roundedBorder)
-        .controlSize(.large)
-        .frame(maxWidth: .infinity)
-
-      Menu {
-        Button("Open Workspace…", action: onOpenOtherWorkspace)
-        Button("New Workspace", action: onCreateWorkspace)
-      } label: {
-        Label("Workspace", systemImage: "folder")
-      }
-      .menuStyle(.borderedButton)
-      .controlSize(.large)
-      .tint(sidebarControlColor)
-      .help("Workspace actions")
+  private var currentWorkspaceName: String {
+    if let workspaceRoot,
+      let recent = recentWorkspaces.first(where: {
+        URL(fileURLWithPath: $0.path).standardizedFileURL == workspaceRoot.standardizedFileURL
+      })
+    {
+      return recent.name
     }
-    .padding(.horizontal, 8)
-    .padding(.vertical, 8)
+    return workspaceRoot?.lastPathComponent ?? String(localized: "Workspace")
+  }
+
+  private var sidebarHeader: some View {
+    VStack(spacing: 8) {
+      HStack(spacing: 6) {
+        Menu {
+          if let workspaceRoot {
+            Button {
+              handleListSelectionChange(
+                from: selection, to: .workspace(workspaceRoot.standardizedFileURL))
+            } label: {
+              Label("Workspace Overview", systemImage: "rectangle.grid.2x2")
+            }
+            Divider()
+          }
+          if !recentWorkspaces.isEmpty {
+            ForEach(recentWorkspaces) { recent in
+              let recentURL = URL(fileURLWithPath: recent.path).standardizedFileURL
+              let isCurrent = recentURL == workspaceRoot?.standardizedFileURL
+              Button {
+                if isCurrent {
+                  handleListSelectionChange(from: selection, to: .workspace(recentURL))
+                } else {
+                  _ = onOpenWorkspace(recentURL)
+                }
+              } label: {
+                if isCurrent {
+                  Label(recent.name, systemImage: "checkmark")
+                } else {
+                  Text(recent.name)
+                }
+              }
+            }
+            Divider()
+          }
+          Button("Open Workspace…", action: onOpenOtherWorkspace)
+          Button("New Workspace", action: onCreateWorkspace)
+        } label: {
+          HStack(spacing: 6) {
+            Image(systemName: "folder.fill")
+              .font(.system(size: 12))
+              .foregroundStyle(accent)
+            Text(currentWorkspaceName)
+              .font(.callout.weight(.semibold))
+              .foregroundStyle(.primary)
+              .lineLimit(1)
+              .truncationMode(.tail)
+            Image(systemName: "chevron.up.chevron.down")
+              .font(.system(size: 9, weight: .semibold))
+              .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+          }
+          .padding(.horizontal, 8)
+          .frame(height: 28)
+          .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .help(workspaceRoot?.path ?? "")
+
+        if workspaceRoot != nil {
+          workspaceActionsMenu
+        }
+      }
+
+      HStack(spacing: 6) {
+        Image(systemName: "magnifyingglass")
+          .font(.system(size: 11, weight: .medium))
+          .foregroundStyle(.secondary)
+        TextField("Filter", text: $requestFilter)
+          .textFieldStyle(.plain)
+          .font(.callout)
+        if !requestFilter.isEmpty {
+          Button {
+            requestFilter = ""
+          } label: {
+            Image(systemName: "xmark.circle.fill")
+              .font(.system(size: 12))
+              .foregroundStyle(.tertiary)
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel("Clear filter")
+        }
+      }
+      .padding(.horizontal, 8)
+      .frame(height: 28)
+      .background(colorScheme == .dark ? Color.white.opacity(0.06) : Color.white)
+      .clipShape(.rect(cornerRadius: 7, style: .continuous))
+      .overlay {
+        RoundedRectangle(cornerRadius: 7, style: .continuous)
+          .stroke(
+            Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.09),
+            lineWidth: 1)
+      }
+    }
+    .padding(.horizontal, 10)
+    .padding(.top, 10)
+    .padding(.bottom, 8)
+  }
+
+  private var filteredContentItems: [SidebarListItem] {
+    workspaceListItems.filter { item in
+      switch item {
+      case .content, .emptyRequests:
+        return true
+      case .workspace, .environment, .emptyWorkspaces:
+        return false
+      }
+    }
   }
 
   private var workspaceListItems: [SidebarListItem] {
@@ -233,9 +336,12 @@ struct WorkspaceSidebarView: View {
   private var workspaceActionsMenu: some View {
     Menu {
       RequestCreationActions(onCreate: { onCreateRequest(nil, $0) })
-      Button("New Folder") { onPrepareNewCollection(nil) }
       Divider()
-      Button("Open Other Workspace…", action: onOpenOtherWorkspace)
+      Button {
+        onPrepareNewCollection(nil)
+      } label: {
+        Label("New Folder", systemImage: "folder.badge.plus")
+      }
     } label: {
       Image(systemName: "plus")
         .symbolRenderingMode(.monochrome)
@@ -295,7 +401,7 @@ struct WorkspaceSidebarView: View {
         title: requestNames[request] ?? request.deletingPathExtension().lastPathComponent,
         method: requestMethods[request] ?? .get,
         requestProtocol: requestProtocols[request] ?? .http,
-        indent: treeIndent * CGFloat(indentLevel) + 4,
+        indent: treeIndent * CGFloat(max(1, indentLevel - 1)) + 4,
         isSelected: selection == .request(request),
         isHovered: hoveredRequest == request,
         isRenaming: renameTarget == .request(request),

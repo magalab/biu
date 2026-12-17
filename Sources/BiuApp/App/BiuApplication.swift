@@ -13,7 +13,7 @@ struct BiuApplication: App {
   }
 
   var body: some Scene {
-    WindowGroup("Biu") {
+    Window("Biu", id: "main") {
       ContentView()
         .environment(\.sqliteLabLaunchState, sqliteLabLaunchState)
     }

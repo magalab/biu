@@ -57,6 +57,7 @@ struct RequestAssertionsEditor: View {
       }
       Spacer()
     }
+    .padding(16)
   }
 
   private func assertionRow(_ assertion: Binding<Assertion>) -> some View {

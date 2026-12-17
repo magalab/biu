@@ -114,13 +114,17 @@ struct RequestEditorTabContentView: View {
       GRPCMetadataEditorView(
         metadata: $grpc.metadata,
         accent: accent,
-        surfaceRaised: surfaceRaised)
+        surfaceRaised: surfaceRaised
+      )
+      .padding(16)
     } else if requestProtocol == .mqtt {
       MQTTSubscriptionsEditorView(
         subscriptions: $mqtt.subscriptions,
         surface: surface,
         surfaceRaised: surfaceRaised,
-        accent: accent)
+        accent: accent
+      )
+      .padding(16)
     } else {
       RequestHeadersEditor(
         headers: $headers,
@@ -204,23 +208,30 @@ struct RequestEditorTabContentView: View {
       surfaceRaised: surfaceRaised,
       inputSurface: inputSurface,
       dividerColor: dividerColor,
-      onMessage: onEditorMessage)
+      onMessage: onEditorMessage
+    )
+    .padding(16)
   }
 
   private var grpcMessageEditor: some View {
     GRPCMessageEditorView(configuration: $grpc, accent: accent, surfaceRaised: surfaceRaised)
+      .padding(16)
   }
 
   private var mqttConnectionEditor: some View {
     MQTTConnectionEditorView(
       configuration: $mqtt, queryParameters: $queryParameters, endpoint: url,
       proxyConfigured: proxyConfigured, surface: surface,
-      onDeleteAllQueryParameters: onDeleteAllQueryParameters)
+      onDeleteAllQueryParameters: onDeleteAllQueryParameters
+    )
+    .padding(16)
   }
 
   private var mqttPublishEditor: some View {
     MQTTPublishEditorView(
-      publish: $mqtt.publish, surface: surface, accent: accent)
+      publish: $mqtt.publish, surface: surface, accent: accent
+    )
+    .padding(16)
   }
 
   private var graphqlEditor: some View {
@@ -232,6 +243,7 @@ struct RequestEditorTabContentView: View {
         schemaSession: graphQLSchemaSession, graphQLCookieJar: graphQLCookieJar
       )
       .frame(maxWidth: .infinity, alignment: .topLeading)
+      .padding(16)
     }
     .scrollIndicators(.automatic)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

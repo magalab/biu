@@ -23,6 +23,7 @@ struct RequestToolbarView: View {
   let isConnected: Bool
   let surface: Color
   let inputSurface: Color
+  let accent: Color
   let onURLChanged: () -> Void
   let onSelectMethod: (HTTPMethod) -> Void
   let onSave: () -> Void
@@ -49,14 +50,14 @@ struct RequestToolbarView: View {
         TemplateURLField(text: $endpointURL, onTextChanged: onURLChanged)
           .autocorrectionDisabled(true)
           .padding(.horizontal, 12)
-          .frame(height: 36)
+          .frame(height: 34)
           .frame(minWidth: 200, idealWidth: 420, maxWidth: .infinity)
           .layoutPriority(1)
       }
       .background(inputSurface)
-      .clipShape(.rect(cornerRadius: 9, style: .continuous))
+      .clipShape(.rect(cornerRadius: 7, style: .continuous))
       .overlay {
-        RoundedRectangle(cornerRadius: 9, style: .continuous)
+        RoundedRectangle(cornerRadius: 7, style: .continuous)
           .stroke(
             Color.primary.opacity(isURLHovered || isMethodHovered ? 0.18 : 0.10),
             lineWidth: 1)
@@ -74,11 +75,8 @@ struct RequestToolbarView: View {
       sendButton
     }
     .padding(.horizontal, 16)
-    .padding(.vertical, 10)
+    .frame(height: 50)
     .background(surface)
-    .overlay(alignment: .bottom) {
-      Color.primary.opacity(0.06).frame(height: 1)
-    }
   }
 
   @ViewBuilder
@@ -107,24 +105,26 @@ struct RequestToolbarView: View {
             } label: {
               HStack {
                 Text(item.rawValue)
-                  .font(.system(.body, design: .monospaced).weight(.semibold))
+                  .font(.system(.callout, design: .monospaced).weight(.semibold))
                   .lineLimit(1)
                   .foregroundStyle(item.presentationColor)
                 Spacer()
                 if method == item {
-                  Image(systemName: "checkmark").foregroundStyle(item.presentationColor)
+                  Image(systemName: "checkmark")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(item.presentationColor)
                 }
               }
               .frame(maxWidth: .infinity, alignment: .leading)
               .contentShape(Rectangle())
-              .padding(.horizontal, 10)
-              .padding(.vertical, 7)
+              .padding(.horizontal, 7)
+              .padding(.vertical, 4)
               .background(
                 method == item
                   ? item.presentationColor.opacity(0.10)
                   : hoveredMethod == item ? Color.primary.opacity(0.08) : .clear
               )
-              .clipShape(.rect(cornerRadius: 6))
+              .clipShape(.rect(cornerRadius: 5))
               .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -134,8 +134,8 @@ struct RequestToolbarView: View {
             }
           }
         }
-        .padding(8)
-        .frame(width: 144)
+        .padding(5)
+        .frame(width: 102)
       }
     }
   }
@@ -160,8 +160,8 @@ struct RequestToolbarView: View {
       }
     }
     .foregroundStyle(method.presentationColor)
-    .padding(.horizontal, 12)
-    .frame(width: isFixedProtocol ? 72 : 98, height: 36)
+    .padding(.horizontal, 10)
+    .frame(width: isFixedProtocol ? 64 : 84, height: 34)
     .background(method.presentationColor.opacity(isMethodHovered ? 0.13 : 0.06))
   }
 
@@ -183,16 +183,16 @@ struct RequestToolbarView: View {
         ZStack {
           Color.clear
           Text(primaryActionLabel)
-            .font(.headline)
+            .font(.callout.weight(.semibold))
             .foregroundStyle(.white)
         }
-        .frame(width: 84, height: 36)
-        .background(isSending ? Color.red.opacity(0.86) : Color.accentColor)
+        .frame(width: 80, height: 34)
+        .background(isSending ? Color.red.opacity(0.86) : accent)
         .overlay {
-          RoundedRectangle(cornerRadius: 9, style: .continuous)
+          RoundedRectangle(cornerRadius: 7, style: .continuous)
             .fill(Color.white.opacity(isSendHovered ? 0.12 : 0))
         }
-        .clipShape(.rect(cornerRadius: 9, style: .continuous))
+        .clipShape(.rect(cornerRadius: 7, style: .continuous))
       }
       .keyboardShortcut(.return, modifiers: [.command])
       .buttonStyle(.plain)
@@ -213,10 +213,10 @@ struct RequestToolbarView: View {
         ZStack {
           Color.clear
           Text(isSending ? "Stop" : "Send")
-            .font(.headline)
+            .font(.callout.weight(.semibold))
             .foregroundStyle(.white)
         }
-        .frame(width: 58, height: 36)
+        .frame(width: 56, height: 34)
       }
       .keyboardShortcut(.return, modifiers: [.command])
       .buttonStyle(.plain)
@@ -226,7 +226,7 @@ struct RequestToolbarView: View {
 
       Rectangle()
         .fill(Color.white.opacity(0.22))
-        .frame(width: 1, height: 18)
+        .frame(width: 1, height: 16)
 
       Button {
         isSendMenuPresented.toggle()
@@ -237,7 +237,7 @@ struct RequestToolbarView: View {
             .font(.system(size: 10, weight: .semibold))
             .foregroundStyle(.white)
         }
-        .frame(width: 24, height: 36)
+        .frame(width: 24, height: 34)
         .background(Color.white.opacity(isSendMenuHovered ? 0.12 : 0))
       }
       .buttonStyle(.plain)
@@ -252,12 +252,12 @@ struct RequestToolbarView: View {
           actionButton(
             "Copy as cURL", id: "curl", systemImage: "doc.on.doc", action: onCopyAsCurl)
         }
-        .padding(8)
-        .frame(width: 210)
+        .padding(6)
+        .frame(width: 172)
       }
     }
-    .background(isSending ? Color.red.opacity(0.86) : Color.accentColor)
-    .clipShape(.rect(cornerRadius: 9, style: .continuous))
+    .background(isSending ? Color.red.opacity(0.86) : accent)
+    .clipShape(.rect(cornerRadius: 7, style: .continuous))
   }
 
   private var primaryActionLabel: LocalizedStringKey {
@@ -314,26 +314,26 @@ struct RequestTabsView: View {
   @State private var hoveredTab: RequestTab?
 
   var body: some View {
-    HStack(spacing: 0) {
+    HStack(spacing: 4) {
       ForEach(visibleTabs, id: \.self) { tab in
+        let isSelected = selection == tab
         Button {
           selection = tab
         } label: {
-          HStack(spacing: 7) {
+          HStack(spacing: 5) {
             Text(LocalizedStringKey(tab.title(for: requestProtocol)))
             badge(for: tab)
           }
-          .foregroundStyle(selection == tab ? .primary : .secondary)
-          .padding(.horizontal, 14)
-          .padding(.vertical, 10)
+          .font(.callout.weight(isSelected ? .semibold : .regular))
+          .foregroundStyle(isSelected ? .primary : .secondary)
+          .padding(.horizontal, 10)
+          .padding(.vertical, 5)
           .background(
-            selection == tab
-              ? surfaceRaised
-              : hoveredTab == tab ? Color.primary.opacity(0.08) : .clear
+            isSelected
+              ? Color.primary.opacity(0.075)
+              : hoveredTab == tab ? Color.primary.opacity(0.04) : .clear,
+            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
           )
-          .overlay(alignment: .bottom) {
-            if selection == tab { Rectangle().fill(accent).frame(height: 2) }
-          }
         }
         .buttonStyle(.plain)
         .contentShape(Rectangle())
@@ -343,7 +343,12 @@ struct RequestTabsView: View {
       }
       Spacer()
     }
+    .padding(.horizontal, 14)
+    .frame(height: 38)
     .background(surface)
+    .overlay(alignment: .bottom) {
+      Color.primary.opacity(0.06).frame(height: 1)
+    }
   }
 
   @ViewBuilder
@@ -361,10 +366,11 @@ struct RequestTabsView: View {
 
   private func countBadge(_ count: Int) -> some View {
     Text("\(count)")
-      .font(.caption2)
+      .font(.caption2.monospacedDigit().weight(.medium))
+      .foregroundStyle(.secondary)
       .padding(.horizontal, 6)
-      .padding(.vertical, 2)
-      .background(surfaceRaised)
+      .padding(.vertical, 1.5)
+      .background(Color.primary.opacity(0.06))
       .clipShape(Capsule())
   }
 }

@@ -1,3 +1,4 @@
+import AppKit
 import BiuCore
 import SwiftUI
 
@@ -147,21 +148,35 @@ struct BiuSettingsView: View {
   }
 
   var body: some View {
-    NavigationSplitView(columnVisibility: .constant(.all)) {
+    HStack(spacing: 0) {
       List(BiuSettingsSection.allCases, selection: $selectedSection) { section in
         BiuSettingsSidebarRow(section: section, copy: copy)
           .tag(section)
       }
       .listStyle(.sidebar)
-      .navigationSplitViewColumnWidth(min: 176, ideal: 192, max: 210)
-      .toolbar(removing: .sidebarToggle)
-    } detail: {
-      detailView
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .navigationTitle(activeSection.title(copy))
+      .padding(.top, 28)
+      .frame(width: 188)
+
+      Divider()
+
+      VStack(spacing: 0) {
+        HStack {
+          Text(activeSection.title(copy))
+            .font(.headline)
+          Spacer()
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 14)
+        .padding(.bottom, 8)
+
+        detailView
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
-    .navigationSplitViewStyle(.balanced)
     .frame(width: 720, height: 520)
+    .ignoresSafeArea(.container, edges: .top)
+    .background(SettingsWindowConfigurator())
   }
 
   @ViewBuilder
@@ -290,5 +305,32 @@ struct BiuSettingsSceneView: View {
       try? store.remove(recent)
     }
     refreshRecentWorkspaceCount()
+  }
+}
+
+private struct SettingsWindowConfigurator: NSViewRepresentable {
+  func makeNSView(context: Context) -> SettingsWindowConfiguringView {
+    SettingsWindowConfiguringView()
+  }
+
+  func updateNSView(_ nsView: SettingsWindowConfiguringView, context: Context) {
+    nsView.configureWindowIfNeeded()
+  }
+}
+
+private final class SettingsWindowConfiguringView: NSView {
+  private var configuredWindowNumber: Int?
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    configureWindowIfNeeded()
+  }
+
+  func configureWindowIfNeeded() {
+    guard let window, configuredWindowNumber != window.windowNumber else { return }
+    configuredWindowNumber = window.windowNumber
+    window.titleVisibility = .hidden
+    window.titlebarAppearsTransparent = true
+    window.styleMask.insert(.fullSizeContentView)
   }
 }

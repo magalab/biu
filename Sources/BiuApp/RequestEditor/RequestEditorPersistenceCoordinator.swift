@@ -1,4 +1,5 @@
 import BiuCore
+import CryptoKit
 import Foundation
 import Observation
 
@@ -15,6 +16,21 @@ final class RequestEditorPersistenceCoordinator {
   let navigation: WorkspaceNavigationCoordinator
 
   @ObservationIgnored private var requestSaveTask: Task<Void, Never>?
+  @ObservationIgnored private var lastWrittenContentHashes: [String: Data] = [:]
+  @ObservationIgnored private var pendingLocalWritePaths: Set<String> = []
+
+  func isMatchingLocalWrite(at url: URL) -> Bool {
+    let key = url.standardizedFileURL.path
+    if pendingLocalWritePaths.contains(key) {
+      return true
+    }
+    guard let expectedHash = lastWrittenContentHashes[key],
+      let diskData = try? Data(contentsOf: url)
+    else {
+      return false
+    }
+    return Data(SHA256.hash(data: diskData)) == expectedHash
+  }
 
   init(
     draft: RequestDraftState,
@@ -83,8 +99,14 @@ final class RequestEditorPersistenceCoordinator {
     signature: String,
     updateStatus: Bool = false
   ) {
+    let key = url.standardizedFileURL.path
+    pendingLocalWritePaths.insert(key)
+    defer { pendingLocalWritePaths.remove(key) }
     do {
       try WorkspaceStore().writeRequest(request, to: url)
+      if let writtenData = try? Data(contentsOf: url) {
+        lastWrittenContentHashes[key] = Data(SHA256.hash(data: writtenData))
+      }
       workspace.requestMethods[url] = request.method
       if let requestProtocol = request.requestProtocol {
         workspace.requestProtocols[url] = requestProtocol

@@ -98,7 +98,7 @@ struct SidebarCollectionRow: View {
   private var renameRow: some View {
     HStack(spacing: 0) {
       Color.clear
-        .frame(width: treeIndent * CGFloat(collection.depth + 1), height: 28)
+        .frame(width: treeIndent * CGFloat(collection.depth), height: 25)
         .allowsHitTesting(false)
       HStack(spacing: 6) {
         SidebarDisclosureButton(isExpanded: isExpanded, action: onToggle)
@@ -128,23 +128,25 @@ struct SidebarCollectionRow: View {
     ZStack(alignment: .trailing) {
       HStack(spacing: 0) {
         Color.clear
-          .frame(width: treeIndent * CGFloat(collection.depth + 1), height: 28)
+          .frame(width: treeIndent * CGFloat(collection.depth), height: 25)
           .allowsHitTesting(false)
-        HStack(spacing: 7) {
+        HStack(spacing: 6) {
           Color.clear
-            .frame(width: 18, height: 28)
+            .frame(width: 16, height: 25)
             .allowsHitTesting(false)
           Image(systemName: collection.url.lastPathComponent == "collections" ? "tray" : "folder")
+            .font(.system(size: 12))
             .foregroundStyle(.secondary)
-            .frame(width: 18)
+            .frame(width: 16)
           Text(collection.name)
+            .font(.callout.weight(.medium))
             .lineLimit(1)
           Spacer(minLength: 0)
         }
-        .padding(.leading, 4)
+        .padding(.leading, 2)
       }
       .padding(.trailing, SidebarRowLayout.actionsWidth)
-      .frame(maxWidth: .infinity, minHeight: 28, maxHeight: .infinity, alignment: .leading)
+      .frame(maxWidth: .infinity, minHeight: 25, maxHeight: .infinity, alignment: .leading)
       .contentShape(Rectangle())
       // A row-level tap gesture is intentional here: a Button consumes the
       // mouse press before macOS can begin a row-level drag.
@@ -152,17 +154,26 @@ struct SidebarCollectionRow: View {
       .accessibilityAddTraits(.isButton)
       .accessibilityAction(named: "Activate", onToggle)
       .draggable(collection.url.standardizedFileURL.path)
-      actionsMenu
+      if isHovered || isSelected || collection.requests.isEmpty {
+        actionsMenu
+      } else {
+        Text("\(collection.requests.count)")
+          .font(.caption2.monospacedDigit())
+          .foregroundStyle(.tertiary)
+          .frame(minWidth: 20, alignment: .trailing)
+          .padding(.trailing, 4)
+          .allowsHitTesting(false)
+      }
     }
     .overlay(alignment: .leading) {
       HStack(spacing: 0) {
         Color.clear
-          .frame(width: treeIndent * CGFloat(collection.depth + 1), height: 28)
+          .frame(width: treeIndent * CGFloat(collection.depth), height: 25)
           .allowsHitTesting(false)
         SidebarDisclosureButton(isExpanded: isExpanded, action: onToggle)
       }
     }
-    .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+    .frame(maxWidth: .infinity, minHeight: 25, alignment: .leading)
     .contentShape(Rectangle())
     .background(rowBackground)
     .onHover(perform: onHover)
@@ -195,14 +206,19 @@ struct SidebarCollectionRow: View {
 
   @ViewBuilder
   private var collectionActions: some View {
-    Button("New Folder", action: onNewFolder)
-    if collection.url.lastPathComponent != "collections" {
-      Button("Rename", action: onBeginRename)
-    }
     RequestCreationActions(onCreate: onNewRequest)
+    Divider()
+    Button(action: onNewFolder) {
+      Label("New Folder", systemImage: "folder.badge.plus")
+    }
     if collection.url.lastPathComponent != "collections" {
+      Button(action: onBeginRename) {
+        Label("Rename", systemImage: "pencil")
+      }
       Divider()
-      Button("Delete Folder", role: .destructive, action: onDelete)
+      Button(role: .destructive, action: onDelete) {
+        Label("Delete Folder", systemImage: "trash")
+      }
     }
   }
 
@@ -217,9 +233,8 @@ struct SidebarCollectionRow: View {
   private var rowBackground: some View {
     RoundedRectangle(cornerRadius: 6, style: .continuous)
       .fill(
-        isSelected
-          ? accent.opacity(0.16)
-          : Color.primary.opacity(isHovered ? (colorScheme == .dark ? 0.08 : 0.06) : 0))
+        !isSelected && isHovered
+          ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05) : .clear)
   }
 }
 
@@ -286,20 +301,21 @@ struct SidebarRequestRow: View {
 
   private var displayRow: some View {
     ZStack(alignment: .trailing) {
-      HStack(spacing: 8) {
+      HStack(spacing: 7) {
         Color.clear
-          .frame(width: indent, height: 28)
+          .frame(width: indent, height: 25)
           .allowsHitTesting(false)
         SidebarMethodBadge(
           method: method, requestProtocol: requestProtocol, isSelected: isSelected)
         Text(title)
+          .font(.callout)
           .lineLimit(1)
           .truncationMode(.tail)
           .layoutPriority(1)
         Spacer(minLength: 0)
       }
       .padding(.trailing, SidebarRowLayout.actionsWidth)
-      .frame(maxWidth: .infinity, minHeight: 28, maxHeight: .infinity, alignment: .leading)
+      .frame(maxWidth: .infinity, minHeight: 25, maxHeight: .infinity, alignment: .leading)
       .contentShape(Rectangle())
       // Keep the row clickable and draggable on the same surface. Using a
       // Button here prevents macOS from starting the drag session.
@@ -309,7 +325,7 @@ struct SidebarRequestRow: View {
       .draggable(request.standardizedFileURL.path)
       actionsMenu
     }
-    .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+    .frame(maxWidth: .infinity, minHeight: 25, alignment: .leading)
     .contentShape(Rectangle())
     .background(rowBackground)
     .background {
@@ -354,9 +370,16 @@ struct SidebarRequestRow: View {
 
   @ViewBuilder
   private var requestActions: some View {
-    Button("Rename", action: onBeginRename)
-    Button("Duplicate", action: onDuplicate)
-    Button("Delete Request", role: .destructive, action: onDelete)
+    Button(action: onBeginRename) {
+      Label("Rename", systemImage: "pencil")
+    }
+    Button(action: onDuplicate) {
+      Label("Duplicate", systemImage: "doc.on.doc")
+    }
+    Divider()
+    Button(role: .destructive, action: onDelete) {
+      Label("Delete Request", systemImage: "trash")
+    }
   }
 
   @ViewBuilder
@@ -370,9 +393,8 @@ struct SidebarRequestRow: View {
   private var rowBackground: some View {
     RoundedRectangle(cornerRadius: 6, style: .continuous)
       .fill(
-        isSelected
-          ? accent.opacity(0.18)
-          : Color.primary.opacity(isHovered ? (colorScheme == .dark ? 0.08 : 0.06) : 0))
+        !isSelected && isHovered
+          ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05) : .clear)
   }
 }
 
@@ -381,27 +403,11 @@ struct SidebarMethodBadge: View {
   var requestProtocol: RequestProtocol = .http
   var isSelected: Bool = false
 
-  @SwiftUI.Environment(\.colorScheme) private var colorScheme
-
   var body: some View {
     Text(protocolLabel)
-      .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-      .foregroundStyle(isSelected ? Color.white : protocolColor)
-      .frame(width: 40, height: 19)
-      .background(
-        isSelected
-          ? Color.white.opacity(0.20)
-          : protocolColor.opacity(colorScheme == .dark ? 0.16 : 0.11)
-      )
-      .overlay {
-        RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-          .stroke(
-            isSelected
-              ? Color.white.opacity(0.28)
-              : protocolColor.opacity(colorScheme == .dark ? 0.28 : 0.20),
-            lineWidth: 0.75)
-      }
-      .clipShape(.rect(cornerRadius: 4.5, style: .continuous))
+      .font(.system(size: 10, weight: .bold, design: .monospaced))
+      .foregroundStyle(isSelected ? Color.white.opacity(0.92) : protocolColor)
+      .frame(width: 34, alignment: .leading)
       .accessibilityLabel(accessibilityText)
   }
 
@@ -419,11 +425,11 @@ struct SidebarMethodBadge: View {
   private var protocolColor: Color {
     switch requestProtocol {
     case .http: return method.presentationColor
-    case .sse: return Color(red: 0.85, green: 0.32, blue: 0.65)
-    case .websocket: return Color(red: 0.08, green: 0.65, blue: 0.58)
-    case .grpc: return Color(red: 0.22, green: 0.50, blue: 0.92)
-    case .mqtt: return Color(red: 0.88, green: 0.54, blue: 0.12)
-    case .graphql: return Color(red: 0.86, green: 0.25, blue: 0.52)
+    case .sse: return Color(red: 0.60, green: 0.30, blue: 0.78)
+    case .websocket: return Color(red: 0.08, green: 0.58, blue: 0.54)
+    case .grpc: return Color(red: 0.32, green: 0.42, blue: 0.86)
+    case .mqtt: return Color(red: 0.80, green: 0.46, blue: 0.14)
+    case .graphql: return Color(red: 0.80, green: 0.24, blue: 0.50)
     }
   }
 
@@ -450,12 +456,12 @@ extension HTTPMethod {
 
   var presentationColor: Color {
     switch self {
-    case .get: return Color(red: 0.36, green: 0.42, blue: 0.92)
-    case .post: return Color(red: 0.12, green: 0.66, blue: 0.42)
-    case .put: return Color(red: 0.88, green: 0.53, blue: 0.10)
-    case .patch: return Color(red: 0.78, green: 0.60, blue: 0.10)
-    case .delete: return Color(red: 0.88, green: 0.26, blue: 0.24)
-    case .head, .options: return Color(red: 0.14, green: 0.60, blue: 0.78)
+    case .get: return Color(red: 0.16, green: 0.45, blue: 0.88)
+    case .post: return Color(red: 0.11, green: 0.60, blue: 0.36)
+    case .put: return Color(red: 0.82, green: 0.48, blue: 0.08)
+    case .patch: return Color(red: 0.72, green: 0.50, blue: 0.10)
+    case .delete: return Color(red: 0.84, green: 0.24, blue: 0.24)
+    case .head, .options: return Color(red: 0.12, green: 0.54, blue: 0.72)
     }
   }
 }

@@ -221,14 +221,12 @@ struct RequestEditorWorkspaceView: View {
     HSplitView {
       VStack(spacing: 0) {
         requestToolbar
-        Divider()
         requestTabs
-        Divider()
         requestTabContent
           .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-          .padding(16)
           .clipped()
       }
+      .background(surface)
       .frame(minWidth: 460, idealWidth: 820, maxWidth: .infinity, maxHeight: .infinity)
 
       if requestProtocol == .sse {
@@ -328,6 +326,7 @@ struct RequestEditorWorkspaceView: View {
         || graphQLSubscriptionSession.state == .active,
       surface: surface,
       inputSurface: inputSurface,
+      accent: accent,
       onURLChanged: onURLChanged,
       onSelectMethod: onSelectMethod,
       onSave: onSave,

@@ -17,24 +17,39 @@ struct RequestHeadersEditor: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 0) {
-        HStack(spacing: 12) {
+        HStack(spacing: 8) {
+          Text("Request headers")
+            .font(.callout.weight(.semibold))
+          Spacer(minLength: 8)
           Button {
             headers.append(HeaderField(name: "", value: ""))
           } label: {
             Label("Add", systemImage: "plus")
+              .font(.caption.weight(.medium))
           }
           .buttonStyle(.borderless)
-          Button(role: .destructive, action: onDeleteAll) {
-            Label("Delete all", systemImage: "trash")
+          .foregroundStyle(accent)
+          .padding(.horizontal, 8)
+          .padding(.vertical, 4)
+          .background(
+            accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+
+          if headers.contains(where: { !RequestHeaderDefaults.isUserAgent($0.name) }) {
+            Button(role: .destructive, action: onDeleteAll) {
+              Label("Delete all", systemImage: "trash")
+                .font(.caption)
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.red)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
           }
-          .buttonStyle(.borderless)
-          .foregroundStyle(.red)
-          .disabled(!headers.contains { !RequestHeaderDefaults.isUserAgent($0.name) })
-          Spacer(minLength: 0)
         }
         .padding(.horizontal, 16)
-        .padding(.top, 2)
-        .padding(.bottom, 14)
+        .padding(.vertical, 10)
+        .overlay(alignment: .bottom) {
+          dividerColor.frame(height: 1)
+        }
 
         columnHeader
         ForEach(headers) { header in
@@ -45,27 +60,16 @@ struct RequestHeadersEditor: View {
         }
         if headers.isEmpty && automaticContentType == nil {
           Text("No headers")
-            .frame(maxWidth: .infinity, minHeight: 64)
-            .foregroundStyle(.secondary)
-            .background(surface)
+            .font(.callout)
+            .frame(maxWidth: .infinity, minHeight: 120)
+            .foregroundStyle(.tertiary)
         }
       }
       .frame(maxWidth: .infinity, alignment: .topLeading)
-      .padding(12)
-      .background(surface)
-      .overlay {
-        RoundedRectangle(cornerRadius: 10, style: .continuous)
-          .stroke(dividerColor, lineWidth: 1)
-      }
-      .compositingGroup()
-      .clipShape(.rect(cornerRadius: 10))
-      .shadow(color: .black.opacity(0.16), radius: 12, y: 4)
-      .padding(.horizontal, 10)
-      .padding(.top, 14)
       .fixedSize(horizontal: false, vertical: true)
     }
     .scrollContentBackground(.hidden)
-    .background(Color.clear)
+    .background(surface)
   }
 
   private var columnHeader: some View {
@@ -79,8 +83,11 @@ struct RequestHeadersEditor: View {
     .font(.caption.weight(.semibold))
     .foregroundStyle(.secondary)
     .padding(.horizontal, 16)
-    .padding(.vertical, 9)
-    .background(surface)
+    .padding(.vertical, 8)
+    .background(Color.primary.opacity(0.025))
+    .overlay(alignment: .bottom) {
+      dividerColor.frame(height: 1)
+    }
   }
 
   private func headerRow(_ header: HeaderField) -> some View {

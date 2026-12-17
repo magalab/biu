@@ -212,11 +212,21 @@ final class WorkspaceLifecycleCoordinator {
   }
 
   private func handleModifiedFile(_ changedURL: URL) {
+    if requestPersistence.isMatchingLocalWrite(at: changedURL) {
+      if conflictURL?.standardizedFileURL == changedURL {
+        conflictURL = nil
+        isConflictAlertPresented = false
+      }
+      return
+    }
     if changedURL == navigation.selectedRequest?.standardizedFileURL {
       if let diskRequest = try? WorkspaceStore().loadRequest(from: changedURL) {
         let diskSignature = draft.signature(for: diskRequest)
+        let normalizedDiskSignature = normalizedSignature(for: diskRequest)
         if diskSignature == draft.persistedSignature
           || diskSignature == requestPersistence.editorSignature
+          || normalizedDiskSignature == draft.persistedSignature
+          || normalizedDiskSignature == requestPersistence.editorSignature
         {
           conflictURL = nil
           isConflictAlertPresented = false
@@ -247,6 +257,17 @@ final class WorkspaceLifecycleCoordinator {
       requestNavigation.reportStatus(
         "External change detected: \(changedURL.lastPathComponent)")
     }
+  }
+
+  private func normalizedSignature(for request: RequestDocument) -> String? {
+    let defaultUserAgent =
+      UserDefaults.standard.string(forKey: "biu.request.defaultUserAgent")
+      ?? BiuProductInfo.defaultUserAgent
+    let tempDraft = RequestDraftState()
+    guard (try? tempDraft.apply(request, defaultUserAgent: defaultUserAgent)) != nil else {
+      return nil
+    }
+    return tempDraft.persistedSignature
   }
 
   private func reloadWorkspaceContentsIfAvailable() {

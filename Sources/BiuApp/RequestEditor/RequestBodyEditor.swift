@@ -43,22 +43,31 @@ struct RequestBodyEditor: View {
   let onChooseMultipartFile: (UUID) -> Void
 
   @State private var isBodyModeMenuPresented = false
-  @State private var isJSONEditorMenuPresented = false
   @State private var isBodyModeHovered = false
-  @State private var hoveredJSONEditorMode: JSONEditorMode?
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      modePicker
+      toolbar
+      if bodyMode == .json, jsonEditorMode == .raw, let jsonValidationMessage {
+        HStack(spacing: 6) {
+          Image(systemName: "exclamationmark.triangle.fill")
+            .font(.caption)
+          Text(jsonValidationMessage)
+            .font(.caption)
+        }
+        .foregroundStyle(.orange)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.orange.opacity(0.08))
+        .overlay(alignment: .bottom) {
+          dividerColor.frame(height: 1)
+        }
+      }
       bodyContent
       jsonContent
     }
     .background(surface)
-    .overlay(alignment: .top) {
-      Rectangle()
-        .fill(dividerColor)
-        .frame(height: 1)
-    }
     .clipped()
     .onChange(of: jsonEditorMode, handleJSONEditorModeChange)
     .onChange(of: bodyText) { _, value in
@@ -69,25 +78,76 @@ struct RequestBodyEditor: View {
     }
   }
 
+  private var toolbar: some View {
+    HStack(spacing: 10) {
+      modePicker
+      if bodyMode == .json {
+        Divider()
+          .frame(height: 16)
+        jsonModeSwitcher
+        Spacer(minLength: 8)
+        if jsonEditorMode == .builder {
+          Button {
+            jsonBuilderItems.append(JSONBuilderItem(key: "key", value: ""))
+          } label: {
+            Label("Add field", systemImage: "plus")
+              .font(.caption.weight(.medium))
+          }
+          .buttonStyle(.borderless)
+          .foregroundStyle(accent)
+          .padding(.horizontal, 8)
+          .padding(.vertical, 5)
+          .background(
+            accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        } else if jsonEditorMode == .raw {
+          Button(action: formatJSONBody) {
+            Label("Format", systemImage: "wand.and.stars")
+              .font(.caption.weight(.medium))
+          }
+          .buttonStyle(.borderless)
+          .foregroundStyle(.secondary)
+          .padding(.horizontal, 8)
+          .padding(.vertical, 5)
+          .background(
+            Color.primary.opacity(0.05),
+            in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+      } else {
+        Spacer(minLength: 0)
+      }
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 8)
+    .background(surface)
+    .overlay(alignment: .bottom) {
+      dividerColor.frame(height: 1)
+    }
+  }
+
   private var modePicker: some View {
     Button {
       isBodyModeMenuPresented.toggle()
     } label: {
-      HStack(spacing: 8) {
-        Text(LocalizedStringKey(bodyMode.rawValue)).font(.headline)
-        Spacer(minLength: 8)
+      HStack(spacing: 6) {
+        Text(LocalizedStringKey(bodyMode.rawValue))
+          .font(.callout.weight(.medium))
+          .lineLimit(1)
+        Spacer(minLength: 4)
         Image(systemName: "chevron.down")
-          .font(.caption.weight(.bold))
+          .font(.system(size: 10, weight: .semibold))
+          .foregroundStyle(.secondary)
       }
       .foregroundStyle(.primary)
-      .padding(.horizontal, 12)
-      .frame(width: 180, height: 38)
-      .background(surfaceRaised)
+      .padding(.horizontal, 10)
+      .frame(width: 118, height: 28)
+      .background(inputSurface)
       .overlay {
-        RoundedRectangle(cornerRadius: 7, style: .continuous)
-          .fill(Color.primary.opacity(isBodyModeHovered ? 0.08 : 0))
+        RoundedRectangle(cornerRadius: 6, style: .continuous)
+          .stroke(
+            Color.primary.opacity(isBodyModeHovered ? 0.18 : 0.10),
+            lineWidth: 1)
       }
-      .clipShape(.rect(cornerRadius: 7))
+      .clipShape(.rect(cornerRadius: 6, style: .continuous))
     }
     .buttonStyle(.plain)
     .contentShape(Rectangle())
@@ -101,29 +161,54 @@ struct RequestBodyEditor: View {
           } label: {
             HStack(spacing: 8) {
               Text(LocalizedStringKey(item.rawValue))
+                .font(.callout)
               Spacer()
               if bodyMode == item {
                 Image(systemName: "checkmark")
+                  .font(.caption.weight(.semibold))
+                  .foregroundStyle(accent)
               }
             }
-            .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
-            .contentShape(Rectangle())
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
             .background(bodyMode == item ? accentSoft : .clear)
-            .clipShape(.rect(cornerRadius: 6))
+            .clipShape(.rect(cornerRadius: 5, style: .continuous))
             .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
           .frame(maxWidth: .infinity)
         }
       }
-      .padding(8)
-      .frame(width: 180)
+      .padding(6)
+      .frame(width: 148)
     }
-    .padding(.horizontal, 12)
-    .padding(.vertical, 10)
-    .background(surface)
+  }
+
+  private var jsonModeSwitcher: some View {
+    HStack(spacing: 2) {
+      ForEach(JSONEditorMode.allCases, id: \.self) { mode in
+        let isSelected = jsonEditorMode == mode
+        Button {
+          jsonEditorMode = mode
+        } label: {
+          Text(LocalizedStringKey(mode.rawValue))
+            .font(.caption.weight(isSelected ? .semibold : .regular))
+            .foregroundStyle(isSelected ? .primary : .secondary)
+            .padding(.horizontal, 10)
+            .frame(height: 24)
+            .background(
+              isSelected ? surfaceRaised : .clear,
+              in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+            )
+            .shadow(color: isSelected ? .black.opacity(0.06) : .clear, radius: 1, y: 0.5)
+        }
+        .buttonStyle(.plain)
+      }
+    }
+    .padding(2)
+    .background(
+      Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
   }
 
   @ViewBuilder
@@ -133,23 +218,21 @@ struct RequestBodyEditor: View {
       VStack(spacing: 10) {
         Image(systemName: "doc.plaintext")
           .font(.system(size: 28, weight: .medium))
-          .foregroundStyle(accent)
+          .foregroundStyle(.tertiary)
         Text("No request body")
           .font(.headline)
         Text("This request sends headers and parameters only.")
+          .font(.callout)
           .foregroundStyle(.secondary)
-        Text("Choose a body type above when the endpoint needs a payload.")
-          .font(.caption)
-          .foregroundStyle(.tertiary)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
     case .json:
-      jsonToolbar
+      EmptyView()
     case .form:
       FormBodyFieldsEditor(
         fields: $formFields,
         accent: accent,
-        surface: surfaceRaised,
+        surface: surface,
         inputSurface: inputSurface,
         dividerColor: dividerColor,
         onDeleteAll: onDeleteAllFormFields)
@@ -157,41 +240,11 @@ struct RequestBodyEditor: View {
       MultipartBodyPartsEditor(
         parts: $multipartParts,
         accent: accent,
-        surface: surfaceRaised,
+        surface: surface,
         inputSurface: inputSurface,
         dividerColor: dividerColor,
         onDeleteAll: onDeleteAllMultipartParts,
         onChooseFile: onChooseMultipartFile)
-    }
-  }
-
-  private var jsonToolbar: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      HStack(spacing: 10) {
-        jsonEditorPicker
-        if jsonEditorMode == .builder {
-          Button {
-            jsonBuilderItems.append(JSONBuilderItem(key: "key", value: ""))
-          } label: {
-            Label("Add field", systemImage: "plus")
-          }
-          .buttonStyle(.bordered)
-        } else if jsonEditorMode == .raw {
-          Button(action: formatJSONBody) {
-            Label("Format", systemImage: "wand.and.stars")
-          }
-          .buttonStyle(.bordered)
-        }
-      }
-      .padding(.horizontal, 12)
-      .padding(.vertical, 8)
-      if jsonEditorMode == .raw, let jsonValidationMessage {
-        Label(jsonValidationMessage, systemImage: "exclamationmark.triangle")
-          .font(.caption)
-          .foregroundStyle(.orange)
-          .padding(.horizontal, 12)
-          .padding(.bottom, 8)
-      }
     }
   }
 
@@ -202,67 +255,16 @@ struct RequestBodyEditor: View {
         JSONBuilderEditor(items: $jsonBuilderItems)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
-        TextEditor(text: $bodyText)
-          .font(.system(.body, design: .monospaced))
-          .autocorrectionDisabled(true)
-          .scrollContentBackground(.hidden)
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
-          .padding(8)
-          .background(surfaceRaised)
+        CodeTextEditor(
+          text: $bodyText,
+          fontSize: 12.5,
+          syntax: .json,
+          showsLineNumbers: true
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(surface)
+        .clipped()
       }
-    }
-  }
-
-  private var jsonEditorPicker: some View {
-    Button {
-      isJSONEditorMenuPresented.toggle()
-    } label: {
-      HStack(spacing: 8) {
-        Text(LocalizedStringKey(jsonEditorMode.rawValue))
-          .font(.headline)
-        Spacer(minLength: 8)
-        Image(systemName: "chevron.down")
-          .font(.caption.weight(.bold))
-      }
-      .frame(width: 136, height: 34, alignment: .leading)
-      .padding(.horizontal, 10)
-      .background(surfaceRaised)
-      .overlay {
-        RoundedRectangle(cornerRadius: 7, style: .continuous)
-          .stroke(Color.primary.opacity(0.14), lineWidth: 1)
-      }
-      .clipShape(.rect(cornerRadius: 7))
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .popover(isPresented: $isJSONEditorMenuPresented, arrowEdge: .bottom) {
-      VStack(alignment: .leading, spacing: 2) {
-        ForEach(JSONEditorMode.allCases, id: \.self) { mode in
-          Button {
-            jsonEditorMode = mode
-            isJSONEditorMenuPresented = false
-          } label: {
-            HStack(spacing: 8) {
-              Text(LocalizedStringKey(mode.rawValue))
-              Spacer(minLength: 8)
-              if jsonEditorMode == mode {
-                Image(systemName: "checkmark")
-                  .foregroundStyle(accent)
-              }
-            }
-            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
-            .padding(.horizontal, 8)
-            .contentShape(Rectangle())
-            .background(
-              RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Color.primary.opacity(hoveredJSONEditorMode == mode ? 0.08 : 0)))
-          }
-          .buttonStyle(.plain)
-          .onHover { hoveredJSONEditorMode = $0 ? mode : nil }
-        }
-      }
-      .padding(8)
-      .frame(width: 150)
     }
   }
 
@@ -303,16 +305,11 @@ struct RequestBodyEditor: View {
   }
 
   private func formatJSONBody() {
-    guard let data = bodyText.data(using: .utf8),
-      let object = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]),
-      let formatted = try? JSONSerialization.data(
-        withJSONObject: object, options: [.prettyPrinted, .sortedKeys]),
-      let text = String(data: formatted, encoding: .utf8)
-    else {
+    guard let formatted = try? JSONDeveloperTools.format(bodyText, indentation: .twoSpaces) else {
       onMessage("Invalid JSON; nothing to format")
       return
     }
-    bodyText = text
+    bodyText = formatted
   }
 
   private func normalizeJSONQuotes(_ value: String) -> String {

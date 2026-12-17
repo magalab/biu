@@ -48,6 +48,7 @@ final class WorkspaceNavigationCoordinator {
 
   func load(_ url: URL) {
     session.stopForRequestSwitch()
+    expandAncestors(of: url)
     do {
       let request = try WorkspaceStore().loadRequest(from: url)
       navigation.selectedRequest = url
@@ -63,9 +64,27 @@ final class WorkspaceNavigationCoordinator {
 
   func selectRequest(_ url: URL, flushPendingSave: () -> Void) {
     flushPendingSave()
+    expandAncestors(of: url)
     navigation.selection = .request(url)
     navigation.selectedRequest = url
     load(url)
+  }
+
+  private func expandAncestors(of requestURL: URL) {
+    guard let workspaceRoot else { return }
+    let collectionsRoot =
+      workspaceRoot
+      .appendingPathComponent("collections", isDirectory: true)
+      .standardizedFileURL
+    navigation.isWorkspaceExpanded = true
+    var current = requestURL.standardizedFileURL.deletingLastPathComponent()
+    while current.path.hasPrefix(collectionsRoot.path) {
+      navigation.expandedCollections.insert(current)
+      if current == collectionsRoot { break }
+      let parent = current.deletingLastPathComponent()
+      if parent == current { break }
+      current = parent
+    }
   }
 
   func createRequest(

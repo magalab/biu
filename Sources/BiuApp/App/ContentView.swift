@@ -5,7 +5,7 @@ import SwiftUI
 
 public struct ContentView: View {
   private static let sidebarWidth: CGFloat = 288
-  private static let sidebarTreeIndent: CGFloat = 24
+  private static let sidebarTreeIndent: CGFloat = 13
   private var appLanguage: BiuLanguagePreference {
     BiuLanguagePreference(rawValue: languageRaw) ?? .system
   }
@@ -212,7 +212,30 @@ public struct ContentView: View {
           onClearSessionCookies: requestExecution.clearSessionCookies,
           onShowResponseSearch: { responseState.isSearchPresented = true },
           onShowCommandPalette: { showCommandPalette(.commands) },
-          onShowRequestPicker: { showCommandPalette(.requests) }
+          onShowRequestPicker: { showCommandPalette(.requests) },
+          onCreateRequest: {
+            guard workspaceCoordinator.workspaceRoot != nil else { return }
+            let targetCollection: URL? =
+              switch navigationState.selection {
+              case .collection(let url): url
+              case .request(let url): url.deletingLastPathComponent()
+              default: nil
+              }
+            workspaceNavigation.createRequest(
+              in: targetCollection, requestProtocol: .http, defaultUserAgent: defaultUserAgent)
+          },
+          onToggleSidebar: {
+            withAnimation(.easeInOut(duration: 0.18)) {
+              sidebarVisibility = sidebarVisibility == .detailOnly ? .all : .detailOnly
+            }
+          },
+          onFocusURLBar: {
+            NotificationCenter.default.post(name: .biuFocusURLField, object: nil)
+          },
+          onCopyAsCurl: {
+            guard navigationState.selectedRequest != nil else { return }
+            requestArtifacts.copyAsCurl()
+          }
         )
         .tint(accent)
       },
@@ -232,6 +255,12 @@ public struct ContentView: View {
     .sheet(isPresented: $isDeveloperToolsPresented) {
       ToolboxView(
         onImportRequest: handleImportedRequest)
+    }
+    .onChange(of: navigationState.selectedRequest) { _, newRequest in
+      if workspaceLifecycle.conflictURL?.standardizedFileURL != newRequest?.standardizedFileURL {
+        workspaceLifecycle.conflictURL = nil
+        workspaceLifecycle.isConflictAlertPresented = false
+      }
     }
   }
 

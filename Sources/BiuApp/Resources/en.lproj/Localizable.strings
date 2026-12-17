@@ -909,3 +909,7 @@
 "Dismiss" = "Dismiss";
 "Press ⌘↩ to send the current request" = "Press ⌘↩ to send the current request";
 "A native, local-first API client for your Git-tracked workspaces." = "A native, local-first API client for your Git-tracked workspaces.";
+"Workspace Overview" = "Workspace Overview";
+"Clear filter" = "Clear filter";
+"All" = "All";
+"Copy response" = "Copy response";

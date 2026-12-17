@@ -74,6 +74,10 @@ struct ContentViewPresentationLayer<Content: View, CommandPalette: View>: View {
   let onShowResponseSearch: () -> Void
   let onShowCommandPalette: () -> Void
   let onShowRequestPicker: () -> Void
+  let onCreateRequest: () -> Void
+  let onToggleSidebar: () -> Void
+  let onFocusURLBar: () -> Void
+  let onCopyAsCurl: () -> Void
 
   @SwiftUI.Environment(\.scenePhase) private var scenePhase
 
@@ -141,7 +145,11 @@ struct ContentViewPresentationLayer<Content: View, CommandPalette: View>: View {
     onClearSessionCookies: @escaping () -> Void,
     onShowResponseSearch: @escaping () -> Void,
     onShowCommandPalette: @escaping () -> Void,
-    onShowRequestPicker: @escaping () -> Void
+    onShowRequestPicker: @escaping () -> Void,
+    onCreateRequest: @escaping () -> Void,
+    onToggleSidebar: @escaping () -> Void,
+    onFocusURLBar: @escaping () -> Void,
+    onCopyAsCurl: @escaping () -> Void
   ) {
     self.content = content()
     self._isImporterPresented = isImporterPresented
@@ -207,6 +215,10 @@ struct ContentViewPresentationLayer<Content: View, CommandPalette: View>: View {
     self.onShowResponseSearch = onShowResponseSearch
     self.onShowCommandPalette = onShowCommandPalette
     self.onShowRequestPicker = onShowRequestPicker
+    self.onCreateRequest = onCreateRequest
+    self.onToggleSidebar = onToggleSidebar
+    self.onFocusURLBar = onFocusURLBar
+    self.onCopyAsCurl = onCopyAsCurl
   }
 
   var body: some View {
@@ -226,6 +238,22 @@ struct ContentViewPresentationLayer<Content: View, CommandPalette: View>: View {
           .opacity(0)
         Button("", action: onShowCommandPalette)
           .keyboardShortcut("f", modifiers: [.command, .shift])
+          .frame(width: 0, height: 0)
+          .opacity(0)
+        Button("", action: onCreateRequest)
+          .keyboardShortcut("n", modifiers: [.command])
+          .frame(width: 0, height: 0)
+          .opacity(0)
+        Button("", action: onToggleSidebar)
+          .keyboardShortcut("b", modifiers: [.command])
+          .frame(width: 0, height: 0)
+          .opacity(0)
+        Button("", action: onFocusURLBar)
+          .keyboardShortcut("l", modifiers: [.command])
+          .frame(width: 0, height: 0)
+          .opacity(0)
+        Button("", action: onCopyAsCurl)
+          .keyboardShortcut("c", modifiers: [.command, .shift])
           .frame(width: 0, height: 0)
           .opacity(0)
       }

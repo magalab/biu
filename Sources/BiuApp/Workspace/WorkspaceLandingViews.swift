@@ -59,7 +59,6 @@ struct WorkspaceEmptyView: View {
       RequestCreationMenu(onCreate: onCreateRequest) {
         Label("New Request", systemImage: "plus")
       }
-      .buttonStyle(.borderedProminent)
       .tint(accent)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -122,7 +121,6 @@ struct WorkspaceOverviewView: View {
           RequestCreationMenu(onCreate: onCreateRequest) {
             Label("New Request", systemImage: "plus")
           }
-          .buttonStyle(.borderedProminent)
           .tint(accent)
         }
 
@@ -133,10 +131,14 @@ struct WorkspaceOverviewView: View {
             .background(Color.primary.opacity(0.04))
             .clipShape(.rect(cornerRadius: 10))
         } else {
-          LazyVStack(spacing: 6) {
+          LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: 240), spacing: 10)],
+            spacing: 10
+          ) {
             ForEach(recentRequests, id: \.self) { request in
               CollectionRequestRow(
                 title: requestNames[request] ?? request.deletingPathExtension().lastPathComponent,
+                subtitle: request.lastPathComponent,
                 method: requestMethods[request] ?? .get,
                 requestProtocol: requestProtocols[request] ?? .http,
                 accent: accent,
@@ -145,10 +147,11 @@ struct WorkspaceOverviewView: View {
           }
         }
       }
-      .frame(maxWidth: 980, alignment: .leading)
-      .padding(40)
+      .frame(maxWidth: 1_160, alignment: .leading)
+      .padding(32)
+      .frame(maxWidth: .infinity, alignment: .top)
     }
-    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     .background(background)
   }
 
@@ -164,8 +167,12 @@ struct WorkspaceOverviewView: View {
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(14)
-    .background(Color.primary.opacity(0.06))
-    .clipShape(.rect(cornerRadius: 10))
+    .background(Color.primary.opacity(0.04))
+    .overlay {
+      RoundedRectangle(cornerRadius: 10, style: .continuous)
+        .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+    }
+    .clipShape(.rect(cornerRadius: 10, style: .continuous))
   }
 
   private func overviewMetric(_ title: LocalizedStringKey, value: String, systemImage: String)
@@ -181,7 +188,11 @@ struct WorkspaceOverviewView: View {
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(14)
-    .background(Color.primary.opacity(0.06))
-    .clipShape(.rect(cornerRadius: 10))
+    .background(Color.primary.opacity(0.04))
+    .overlay {
+      RoundedRectangle(cornerRadius: 10, style: .continuous)
+        .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+    }
+    .clipShape(.rect(cornerRadius: 10, style: .continuous))
   }
 }

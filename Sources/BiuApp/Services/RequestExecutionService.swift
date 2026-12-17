@@ -112,10 +112,9 @@ struct RequestExecutionService {
       responseTree = []
     }
     let prettyResponse: String
-    if let object = try? JSONSerialization.jsonObject(with: result.body),
-      let data = try? JSONSerialization.data(
-        withJSONObject: object, options: [.prettyPrinted, .sortedKeys]),
-      let pretty = String(data: data, encoding: .utf8)
+    if (try? JSONSerialization.jsonObject(with: result.body)) != nil,
+      let pretty = try? JSONDeveloperTools.format(
+        String(decoding: result.body, as: UTF8.self), indentation: .twoSpaces)
     {
       prettyResponse = redactor.redact(pretty, secrets: secretValues.values)
     } else {

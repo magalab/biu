@@ -1,7 +1,7 @@
 import Foundation
 
 public enum BiuProductInfo {
-  private static let fallbackVersion = "0.4.2"
+  private static let fallbackVersion = "0.4.3"
 
   /// The release script writes the final version to the app bundle's Info.plist.
   /// The fallback keeps `swift run` and unit tests useful before packaging.

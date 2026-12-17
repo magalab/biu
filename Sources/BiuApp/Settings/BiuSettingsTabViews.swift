@@ -466,31 +466,36 @@ struct BiuSettingsShortcutsTab: View {
         BiuSettingsShortcutRow(
           title: copy.text("Find in response", "在响应中查找"),
           keys: ["⌘", "F"])
+        BiuSettingsShortcutRow(
+          title: copy.text("Focus URL bar", "聚焦地址栏"),
+          keys: ["⌘", "L"])
+        BiuSettingsShortcutRow(
+          title: copy.text("Toggle sidebar", "收起或展开侧栏"),
+          keys: ["⌘", "B"])
       }
 
       Section(copy.text("Request Actions", "请求操作")) {
+        BiuSettingsShortcutRow(
+          title: copy.text("New request", "新建请求"),
+          keys: ["⌘", "N"])
         BiuSettingsShortcutRow(
           title: copy.text("Send or stop current request", "发送或停止当前请求"),
           keys: ["⌘", "↩"])
         BiuSettingsShortcutRow(
           title: copy.text("Save current request", "保存当前请求"),
           keys: ["⌘", "S"])
+        BiuSettingsShortcutRow(
+          title: copy.text("Copy as cURL", "复制为 cURL"),
+          keys: ["⌘", "⇧", "C"])
       }
 
-      Section {
+      Section(copy.text("General", "通用")) {
         BiuSettingsShortcutRow(
           title: copy.text("Close temporary UI or cancel operation", "关闭临时界面或取消操作"),
           keys: ["Esc"])
         BiuSettingsShortcutRow(
           title: copy.text("Open settings", "打开设置"),
           keys: ["⌘", ","])
-      } header: {
-        Text(copy.text("General", "通用"))
-      } footer: {
-        Text(
-          copy.text(
-            "Some shortcuts are available only when a request is selected. ⌘, is provided by macOS.",
-            "部分快捷键仅在选中请求时可用；⌘, 由 macOS 系统提供。"))
       }
     }
     .formStyle(.grouped)

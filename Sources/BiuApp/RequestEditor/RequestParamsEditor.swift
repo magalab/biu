@@ -39,7 +39,7 @@ struct RequestParamsEditor: View {
       .frame(maxWidth: .infinity, alignment: .topLeading)
     }
     .scrollContentBackground(.hidden)
-    .background(surfaceRaised)
+    .background(surface)
     .onChange(of: parameters) { _, _ in updateURLFromParameters() }
     .onChange(of: isBulkEditPresented, handleBulkEditChange)
     .onAppear {
@@ -56,9 +56,9 @@ struct RequestParamsEditor: View {
   private var parameterSection: some View {
     VStack(alignment: .leading, spacing: 0) {
       sectionHeader
-      actions
       if isBulkEditPresented {
         bulkEditor
+          .padding(.top, 12)
       } else {
         columnHeader
         ForEach(parameters) { parameter in
@@ -66,21 +66,12 @@ struct RequestParamsEditor: View {
         }
         if parameters.isEmpty {
           Text("No query parameters")
-            .frame(maxWidth: .infinity, minHeight: 64)
-            .foregroundStyle(.secondary)
-            .background(surfaceRaised)
+            .font(.callout)
+            .frame(maxWidth: .infinity, minHeight: 120)
+            .foregroundStyle(.tertiary)
         }
       }
     }
-    .background(surfaceRaised)
-    .overlay {
-      RoundedRectangle(cornerRadius: 10, style: .continuous)
-        .stroke(borderColor, lineWidth: 1)
-    }
-    .compositingGroup()
-    .clipShape(.rect(cornerRadius: 10, style: .continuous))
-    .padding(.horizontal, 12)
-    .padding(.top, 14)
     .fixedSize(horizontal: false, vertical: true)
   }
 
@@ -142,43 +133,67 @@ struct RequestParamsEditor: View {
   }
 
   private var sectionHeader: some View {
-    HStack(spacing: 12) {
-      Text("Query parameters").font(.title3.weight(.semibold))
-      Spacer(minLength: 12)
-      Button("Import from URL", action: syncParametersFromURL)
-        .buttonStyle(.borderless)
-      Toggle("Bulk Edit", isOn: $isBulkEditPresented)
-        .toggleStyle(.switch)
-        .controlSize(.small)
-        .tint(accent)
-      Toggle("Description", isOn: $isDescriptionVisible)
-        .toggleStyle(.switch)
-        .controlSize(.small)
-        .tint(accent)
-    }
-    .padding(.horizontal, 16)
-    .padding(.top, 20)
-    .padding(.bottom, 12)
-  }
-
-  private var actions: some View {
-    HStack(spacing: 12) {
+    HStack(spacing: 8) {
+      Text("Query parameters")
+        .font(.callout.weight(.semibold))
+      Spacer(minLength: 8)
       Button {
         parameters.append(QueryParameter(name: "", value: ""))
       } label: {
         Label("Add", systemImage: "plus")
+          .font(.caption.weight(.medium))
       }
       .buttonStyle(.borderless)
-      Button(role: .destructive, action: onDeleteAll) {
-        Label("Delete all", systemImage: "trash")
+      .foregroundStyle(accent)
+      .padding(.horizontal, 8)
+      .padding(.vertical, 4)
+      .background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+
+      if !parameters.isEmpty {
+        Button(role: .destructive, action: onDeleteAll) {
+          Label("Delete all", systemImage: "trash")
+            .font(.caption)
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(.red)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
       }
-      .buttonStyle(.borderless)
-      .foregroundStyle(.red)
-      .disabled(parameters.isEmpty)
-      Spacer()
+
+      Divider()
+        .frame(height: 14)
+
+      Button("Import from URL", action: syncParametersFromURL)
+        .buttonStyle(.borderless)
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+
+      toolbarToggleButton("Bulk Edit", isOn: $isBulkEditPresented)
+      toolbarToggleButton("Description", isOn: $isDescriptionVisible)
     }
     .padding(.horizontal, 16)
-    .padding(.bottom, 14)
+    .padding(.vertical, 10)
+    .overlay(alignment: .bottom) {
+      dividerColor.frame(height: 1)
+    }
+  }
+
+  private func toolbarToggleButton(_ title: LocalizedStringKey, isOn: Binding<Bool>) -> some View {
+    Button {
+      isOn.wrappedValue.toggle()
+    } label: {
+      Text(title)
+        .font(.caption.weight(isOn.wrappedValue ? .semibold : .regular))
+        .foregroundStyle(isOn.wrappedValue ? accent : .secondary)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(
+          isOn.wrappedValue ? accent.opacity(0.10) : Color.primary.opacity(0.05),
+          in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+    }
+    .buttonStyle(.plain)
   }
 
   private var bulkEditor: some View {
@@ -206,8 +221,11 @@ struct RequestParamsEditor: View {
     .font(.caption.weight(.semibold))
     .foregroundStyle(.secondary)
     .padding(.horizontal, 16)
-    .padding(.vertical, 9)
-    .background(surfaceRaised)
+    .padding(.vertical, 8)
+    .background(Color.primary.opacity(0.025))
+    .overlay(alignment: .bottom) {
+      dividerColor.frame(height: 1)
+    }
   }
 
   private func parameterRow(_ parameter: QueryParameter) -> some View {

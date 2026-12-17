@@ -46,67 +46,74 @@ struct WorkspaceSidebarEnvironmentSection: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 5) {
-      HStack(spacing: 6) {
+    HStack(spacing: 6) {
+      Button {
+        selection = .environment(environmentName)
+      } label: {
+        Image(systemName: "globe")
+          .font(.system(size: 13, weight: .medium))
+          .foregroundStyle(isSelected ? accent : .secondary)
+          .frame(width: 24, height: 24)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .help("Environment")
+      .accessibilityLabel("Environment")
+
+      if environmentNames.isEmpty {
         Button {
           selection = .environment(environmentName)
         } label: {
-          Label("Environment", systemImage: "globe")
-            .font(.caption.weight(.semibold))
+          Text("No environment")
+            .font(.callout)
             .foregroundStyle(.secondary)
+            .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        Spacer(minLength: 4)
-        environmentActionsMenu
-      }
-      if environmentNames.isEmpty {
-        Text("No environment selected")
-          .font(.callout)
-          .foregroundStyle(.secondary)
-          .frame(maxWidth: .infinity, alignment: .leading)
       } else {
         environmentPicker
       }
+
+      environmentActionsMenu
     }
-    .padding(.leading, treeIndent + 4)
-    .padding(.trailing, 4)
-    .padding(.vertical, 6)
+    .padding(.horizontal, 4)
+    .padding(.vertical, 3)
     .frame(maxWidth: .infinity, alignment: .leading)
     .contentShape(Rectangle())
     .background(
-      RoundedRectangle(cornerRadius: 6, style: .continuous)
+      RoundedRectangle(cornerRadius: 7, style: .continuous)
         .fill(
           isSelected
-            ? accent.opacity(0.18)
+            ? accent.opacity(0.14)
             : Color.primary.opacity(isEnvironmentHovered ? hoverOpacity : 0))
     )
     .onHover { isEnvironmentHovered = $0 }
-    .tag(SidebarSelection.environment(environmentName))
   }
 
   private var environmentPicker: some View {
     Button {
       isEnvironmentMenuPresented.toggle()
     } label: {
-      HStack(spacing: 8) {
+      HStack(spacing: 6) {
         Text(environmentName)
           .lineLimit(1)
+          .truncationMode(.tail)
         Spacer(minLength: 4)
-        Image(systemName: "chevron.down")
-          .font(.caption.weight(.semibold))
+        Image(systemName: "chevron.up.chevron.down")
+          .font(.system(size: 9, weight: .semibold))
           .foregroundStyle(.secondary)
       }
-      .font(.body.weight(.medium))
-      .padding(.horizontal, 10)
-      .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+      .font(.callout.weight(.medium))
+      .padding(.horizontal, 8)
+      .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
       .background(environmentControlSurface)
       .overlay {
-        RoundedRectangle(cornerRadius: 7, style: .continuous)
-          .stroke(Color.primary.opacity(0.14), lineWidth: 1)
+        RoundedRectangle(cornerRadius: 6, style: .continuous)
+          .stroke(Color.primary.opacity(0.10), lineWidth: 1)
       }
-      .clipShape(.rect(cornerRadius: 7))
+      .clipShape(.rect(cornerRadius: 6, style: .continuous))
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
@@ -124,19 +131,20 @@ struct WorkspaceSidebarEnvironmentSection: View {
           } label: {
             HStack(spacing: 8) {
               Text(name)
+                .font(.callout)
                 .lineLimit(1)
-              Spacer(minLength: 4)
+              Spacer(minLength: 8)
               if environmentName == name {
                 Image(systemName: "checkmark")
                   .font(.caption.weight(.semibold))
                   .foregroundStyle(accent)
               }
             }
-            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
             .padding(.horizontal, 8)
             .contentShape(Rectangle())
             .background(
-              RoundedRectangle(cornerRadius: 6, style: .continuous)
+              RoundedRectangle(cornerRadius: 5, style: .continuous)
                 .fill(Color.primary.opacity(hoveredEnvironmentName == name ? 0.08 : 0)))
           }
           .buttonStyle(.plain)
@@ -145,8 +153,8 @@ struct WorkspaceSidebarEnvironmentSection: View {
           }
         }
       }
-      .padding(8)
-      .frame(width: 190)
+      .padding(6)
+      .frame(width: 140)
     }
   }
 
