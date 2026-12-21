@@ -64,8 +64,8 @@ struct JSONView: View {
               title: "Indentation",
               selection: $indentation,
               options: JSONIndentation.allCases,
-              width: 132
-            ) { Text($0.displayName) }
+              width: 112
+            ) { Text(LocalizedStringKey($0.displayName)) }
           }
 
           if operation == .query {
@@ -95,24 +95,80 @@ struct JSONView: View {
 
       if operation == .diff {
         HStack(alignment: .top, spacing: 12) {
-          DeveloperTextEditor(title: "Left JSON", text: $input)
-          DeveloperTextEditor(title: "Right JSON", text: $comparisonInput)
-          DeveloperTextEditor(title: "Differences", text: $output, isEditable: false)
+          DeveloperTextEditor(
+            title: "Left JSON", text: $input, syntax: .json, showsLineNumbers: true)
+          DeveloperTextEditor(
+            title: "Right JSON", text: $comparisonInput, syntax: .json, showsLineNumbers: true)
+          DeveloperTextEditor(
+            title: "Differences", text: $output, isEditable: false, showsLineNumbers: true)
         }
       } else {
         HStack(alignment: .top, spacing: 12) {
-          DeveloperTextEditor(title: "Input", text: $input)
-          DeveloperTextEditor(title: "Output", text: $output, isEditable: false)
+          DeveloperTextEditor(
+            title: "Input",
+            text: $input,
+            syntax: inputSyntax,
+            showsLineNumbers: true)
+          DeveloperTextEditor(
+            title: "Output",
+            text: $output,
+            isEditable: false,
+            syntax: outputSyntax,
+            showsLineNumbers: true)
         }
       }
 
       DeveloperStatusView(message: status, isError: isError)
     }
-    .padding(22)
-    .onChange(of: operation) { _, _ in
-      status = nil
-      output = ""
+    .padding(20)
+    .onAppear {
+      if output.isEmpty && !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        run()
+      }
     }
+    .onChange(of: operation) { _, _ in
+      autoRunIfApplicable()
+    }
+    .onChange(of: indentation) { _, _ in
+      if operation == .format { autoRunIfApplicable() }
+    }
+    .onChange(of: input) { _, _ in
+      autoRunIfApplicable()
+    }
+    .onChange(of: comparisonInput) { _, _ in
+      if operation == .diff { autoRunIfApplicable() }
+    }
+    .onChange(of: path) { _, _ in
+      if operation == .query { autoRunIfApplicable() }
+    }
+  }
+
+  private var inputSyntax: CodeSyntaxLanguage {
+    operation == .unescape ? .plain : .json
+  }
+
+  private var outputSyntax: CodeSyntaxLanguage {
+    switch operation {
+    case .format, .compact: return .json
+    case .validate, .escape, .unescape, .query, .diff: return .plain
+    }
+  }
+
+  private func autoRunIfApplicable() {
+    let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else {
+      output = ""
+      status = nil
+      isError = false
+      return
+    }
+    if operation == .diff, comparisonInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      output = ""
+      status = nil
+      isError = false
+      return
+    }
+    run()
   }
 
   private func run() {

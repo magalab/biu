@@ -31,45 +31,53 @@ enum ToolKind: String, CaseIterable, Hashable, Identifiable {
     case .hash: return "number"
     case .timeAndID: return "clock.arrow.circlepath"
     case .url: return "link"
-    case .curl: return "arrow.down.doc"
-    case .har: return "arrow.down.doc.fill"
+    case .curl: return "terminal"
+    case .har: return "arrow.down.doc"
     }
   }
+
+  static let utilityTools: [ToolKind] = [.json, .jwtBase64, .hash, .timeAndID, .url]
+  static let importTools: [ToolKind] = [.curl, .har]
 }
 
 struct ToolboxView: View {
   let onImportRequest: (RequestDocument) -> Void
-  @SwiftUI.Environment(\.dismiss) private var dismiss
   @State private var selectedTool: ToolKind = .json
+  @SwiftUI.Environment(\.colorScheme) private var colorScheme
+
+  private var theme: BiuTheme {
+    BiuTheme(colorScheme: colorScheme)
+  }
 
   var body: some View {
     NavigationSplitView {
       List(selection: $selectedTool) {
         Section("Tools") {
-          ForEach(ToolKind.allCases) { tool in
+          ForEach(ToolKind.utilityTools) { tool in
+            Label(tool.title, systemImage: tool.systemImage)
+              .tag(tool)
+              .listRowSeparator(.hidden)
+          }
+        }
+        Section("Import") {
+          ForEach(ToolKind.importTools) { tool in
             Label(tool.title, systemImage: tool.systemImage)
               .tag(tool)
               .listRowSeparator(.hidden)
           }
         }
       }
-      .navigationTitle("Developer Tools")
+      .navigationTitle("")
       .listStyle(.sidebar)
-      .frame(minWidth: 200, idealWidth: 220, maxWidth: 250)
+      .frame(minWidth: 196, idealWidth: 212, maxWidth: 240)
     } detail: {
       ToolDetail(
         tool: selectedTool, onImportRequest: onImportRequest
       )
-      .background(Color(nsColor: .windowBackgroundColor))
+      .background(theme.surface)
     }
     .navigationSplitViewStyle(.balanced)
-    .toolbar {
-      ToolbarItem(placement: .confirmationAction) {
-        Button("Done", action: dismiss.callAsFunction)
-          .fixedSize(horizontal: true, vertical: false)
-      }
-    }
-    .frame(minWidth: 1_060, minHeight: 700)
+    .frame(minWidth: 1_020, minHeight: 680)
   }
 }
 

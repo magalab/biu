@@ -1,4 +1,5 @@
 import AppKit
+import BiuCore
 import Foundation
 import Observation
 import SwiftUI
@@ -59,4 +60,19 @@ extension EnvironmentValues {
     get { self[SQLiteLabLaunchStateKey.self] }
     set { self[SQLiteLabLaunchStateKey.self] = newValue }
   }
+
+  var developerToolsBridge: DeveloperToolsBridge? {
+    get { self[DeveloperToolsBridgeKey.self] }
+    set { self[DeveloperToolsBridgeKey.self] = newValue }
+  }
+}
+
+@MainActor
+@Observable
+final class DeveloperToolsBridge {
+  var onImportRequest: ((RequestDocument) -> Void)?
+}
+
+private struct DeveloperToolsBridgeKey: EnvironmentKey {
+  static let defaultValue: DeveloperToolsBridge? = nil
 }

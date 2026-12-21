@@ -17,7 +17,7 @@ struct CurlView: View {
       ToolHeader(
         title: "Import cURL",
         description: "Turn a common cURL command into a request in the current workspace.",
-        systemImage: "arrow.down.doc")
+        systemImage: "terminal")
 
       ToolControlBar {
         HStack(spacing: 8) {
@@ -78,7 +78,21 @@ struct CurlView: View {
       }
       DeveloperStatusView(message: status, isError: isError)
     }
-    .padding(22)
+    .padding(20)
+    .onAppear {
+      if parsedRequest == nil && !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        parse()
+      }
+    }
+    .onChange(of: command) { _, newValue in
+      guard !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        parsedRequest = nil
+        status = nil
+        isError = false
+        return
+      }
+      parse()
+    }
   }
 
   private func parse() {

@@ -41,22 +41,23 @@ struct HashView: View {
               Text(mode.title).tag(mode)
             }
           }
+          .labelsHidden()
           .pickerStyle(.segmented)
-          .frame(width: 190)
+          .frame(width: 160)
 
           if mode == .digest {
             DeveloperMenuPicker(
               title: "Algorithm",
               selection: $digestAlgorithm,
               options: HashAlgorithm.allCases,
-              width: 150
+              width: 120
             ) { Text($0.displayName) }
           } else {
             DeveloperMenuPicker(
               title: "Algorithm",
               selection: $hmacAlgorithm,
               options: HMACAlgorithm.allCases,
-              width: 156
+              width: 140
             ) { Text($0.displayName) }
           }
 
@@ -99,13 +100,20 @@ struct HashView: View {
       }
       DeveloperStatusView(message: status, isError: isError)
     }
-    .padding(22)
+    .padding(20)
     .onChange(of: mode) { _, newMode in
-      guard newMode == .hmac, selectedFile != nil else { return }
-      selectedFile = nil
-      status = .localized(ToolStrings.fileSelectionClearedForHMAC)
-      isError = false
+      if newMode == .hmac, selectedFile != nil {
+        selectedFile = nil
+        status = .localized(ToolStrings.fileSelectionClearedForHMAC)
+        isError = false
+      }
+      autoRun()
     }
+    .onChange(of: input) { _, _ in autoRun() }
+    .onChange(of: key) { _, _ in autoRun() }
+    .onChange(of: digestAlgorithm) { _, _ in autoRun() }
+    .onChange(of: hmacAlgorithm) { _, _ in autoRun() }
+    .onChange(of: selectedFile) { _, _ in autoRun() }
     .fileImporter(
       isPresented: $isFileImporterPresented,
       allowedContentTypes: [.data],
@@ -120,6 +128,26 @@ struct HashView: View {
         status = .verbatim(error.localizedDescription)
         isError = true
       }
+    }
+  }
+
+  private func autoRun() {
+    if mode == .digest {
+      guard selectedFile != nil || !input.isEmpty else {
+        output = ""
+        status = nil
+        isError = false
+        return
+      }
+      run()
+    } else {
+      guard !input.isEmpty, !key.isEmpty else {
+        output = ""
+        status = nil
+        isError = false
+        return
+      }
+      run()
     }
   }
 

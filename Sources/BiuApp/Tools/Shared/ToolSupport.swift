@@ -94,14 +94,15 @@ struct ToolControlBar<Content: View>: View {
   var body: some View {
     content
       .frame(maxWidth: .infinity, alignment: .leading)
-      .padding(.horizontal, 10)
+      .padding(.horizontal, 12)
       .padding(.vertical, 8)
-      .background(Color.primary.opacity(0.035))
+      .background(
+        Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+      )
       .overlay {
-        RoundedRectangle(cornerRadius: 10, style: .continuous)
-          .stroke(Color.primary.opacity(0.09), lineWidth: 1)
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+          .stroke(Color.primary.opacity(0.08), lineWidth: 1)
       }
-      .clipShape(.rect(cornerRadius: 10))
   }
 }
 
@@ -116,12 +117,13 @@ struct ToolPanel<Content: View>: View {
     content
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       .padding(12)
-      .background(Color.primary.opacity(0.035))
+      .background(
+        Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+      )
       .overlay {
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
-          .stroke(Color.primary.opacity(0.10), lineWidth: 1)
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+          .stroke(Color.primary.opacity(0.08), lineWidth: 1)
       }
-      .clipShape(.rect(cornerRadius: 12))
   }
 }
 
@@ -129,40 +131,64 @@ struct DeveloperTextEditor: View {
   let title: LocalizedStringKey
   @Binding var text: String
   let isEditable: Bool
+  let syntax: CodeSyntaxLanguage
+  let showsLineNumbers: Bool
 
-  init(title: LocalizedStringKey, text: Binding<String>, isEditable: Bool = true) {
+  init(
+    title: LocalizedStringKey,
+    text: Binding<String>,
+    isEditable: Bool = true,
+    syntax: CodeSyntaxLanguage = .plain,
+    showsLineNumbers: Bool = false
+  ) {
     self.title = title
     self._text = text
     self.isEditable = isEditable
+    self.syntax = syntax
+    self.showsLineNumbers = showsLineNumbers
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Text(title)
-        .font(.subheadline.weight(.semibold))
-        .foregroundStyle(.secondary)
+    VStack(alignment: .leading, spacing: 0) {
+      HStack {
+        Text(title)
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(.secondary)
+        Spacer()
+      }
+      .padding(.horizontal, 12)
+      .padding(.vertical, 8)
+      .background(Color.primary.opacity(0.025))
+      .overlay(alignment: .bottom) {
+        Color.primary.opacity(0.07).frame(height: 1)
+      }
 
-      TextEditor(text: $text)
-        .font(.system(.body, design: .monospaced))
-        .scrollContentBackground(.hidden)
-        .padding(8)
-        .background(Color(nsColor: .textBackgroundColor))
-        .clipShape(.rect(cornerRadius: 8))
-        .overlay {
-          RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .stroke(Color.primary.opacity(0.12), lineWidth: 1)
-        }
-        .disabled(!isEditable)
-        .textSelection(.enabled)
+      if syntax == .json || showsLineNumbers {
+        CodeTextEditor(
+          text: $text,
+          fontSize: 12.5,
+          syntax: syntax,
+          showsLineNumbers: showsLineNumbers,
+          isEditable: isEditable
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+      } else {
+        TextEditor(text: $text)
+          .font(.system(.body, design: .monospaced))
+          .scrollContentBackground(.hidden)
+          .padding(10)
+          .disabled(!isEditable)
+          .textSelection(.enabled)
+      }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    .padding(12)
-    .background(Color.primary.opacity(0.035))
+    .background(Color(nsColor: .textBackgroundColor))
+    .clipShape(.rect(cornerRadius: 9, style: .continuous))
     .overlay {
-      RoundedRectangle(cornerRadius: 12, style: .continuous)
+      RoundedRectangle(cornerRadius: 9, style: .continuous)
         .stroke(Color.primary.opacity(0.10), lineWidth: 1)
     }
-    .clipShape(.rect(cornerRadius: 12))
   }
 }
 
@@ -221,25 +247,28 @@ struct DeveloperMenuPicker<Option: Hashable>: View {
         }
       }
     } label: {
-      HStack(spacing: 8) {
+      HStack(spacing: 6) {
         optionLabel(selection)
+          .font(.callout.weight(.medium))
           .lineLimit(1)
         Spacer(minLength: 4)
         Image(systemName: "chevron.down")
-          .font(.caption2.weight(.bold))
+          .font(.system(size: 10, weight: .semibold))
           .foregroundStyle(.secondary)
       }
       .padding(.horizontal, 10)
-      .frame(width: width, height: 30, alignment: .leading)
-      .background(Color.primary.opacity(0.07))
+      .frame(width: width, height: 28, alignment: .leading)
+      .background(Color(nsColor: .textBackgroundColor))
       .overlay {
-        RoundedRectangle(cornerRadius: 7, style: .continuous)
+        RoundedRectangle(cornerRadius: 6, style: .continuous)
           .stroke(Color.primary.opacity(0.12), lineWidth: 1)
       }
-      .clipShape(.rect(cornerRadius: 7))
+      .clipShape(.rect(cornerRadius: 6, style: .continuous))
       .contentShape(Rectangle())
     }
     .menuStyle(.borderlessButton)
+    .menuIndicator(.hidden)
+    .fixedSize()
     .help(title)
   }
 }

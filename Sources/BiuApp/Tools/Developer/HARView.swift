@@ -10,6 +10,7 @@ struct HARView: View {
   @State private var isFileImporterPresented = false
   @State private var showLikelyAPIOnly = true
   @State private var removeSensitiveFields = true
+  @State private var isDropTargeted = false
   @State private var status: DeveloperStatusMessage?
   @State private var isError = false
 
@@ -32,7 +33,7 @@ struct HARView: View {
       ToolHeader(
         title: "Import HAR",
         description: "Preview a browser capture and import one API request into the workspace.",
-        systemImage: "arrow.down.doc.fill")
+        systemImage: "arrow.down.doc")
 
       ToolControlBar {
         HStack(spacing: 10) {
@@ -66,17 +67,49 @@ struct HARView: View {
           entryPreview
         }
       } else {
-        ContentUnavailableView(
-          "No HAR file selected",
-          systemImage: "arrow.down.doc.fill",
-          description: Text("Choose a HAR file to preview captured browser requests.")
-        )
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        Button(action: chooseFile) {
+          VStack(spacing: 12) {
+            ZStack {
+              Circle()
+                .fill(Color.primary.opacity(isDropTargeted ? 0.08 : 0.04))
+                .frame(width: 56, height: 56)
+              Image(systemName: "arrow.down.doc")
+                .font(.system(size: 22, weight: .regular))
+                .foregroundStyle(isDropTargeted ? Color.accentColor : .secondary)
+            }
+            Text("No HAR file selected")
+              .font(.headline)
+              .foregroundStyle(.primary)
+            Text("Choose a HAR file to preview captured browser requests.")
+              .font(.callout)
+              .foregroundStyle(.secondary)
+          }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .background(
+            Color.primary.opacity(isDropTargeted ? 0.04 : 0.015),
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+          )
+          .overlay {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+              .strokeBorder(
+                isDropTargeted ? Color.accentColor : Color.primary.opacity(0.14),
+                style: StrokeStyle(lineWidth: isDropTargeted ? 1.5 : 1, dash: [6, 5]))
+          }
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .dropDestination(for: URL.self) { urls, _ in
+          guard let url = urls.first else { return false }
+          loadURL(url)
+          return true
+        } isTargeted: { targeted in
+          isDropTargeted = targeted
+        }
       }
 
       DeveloperStatusView(message: status, isError: isError)
     }
-    .padding(22)
+    .padding(20)
     .onChange(of: showLikelyAPIOnly) { _, _ in selectFirstVisibleEntry() }
     .fileImporter(
       isPresented: $isFileImporterPresented,
@@ -234,6 +267,17 @@ struct HARView: View {
   private func load(_ result: Result<[URL], Error>) {
     do {
       guard let url = try result.get().first else { return }
+      loadURL(url)
+    } catch {
+      imported = nil
+      selectedEntryID = nil
+      status = .verbatim(error.localizedDescription)
+      isError = true
+    }
+  }
+
+  private func loadURL(_ url: URL) {
+    do {
       let hasAccess = url.startAccessingSecurityScopedResource()
       defer {
         if hasAccess { url.stopAccessingSecurityScopedResource() }

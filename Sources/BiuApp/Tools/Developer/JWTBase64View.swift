@@ -30,8 +30,9 @@ struct JWTBase64View: View {
           Text(mode.title).tag(mode)
         }
       }
+      .labelsHidden()
       .pickerStyle(.segmented)
-      .frame(maxWidth: 320)
+      .frame(width: 240)
 
       Group {
         switch mode {
@@ -42,7 +43,7 @@ struct JWTBase64View: View {
         }
       }
     }
-    .padding(22)
+    .padding(20)
   }
 }
 
@@ -91,8 +92,10 @@ private struct JWTView: View {
         .frame(minWidth: 300)
 
         VStack(alignment: .leading, spacing: 10) {
-          DeveloperTextEditor(title: "Header JSON", text: $header)
-          DeveloperTextEditor(title: "Payload JSON", text: $payload)
+          DeveloperTextEditor(
+            title: "Header JSON", text: $header, syntax: .json, showsLineNumbers: true)
+          DeveloperTextEditor(
+            title: "Payload JSON", text: $payload, syntax: .json, showsLineNumbers: true)
           ToolControlBar {
             HStack(spacing: 8) {
               SecureField("HMAC secret (never saved)", text: $key)
@@ -102,7 +105,7 @@ private struct JWTView: View {
                 title: "Algorithm",
                 selection: $algorithm,
                 options: HMACAlgorithm.allCases,
-                width: 156
+                width: 140
               ) { Text($0.displayName) }
 
               Button("Encode", systemImage: "arrow.up.right", action: encode)
@@ -116,6 +119,19 @@ private struct JWTView: View {
       DeveloperStatusView(message: status, isError: isError)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .onChange(of: token) { _, newToken in
+      let trimmed = newToken.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard trimmed.split(separator: ".").count == 3 else { return }
+      if let inspection = try? JWTDeveloperTools.inspect(trimmed) {
+        header = inspection.header
+        payload = inspection.payload
+        status =
+          inspection.isExpired
+          ? .localized(ToolStrings.tokenExpired)
+          : .localized(ToolStrings.tokenNotExpired)
+        isError = false
+      }
+    }
   }
 
   private func decode() {
@@ -187,8 +203,9 @@ private struct Base64View: View {
             Text("Encode").tag(true)
             Text("Decode").tag(false)
           }
+          .labelsHidden()
           .pickerStyle(.segmented)
-          .frame(width: 180)
+          .frame(width: 160)
 
           DeveloperMenuPicker(
             title: "Variant",
@@ -216,6 +233,19 @@ private struct Base64View: View {
       DeveloperStatusView(message: status, isError: isError)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .onChange(of: input) { _, _ in autoRun() }
+    .onChange(of: isEncoding) { _, _ in autoRun() }
+    .onChange(of: variant) { _, _ in autoRun() }
+  }
+
+  private func autoRun() {
+    guard !input.isEmpty else {
+      output = ""
+      status = nil
+      isError = false
+      return
+    }
+    run()
   }
 
   private func run() {

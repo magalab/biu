@@ -20,6 +20,7 @@ public struct ContentView: View {
 
   @SwiftUI.Environment(\.openWindow) private var openWindow
   @SwiftUI.Environment(\.sqliteLabLaunchState) private var sqliteLabLaunchState
+  @SwiftUI.Environment(\.developerToolsBridge) private var developerToolsBridge
 
   private var appColorScheme: ColorScheme? {
     BiuAppEnvironment.colorScheme(for: appAppearance)
@@ -50,7 +51,6 @@ public struct ContentView: View {
   @State private var container = AppContainer()
   @State private var isCommandPalettePresented = false
   @State private var shouldOpenSQLiteDatabaseAfterCommandPaletteDismissal = false
-  @State private var isDeveloperToolsPresented = false
   @State private var commandPaletteMode: CommandPaletteMode = .commands
   @State private var isImporterPresented = false
   @State private var sidebarVisibility: NavigationSplitViewVisibility = .all
@@ -242,7 +242,7 @@ public struct ContentView: View {
       appLocale: appLocale,
       appColorScheme: appColorScheme,
       appearanceRaw: $appearanceRaw,
-      onShowDeveloperTools: { isDeveloperToolsPresented = true },
+      onShowDeveloperTools: { openWindow(id: "developer-tools") },
       onOpenSQLiteDatabase: openSQLiteDatabase,
       onRestoreWorkspace: workspaceLifecycle.restoreWorkspaceOnLaunch,
       onDisappear: {
@@ -252,9 +252,10 @@ public struct ContentView: View {
         workspaceCoordinator.stopWatching()
       }
     )
-    .sheet(isPresented: $isDeveloperToolsPresented) {
-      ToolboxView(
-        onImportRequest: handleImportedRequest)
+    .onAppear {
+      developerToolsBridge?.onImportRequest = { request in
+        handleImportedRequest(request)
+      }
     }
     .onChange(of: navigationState.selectedRequest) { _, newRequest in
       if workspaceLifecycle.conflictURL?.standardizedFileURL != newRequest?.standardizedFileURL {
@@ -400,7 +401,7 @@ public struct ContentView: View {
       },
       onSave: { save() },
       onSend: requestExecution.requestSend,
-      onOpenDeveloperTools: { isDeveloperToolsPresented = true },
+      onOpenDeveloperTools: { openWindow(id: "developer-tools") },
       onOpenSQLiteDatabase: {
         shouldOpenSQLiteDatabaseAfterCommandPaletteDismissal = true
         isCommandPalettePresented = false
@@ -418,7 +419,6 @@ public struct ContentView: View {
   private func handleImportedRequest(_ request: RequestDocument) {
     do {
       let destination = try workspaceCoordinator.importRequest(request)
-      isDeveloperToolsPresented = false
       workspaceNavigation.selectRequest(destination, flushPendingSave: flushRequestSave)
       let format = String(localized: "Imported %@", locale: appLocale)
       workspaceNavigation.reportStatus(

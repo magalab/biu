@@ -11,17 +11,20 @@ struct CodeTextEditor: NSViewRepresentable {
   let fontSize: CGFloat
   let syntax: CodeSyntaxLanguage
   let showsLineNumbers: Bool
+  let isEditable: Bool
 
   init(
     text: Binding<String>,
     fontSize: CGFloat = NSFont.systemFontSize,
     syntax: CodeSyntaxLanguage = .plain,
-    showsLineNumbers: Bool = false
+    showsLineNumbers: Bool = false,
+    isEditable: Bool = true
   ) {
     _text = text
     self.fontSize = fontSize
     self.syntax = syntax
     self.showsLineNumbers = showsLineNumbers
+    self.isEditable = isEditable
   }
 
   func makeCoordinator() -> Coordinator {
@@ -44,7 +47,7 @@ struct CodeTextEditor: NSViewRepresentable {
     textView.textColor = .labelColor
     textView.backgroundColor = .clear
     textView.drawsBackground = false
-    textView.isEditable = true
+    textView.isEditable = isEditable
     textView.isSelectable = true
     textView.isRichText = false
     textView.allowsUndo = true
@@ -111,6 +114,9 @@ struct CodeTextEditor: NSViewRepresentable {
         textView.selectedRanges = clampedRanges
       }
       needsHighlight = true
+    }
+    if textView.isEditable != isEditable {
+      textView.isEditable = isEditable
     }
     if textView.font?.pointSize != fontSize {
       textView.font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)

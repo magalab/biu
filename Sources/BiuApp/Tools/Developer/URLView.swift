@@ -38,8 +38,9 @@ struct URLView: View {
               Text(operation.title).tag(operation)
             }
           }
+          .labelsHidden()
           .pickerStyle(.segmented)
-          .frame(width: 260)
+          .frame(width: 220)
           Spacer(minLength: 12)
           Button("Run", systemImage: "play.fill", action: run)
             .buttonStyle(.borderedProminent)
@@ -57,7 +58,19 @@ struct URLView: View {
       }
       DeveloperStatusView(message: status, isError: isError)
     }
-    .padding(22)
+    .padding(20)
+    .onChange(of: input) { _, _ in autoRun() }
+    .onChange(of: operation) { _, _ in autoRun() }
+  }
+
+  private func autoRun() {
+    guard !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      output = ""
+      status = nil
+      isError = false
+      return
+    }
+    run()
   }
 
   private func run() {
